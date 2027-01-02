@@ -91,6 +91,9 @@ CASES = [
     # --- hands-free (always-on): only addressed speech counts
     ("I'll call you back later", W, "ignore", None),
     ("Open Firefox", W, "ignore", None),
+    ("Hey OSmund", W, "wake", None),
+    ("Hey OSmund, open Firefox", W, "command", "quick"),
+    ("Hey Osmond, turn on dark mode", W, "command", "quick"),
     ("Hey Obuntu, open Firefox", W, "command", "quick"),
     ("Thank you.", N, "ignore", None),
 ]
@@ -157,7 +160,7 @@ def run_vad_tests() -> list[str]:
     if hits:
         problems.append(f"VAD: {hits} segment(s) from pure noise")
     # Wake phrase gate (text level)
-    for utt, want in [("Hey Obuntu, open Firefox", True), ("Oh bunto, mute", True), ("a buntu what time is it", True),
+    for utt, want in [("Hey OSmund, open Firefox", True), ("Hey Obuntu, open Firefox", True), ("Oh bunto, mute", True), ("a buntu what time is it", True),
                       ("Hey Ubuntu", True), ("Computer, lock the screen", True), ("I love Ubuntu as a distro", False),
                       ("computer science homework", False), ("open firefox", False)]:
         got = vr.strip_wake(utt)[0]

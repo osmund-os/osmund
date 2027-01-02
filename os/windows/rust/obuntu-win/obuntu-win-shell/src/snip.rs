@@ -1,4 +1,4 @@
-//! Native Win32/GDI Fullscreen Region Snipping Overlay (`obuntu-win-shell.exe --snip`).
+//! Native Win32/GDI Fullscreen Region Snipping Overlay (`osmund-win-shell.exe --snip`).
 //! Matches Obuntu Linux's `Print` (`obuntu-capture region`):
 //! - Freezes the full virtual screen immediately before showing the overlay
 //! - Click & drag to select a region (100% brightness inside selection, dimmed outside, obsidian accent border + WxH pill)
@@ -355,7 +355,7 @@ unsafe extern "system" fn snip_wnd_proc(
                         FrameRect(hdc, &pill, accent_br);
                         SelectObject(hdc, f_pill as _);
                         SetTextColor(hdc, hex_to_colorref(&st.theme.colors.fg));
-                        let hint = to_wide("Obuntu Capture  •  Drag Region  •  Click = Full Screen  •  Esc = Cancel");
+                        let hint = to_wide("OSmund Capture  •  Drag Region  •  Click = Full Screen  •  Esc = Cancel");
                         let mut hrc = pill;
                         DrawTextW(hdc, hint.as_ptr(), -1, &mut hrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                     }
@@ -441,7 +441,7 @@ pub fn run_snip_overlay(save_file: bool) -> Result<(), String> {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
-            to_wide("Obuntu Capture").as_ptr(),
+            to_wide("OSmund Capture").as_ptr(),
             WS_POPUP | WS_VISIBLE,
             vx,
             vy,

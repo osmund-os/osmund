@@ -31,12 +31,12 @@ fn types() -> (u64, u64) {
         (define("UTType", TYPE, metadata::make_class_existential_vwt(8)), define("UTTagClass", TAG_CLASS, crate::value_witness::string_vwt()))
     })
 }
-extern "sysv64" fn m_type(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn m_type(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().0 as *const c_void, state: 0 }
-}
-extern "sysv64" fn m_tag_class(_request: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn m_tag_class(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().1 as *const c_void, state: 0 }
-}
+} }
 
 /// The object of the type at `p`, nil for none.
 fn at(p: u64) -> u64 {

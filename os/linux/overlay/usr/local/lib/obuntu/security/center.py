@@ -421,7 +421,7 @@ def _notify_users(title: str, body: str) -> None:
             continue
         if uid in names and (d / "bus").exists():
             _run(["runuser", "-u", names[uid], "--", "env", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % uid,
-                  "notify-send", "-a", "Obuntu Security", "-u", "normal", "-i", "security-high",
+                  "notify-send", "-a", "OSmund Security", "-u", "normal", "-i", "security-high",
                   "-h", "string:desktop-entry:dev.obuntu.security", title, body], timeout=15)
 
 

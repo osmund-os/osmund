@@ -7,7 +7,7 @@
 //! - Replaces Linux-specific labels with clear Windows-friendly Obuntu descriptions.
 //! - Persists user remappings, disabled defaults, and custom shortcuts to
 //!   `~/.config/obuntu/keys.json` and generates `~/.config/hypr/obuntu-keys.conf`.
-//! - Compiles a fast runtime lookup table consumed live by `obuntu-win-wm`'s `WH_KEYBOARD_LL` hook.
+//! - Compiles a fast runtime lookup table consumed live by `osmund-win-wm`'s `WH_KEYBOARD_LL` hook.
 //! - Hard OS/security invariant: NEVER intercepts bare `Win+L` (Lock PC) or `Ctrl+Alt+Del`.
 
 use crate::obuntu_config::{hypr_config_dir, obuntu_config_dir};
@@ -450,7 +450,7 @@ impl Default for KeysState {
 }
 
 /// A resolved live shortcut ready for both `ShortcutsPanel.qml`, `hyprctl -j binds`,
-/// and `obuntu-win-wm`'s zero-lag `WH_KEYBOARD_LL` runtime dispatch table.
+/// and `osmund-win-wm`'s zero-lag `WH_KEYBOARD_LL` runtime dispatch table.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResolvedBind {
     pub id: String,
@@ -617,7 +617,7 @@ pub fn default_windows_catalog() -> Vec<ResolvedBind> {
         def_bind("SUPER", "D", "exec", "obuntu-window desktop", "Windows", "Show Desktop (press again to restore windows)", Some(HK_DESKTOP)),
         def_bind("SUPER", "E", "exec", "obuntu-expose toggle", "Windows", "Exposé window overview (Mission Control)", Some(HK_EXPOSE)),
         def_bind("SUPER ALT", "E", "exec", "obuntu-expose app", "Windows", "Exposé windows of the active app", Some(HK_EXPOSE_APP)),
-        def_bind("SUPER", "grave", "exec", "obuntu-win-shell --switcher", "Windows", "Quick window switcher", Some(HK_SWITCHER)),
+        def_bind("SUPER", "grave", "exec", "osmund-win-shell --switcher", "Windows", "Quick window switcher", Some(HK_SWITCHER)),
         def_bind("SUPER SHIFT", "BackSpace", "exec", "obuntu-toggle gaps", "Windows", "Toggle window gaps (Focus Mode)", Some(HK_GAPS_TOGGLE)),
         def_bind("SUPER ALT", "BackSpace", "exec", "obuntu-window aspect", "Windows", "Center lone window at 4:3 reading width (toggle)", Some(HK_ASPECT_CENTER)),
 

@@ -69,7 +69,7 @@ fi
 
 # Smart GPU topology + VM fallbacks (shared with the obuntu-greeter login screen)
 # shellcheck source=/dev/null
-source "${OSMUND_SESSION_ENV:-/usr/local/lib/obuntu/sh/session-env.sh}"
+source "${OSMUND_SESSION_ENV:-/usr/local/lib/osmund/sh/session-env.sh}"
 
 # Start headless secret service (org.freedesktop.secrets) unlocked via greetd PAM — zero GNOME desktop bloat
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
@@ -79,7 +79,7 @@ fi
 
 # First-ever login runs init-user synchronously so dotfiles & default theme exist before Hyprland starts;
 # subsequent logins launch init-user asynchronously so the desktop appears immediately with zero VT1 delay.
-_init_user="${OSMUND_INIT_USER:-/usr/local/lib/obuntu/sh/init-user.sh}"
+_init_user="${OSMUND_INIT_USER:-/usr/local/lib/osmund/sh/init-user.sh}"
 if [[ ! -f "${STATE}/initialized-version" ]]; then
   "$_init_user" || true
 else
@@ -100,4 +100,34 @@ done
 # Retain Plymouth splash right up until compositor takes over KMS (zero VT1 console flash on auto-login)
 command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null && plymouth quit --retain-splash 2>/dev/null || true
 
-exec "${OSMUND_COMPOSITOR:-Hyprland}" "$@"
+# Default remains stock Hyprland until osmund-wm passes a live 1.25x screenshot gate.
+# OSMUND_COMPOSITOR can still opt in (for example ~/.local/bin/osmund-wm-session).
+# If that compositor fails within 10 s of starting, fall back to Hyprland so login still reaches a desktop.
+# A later exit, or one asked for by a signal (logout, shutdown), ends the session as usual.
+compositor="${OSMUND_COMPOSITOR:-Hyprland}"
+if [[ "$compositor" != "Hyprland" ]]; then
+  if command -v "$compositor" >/dev/null 2>&1 || [[ -x "$compositor" ]]; then
+    started=$SECONDS
+    # Our own session brings our own shell, and `qs` means that shell. Only for what runs in it, so that the
+    # desktop we fall back to knows nothing of this.
+    own=()
+    if [[ -n "${OSMUND_OWN_SESSION:-}" ]] && command -v osmund-shell >/dev/null 2>&1; then
+      own=(env "PATH=${OSMUND_OWN_BIN:-/usr/lib/osmund/own-session}:${PATH}" OSMUND_SHELL_ENGINE=osmund-shell XDG_CURRENT_DESKTOP=osmund:Hyprland)
+    fi
+    set +e
+    "${own[@]}" "$compositor" "$@"
+    rc=$?
+    set -e
+    case "$rc" in 0|129|130|143) exit "$rc" ;; esac
+    (( SECONDS - started < 10 )) || exit "$rc"
+    # Those were for the other one
+    [[ -z "${OSMUND_OWN_SESSION:-}" ]] || set --
+    unset OSMUND_OWN_SESSION OSMUND_COMPOSITOR
+    printf 'obuntu-session: %s exited %s; falling back to Hyprland\n' "$compositor" "$rc" >&2
+  else
+    printf 'obuntu-session: %s is not installed; falling back to Hyprland\n' "$compositor" >&2
+    [[ -z "${OSMUND_OWN_SESSION:-}" ]] || set --
+    unset OSMUND_OWN_SESSION OSMUND_COMPOSITOR
+  fi
+fi
+exec Hyprland "$@"

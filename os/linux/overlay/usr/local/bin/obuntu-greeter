@@ -3,12 +3,12 @@
 #
 # greetd runs this as the unprivileged _greetd user on VT 1. It starts a minimal,
 # keybind-free Hyprland whose only client is the Quickshell greeter
-# (/usr/share/obuntu/greeter/greeter.qml), themed with the last user's Obuntu
+# (/usr/share/osmund/greeter/greeter.qml), themed with the last user's Obuntu
 # theme and wallpaper. If the graphical stack cannot start or crashes before a
 # session is launched, it falls back to tuigreet so the machine is never locked out.
 set -uo pipefail
 
-SHARE=/usr/share/obuntu/greeter
+SHARE=/usr/share/osmund/greeter
 PUBLISHED=/var/lib/obuntu/greeter
 STATE_DIR=/var/lib/greetd/obuntu
 SESSION_CMD=/usr/local/bin/obuntu-session
@@ -23,11 +23,32 @@ fallback_tui() {
   exec /usr/sbin/agreety --cmd "$SESSION_CMD"
 }
 
-# Debug/escape hatch: `touch /etc/obuntu/greeter-tui` forces the text greeter.
-[[ -e /etc/obuntu/greeter-tui ]] && fallback_tui "text greeter forced by /etc/obuntu/greeter-tui"
-command -v Hyprland >/dev/null 2>&1 || fallback_tui "Hyprland not installed"
-command -v quickshell >/dev/null 2>&1 || fallback_tui "quickshell not installed"
+# Debug/escape hatch: `touch /etc/osmund/greeter-tui` forces the text greeter.
+[[ -e /etc/osmund/greeter-tui ]] && fallback_tui "text greeter forced by /etc/osmund/greeter-tui"
 [[ -f "${SHARE}/greeter.qml" ]] || fallback_tui "greeter.qml missing"
+
+# Keep Hyprland + Quickshell as the default greeter until opted in (/etc/osmund/own-greeter or
+# OSMUND_OWN_GREETER=1) or Hyprland/Quickshell are absent while osmund-wm + osmund-shell are installed.
+USE_OWN_GREETER=0
+if [[ -e /etc/osmund/own-greeter || -n "${OSMUND_OWN_GREETER:-}" ]]; then
+  USE_OWN_GREETER=1
+elif ! command -v Hyprland >/dev/null 2>&1 || ! command -v quickshell >/dev/null 2>&1; then
+  if command -v osmund-wm >/dev/null 2>&1 && command -v osmund-shell >/dev/null 2>&1; then
+    USE_OWN_GREETER=1
+  fi
+fi
+
+if [[ "$USE_OWN_GREETER" -eq 1 ]]; then
+  command -v osmund-wm >/dev/null 2>&1 || fallback_tui "osmund-wm not installed"
+  command -v osmund-shell >/dev/null 2>&1 || fallback_tui "osmund-shell not installed"
+  GREETER_SHELL_CMD="osmund-shell -p ${SHARE}/greeter.qml"
+  GREETER_WM_NAME="osmund-wm"
+else
+  command -v Hyprland >/dev/null 2>&1 || fallback_tui "Hyprland not installed"
+  command -v quickshell >/dev/null 2>&1 || fallback_tui "quickshell not installed"
+  GREETER_SHELL_CMD="quickshell -p ${SHARE}/greeter.qml"
+  GREETER_WM_NAME="Hyprland"
+fi
 
 if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -w "${XDG_RUNTIME_DIR:-/nonexistent}" ]]; then
   XDG_RUNTIME_DIR="$(mktemp -d /tmp/obuntu-greeter-rt.XXXXXX)" || fallback_tui "no runtime dir"
@@ -51,7 +72,7 @@ export XCURSOR_SIZE=24
 export HYPRLAND_NO_SD_NOTIFY=1
 # Same DRM device order as the desktop (iGPU first on hybrid laptops), VM fallbacks
 # shellcheck source=/dev/null
-source /usr/local/lib/obuntu/sh/session-env.sh 2>/dev/null || true
+source /usr/local/lib/osmund/sh/session-env.sh 2>/dev/null || true
 
 # Keyboard layout must match the console/desktop, or passwords with symbols fail.
 k_lay=gb; k_var=""; k_opt=""
@@ -69,7 +90,7 @@ import json, os, pathlib, pwd, re, socket, stat, sys, tomllib
 
 out, published, state_file, greeting = sys.argv[1:5]
 published = pathlib.Path(published)
-THEMES = pathlib.Path("/usr/share/obuntu/themes")
+THEMES = pathlib.Path("/usr/share/osmund/themes")
 DEFAULT_THEME = "osmund-admiralty" if (THEMES / "osmund-admiralty/colors.toml").is_file() else "obuntu-obsidian"
 NOLOGIN = ("nologin", "false", "sync", "halt", "shutdown")
 USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@\\$-]{0,255}$")
@@ -148,17 +169,20 @@ for d in ("/usr/share/wayland-sessions",):
                 exec_ = line[5:].strip()
             elif line.strip() in ("Hidden=true", "NoDisplay=true"):
                 hidden = True
+        # Our own desktop is there, but only offered where somebody asked for it
+        if f.stem == "osmund-own" and os.path.exists("/etc/osmund/own-session"):
+            hidden = False
         if exec_ and not hidden:
             sessions.append({"id": f.stem, "name": name or f.stem, "exec": exec_.split()})
 # Only offer the Obuntu session. The plain "Hyprland" and "Hyprland (uwsm)"
 # entries come from the hyprland package and start Hyprland without Obuntu's
 # config, which looks like a broken desktop. Admins who want them anyway:
-# touch /etc/obuntu/greeter-all-sessions
-if any(s["id"] == "obuntu" for s in sessions) and not os.path.exists("/etc/obuntu/greeter-all-sessions"):
+# touch /etc/osmund/greeter-all-sessions
+if any(s["id"] == "obuntu" for s in sessions) and not os.path.exists("/etc/osmund/greeter-all-sessions"):
     sessions = [s for s in sessions if s["id"] not in ("hyprland", "hyprland-uwsm")]
 sessions.sort(key=lambda s: (s["id"] != "obuntu", s["name"].lower()))
 if not sessions:
-    sessions = [{"id": "obuntu", "name": "Obuntu (Hyprland)", "exec": ["/usr/local/bin/obuntu-session"]}]
+    sessions = [{"id": "obuntu", "name": "OSmund (Hyprland)", "exec": ["/usr/local/bin/obuntu-session"]}]
 
 state = {}
 try:
@@ -257,17 +281,22 @@ cursor {
 }
 env = OBUNTU_GREETER_DATA,${WORK}/greeter.json
 env = OBUNTU_GREETER_MARKER,${MARKER}
-exec-once = quickshell -p ${SHARE}/greeter.qml > ${WORK}/quickshell.log 2>&1; read -r hp < ${WORK}/hypr.pid 2>/dev/null && kill -KILL "\$hp" 2>/dev/null || hyprctl dispatch exit
+exec-once = ${GREETER_SHELL_CMD} > ${WORK}/quickshell.log 2>&1; read -r hp < ${WORK}/hypr.pid 2>/dev/null && kill -KILL "\$hp" 2>/dev/null || hyprctl dispatch exit
 EOF
 
 command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null && plymouth quit --retain-splash 2>/dev/null || true
 # Work around upstream hyprland 0.53.3 / libaquamarine9 0.10.0 static-destruction
-# SIGSEGV in Aquamarine::CLogger::log during exit()/__cxa_finalize. Once quickshell
+# SIGSEGV in Aquamarine::CLogger::log during exit()/__cxa_finalize. Once the shell
 # finishes (after handing the session to greetd and writing $MARKER), terminating
 # the greeter compositor with SIGKILL lets the kernel close the DRM master fd
 # cleanly without dumping core.
+if [[ "$USE_OWN_GREETER" -eq 1 ]]; then
+  GREETER_WM_ARGV=(osmund-wm --backend "${OSMUND_WM_BACKEND:-drm}" --config "$WORK/hyprland.conf" --run-exec-once)
+else
+  GREETER_WM_ARGV=(Hyprland --config "$WORK/hyprland.conf")
+fi
 bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "${WORK}/hypr.pid" \
-  Hyprland --config "$WORK/hyprland.conf" > "$WORK/hyprland.log" 2>&1
+  "${GREETER_WM_ARGV[@]}" > "$WORK/hyprland.log" 2>&1
 rc=$?
 
 if [[ -f "$MARKER" ]]; then
@@ -277,4 +306,4 @@ fi
 
 # Graphical greeter died without logging anyone in: keep the logs for obuntu-diag, use the TUI.
 mkdir -p "$STATE_DIR" 2>/dev/null && cp -f "$WORK"/*.log "$STATE_DIR/" 2>/dev/null
-fallback_tui "graphical greeter exited (Hyprland rc=${rc}) without starting a session; logs in ${STATE_DIR}"
+fallback_tui "graphical greeter exited (${GREETER_WM_NAME} rc=${rc}) without starting a session; logs in ${STATE_DIR}"

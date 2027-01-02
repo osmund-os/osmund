@@ -155,7 +155,7 @@ def _ctl(*args: str) -> int:
 
 def _notify(title: str, body: str) -> None:
     if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-a", "Obuntu", "-i", "temperature-warm", title, body],
+        subprocess.run(["notify-send", "-a", "OSmund", "-i", "temperature-warm", title, body],
                        capture_output=True, timeout=10, check=False)
 
 

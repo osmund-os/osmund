@@ -1,4 +1,4 @@
-//! Native Windows Boot Critical-Path Analyzer & Optimizer (`obuntu-win boot-audit` / `boot-optimize`).
+//! Native Windows Boot Critical-Path Analyzer & Optimizer (`osmund-win boot-audit` / `boot-optimize`).
 //! Zero PowerShell, zero security compromise (NEVER touches Secure Boot, BitLocker, Defender ELAM, or Windows Update).
 
 use crate::{win_native, win_ops};
@@ -291,9 +291,9 @@ pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<Boo
         })
     };
 
-    // 7. Re-register ObuntuWinLivePatchTask (if present) with PT3M logon delay so login is instant!
+    // 7. Re-register OSmundLivePatchTask (if present) with PT3M logon delay so login is instant!
     let mut live_patch_task_delayed_logon = false;
-    if win_native::scheduled_task_exists_native("ObuntuWinLivePatchTask") {
+    if win_native::scheduled_task_exists_native("OSmundLivePatchTask") {
         let exe = obuntu_win_core::theme::resolve_sibling_exe("osmund-win.exe", "obuntu-win.exe");
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "SYSTEM".into());
         let xml = build_live_patch_task_xml(
@@ -302,11 +302,11 @@ pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<Boo
             "update --check --apply-staged",
         );
         if dry_run {
-            println!("[dry-run] [boot] Would delay ObuntuWinLivePatchTask logon trigger by PT3M");
+            println!("[dry-run] [boot] Would delay OSmundLivePatchTask logon trigger by PT3M");
             live_patch_task_delayed_logon = true;
         } else {
             live_patch_task_delayed_logon =
-                win_native::register_scheduled_task_xml("ObuntuWinLivePatchTask", &xml);
+                win_native::register_scheduled_task_xml("OSmundLivePatchTask", &xml);
         }
     }
 

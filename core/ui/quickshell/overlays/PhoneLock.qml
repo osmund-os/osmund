@@ -14,6 +14,9 @@ Item {
 
     property string pin: ""
     property string message: ""
+    property bool helpOpen: false      // the page for emergency calls
+    property string callsProblem: ""
+    signal emergency(string number)
     property int failedAttempts: 0
     property int waitSeconds: 0
     property bool checking: false
@@ -51,8 +54,17 @@ Item {
     function haptic(kind) {
         Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", kind]);
     }
+    property string nextAlarm: ""      // when it rings, or nothing
 
+    property string after: ""          // an app asked for here, opened once the phone is unlocked
+    property bool torch: false
     signal unlocked()
+    Process { id: torchProc; onExited: (code, status) => { if (code !== 0) lockRoot.torch = false; } }
+    function flipTorch() {
+        lockRoot.torch = !lockRoot.torch;
+        torchProc.command = ["/usr/lib/osmund/torch", lockRoot.torch ? "on" : "off"];
+        torchProc.running = true;
+    }
 
     function enterLockdown() {
         lockdownActive = true;
@@ -115,7 +127,7 @@ Item {
         if (fingerOn) fingerRetry.restart();
     }
     // Asked afresh each time the lock screen shows: a finger may have been added or removed
-    onVisibleChanged: { fingerReady = false; if (visible && !pinNeeded) readerCheck.running = true; }
+    onVisibleChanged: { lockRoot.helpOpen = false; if (visible) lockRoot.tellTime(); fingerReady = false; if (visible && !pinNeeded) readerCheck.running = true; }
 
     Process {
         id: readerCheck
@@ -178,24 +190,71 @@ Item {
     }
 
     Timer {
+        id: beat
         interval: 1000
-        running: true
+        // In the dark only a wait after wrong PINs goes on counting
+        running: lockRoot.visible || lockRoot.waitSeconds > 0
         repeat: true
         onTriggered: {
-            lockRoot.timeText = Qt.formatTime(new Date(), "HH:mm");
-            lockRoot.dateText = Qt.formatDate(new Date(), "dddd d MMMM");
+            lockRoot.tellTime();
             if (lockRoot.waitSeconds > 0) lockRoot.waitSeconds -= 1;
+            beat.interval = lockRoot.waitSeconds > 0 ? 1000 : Theme.untilMinute();
         }
+    }
+    onWaitSecondsChanged: if (waitSeconds > 0) beat.interval = 1000
+    function tellTime() {
+        lockRoot.timeText = Qt.formatTime(new Date(), "HH:mm");
+        lockRoot.dateText = Qt.formatDate(new Date(), "dddd d MMMM");
     }
 
     PhoneBackdrop {
         anchors.fill: parent
-        timeText: lockRoot.timeText
-        dateText: lockRoot.dateText
+        timeText: Theme.phoneOsmund && !(DisplaySafeArea.low && lockRoot.pinOpen) ? lockRoot.timeText : ""
+        dateText: Theme.phoneOsmund ? lockRoot.dateText : ""
+    }
+    Rectangle { visible: lockRoot.pinOpen && !Theme.phoneOsmund; anchors.fill: parent; color: Theme.alpha(Theme.c.bg, 0.5) }
+    // iOS: the date over one bold line. Android: the date on the left, hours over minutes.
+    Column {
+        visible: Theme.phoneIos && !lockRoot.pinOpen
+        id: iosClock
+        width: parent.width
+        y: DisplaySafeArea.beside(84, height, 24, lockRoot.height)
+        spacing: -6
+        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.dateText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.DemiBold }
+        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 118; font.weight: Font.Bold }
+    }
+    Text { visible: Theme.phoneAndroid && !lockRoot.pinOpen; x: 28; y: DisplaySafeArea.beside(72, height, 24, lockRoot.height); text: Qt.formatDate(new Date(), "ddd, d MMM") + (lockRoot.dateText === "" ? " " : ""); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl }
+    Column {
+        visible: Theme.phoneAndroid && !lockRoot.pinOpen
+        width: parent.width
+        y: DisplaySafeArea.low ? 136 : DisplaySafeArea.beside(232, height, 160, lockRoot.height)
+        spacing: DisplaySafeArea.low ? -34 : -60
+        Repeater {
+            model: 2
+            delegate: Text {
+                required property int index
+                width: lockRoot.width
+                horizontalAlignment: Text.AlignHCenter
+                text: lockRoot.timeText.split(":")[index] || ""
+                color: Theme.c.accent
+                font.family: Theme.font
+                font.pixelSize: DisplaySafeArea.low ? 100 : 190
+                font.weight: Font.Medium
+            }
+        }
+    }
+    Row {
+        visible: lockRoot.nextAlarm !== "" && !(DisplaySafeArea.low && lockRoot.pinOpen)
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: DisplaySafeArea.beside(Theme.phoneIos ? iosClock.y + 178 : Theme.phoneAndroid ? 116 : 144, 24, 24, lockRoot.height)
+        spacing: Theme.space2
+        Glyph { anchors.verticalCenter: parent.verticalCenter; name: "bell"; size: Theme.icon; ink: Theme.c.fg }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: lockRoot.nextAlarm; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; Accessible.role: Accessible.StaticText; Accessible.name: "Next alarm " + text }
     }
     OsmundWordmark {
+        visible: Theme.phoneOsmund && !DisplaySafeArea.low
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 52
+        y: DisplaySafeArea.beside(52, 28, 0, lockRoot.height)
         size: 28
     }
 
@@ -212,13 +271,18 @@ Item {
     Text {
         visible: !lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 56
-        text: lockRoot.message !== "" ? lockRoot.message : lockRoot.fingerOn ? "Touch the sensor, or swipe up for your PIN" : "Swipe up to unlock"
+        y: DisplaySafeArea.beside(parent.height - height - (Theme.phoneOsmund ? 56 : 32), height, 0, parent.height)
+        text: lockRoot.message !== "" ? lockRoot.message
+            : lockRoot.fingerOn ? "Touch the sensor, or swipe up for your PIN"
+            : Theme.phoneIos ? "Swipe up to open" : "Swipe up to unlock"
         color: Theme.c.fg
         font.family: Theme.font
-        font.pixelSize: Theme.textLg
+        font.pixelSize: Theme.phoneOsmund ? Theme.textLg : Theme.text
     }
+    // iOS: torch and camera in the corners. The camera still asks for the PIN first.
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-torch"; name: "Torch"; icon: "torch"; width: 60; x: 48; y: DisplaySafeArea.beside(parent.height - 132, 60, 0, parent.height); unlit: Theme.alpha(Theme.c.bg, 0.5); lit: "white"; on: lockRoot.torch; onPressed: lockRoot.flipTorch() }
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-camera"; name: "Camera"; icon: "camera"; width: 60; x: parent.width - 108; y: DisplaySafeArea.beside(parent.height - 132, 60, 0, parent.height); unlit: Theme.alpha(Theme.c.bg, 0.5); onPressed: { lockRoot.after = "camera"; lockRoot.pinOpen = true; } }
+    Rectangle { visible: Theme.phoneGestures; anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - 14; width: 150; height: 5; radius: 2.5; color: Theme.c.fg }
 
     // Android-style under-display optical fingerprint target positioned over the physical sensor
     FingerprintIcon {
@@ -251,9 +315,8 @@ Item {
     Column {
         visible: lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 36
-        spacing: 18
+        y: DisplaySafeArea.beside(parent.height - height - (DisplaySafeArea.low ? 24 : Theme.phoneIos ? 120 : 100), height, 24, parent.height)
+        spacing: DisplaySafeArea.low ? 10 : 18
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
@@ -265,6 +328,12 @@ Item {
             font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
+        FingerprintIndicator {
+            visible: lockRoot.fingerOn && !DisplaySafeArea.low
+            anchors.horizontalCenter: parent.horizontalCenter
+            opticalSensor: true
+            state: lockRoot.message === "Finger not recognised" ? "error" : "scanning"
+        }
         PinPad {
             anchors.horizontalCenter: parent.horizontalCenter
             entered: lockRoot.pin.length
@@ -273,5 +342,25 @@ Item {
             onBackspace: lockRoot.pin = lockRoot.pin.slice(0, -1)
             onAccepted: lockRoot.submit()
         }
+    }
+
+    // Anyone can call for help without the PIN
+    ObButton {
+        visible: lockRoot.pinOpen && !lockRoot.helpOpen
+        semanticId: "lock-emergency"
+        x: DisplaySafeArea.low ? parent.width - width - 12 : Math.round((parent.width - width) / 2)
+        y: DisplaySafeArea.low ? 8 : DisplaySafeArea.beside(parent.height - 76, height, 0, parent.height)
+        width: 140
+        height: 52
+        kind: "ghost"
+        text: "Emergency"
+        onClicked: lockRoot.helpOpen = true
+    }
+    PhoneEmergency {
+        visible: lockRoot.helpOpen
+        anchors.fill: parent
+        problem: lockRoot.callsProblem
+        onCalled: number => { lockRoot.helpOpen = false; lockRoot.emergency(number); }
+        onCloseRequested: lockRoot.helpOpen = false
     }
 }

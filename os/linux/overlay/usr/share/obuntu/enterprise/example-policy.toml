@@ -37,7 +37,7 @@ allowed_origins = ["http://archive.ubuntu.com/ubuntu", "http://security.ubuntu.c
                    "file:/var/lib/obuntu/local-repo"]
 remove_unlisted = false                  # true = disable source files that are entirely off-list
 
-[ai]                                     # written to /etc/obuntu/managed/ai.json
+[ai]                                     # written to /etc/osmund/managed/ai.json
 mode = "local"
 allow_cloud_providers = false
 approved_cloud_providers = []

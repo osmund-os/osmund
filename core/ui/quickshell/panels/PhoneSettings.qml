@@ -15,8 +15,12 @@ Rectangle {
     Accessible.name: "Phone Settings"
     signal closeRequested()
     signal openAboutRequested()
+    signal openAssistantRequested()
+    signal damageRequested()
 
-    property string page: "root" // root | wifi | join | display | privacy | fingerprint | developer
+    property var openApps: []
+    readonly property var rows: rootRows.model     // for the menu's search, so there is one list
+    property string page: "root" // root | wifi | join | display | sounds | battery | keyboard | termkeys | buttons | assistant | links | privacy | fingerprint | developer
     property bool busy: false
     property string statusNote: ""
 
@@ -52,7 +56,8 @@ Rectangle {
     Process { running: true; command: ["test", "-e", "/dev/video0"]; onExited: (code, status) => settings.hasCamera = code === 0 }
 
     // Display, Layout, Privacy & Developer state
-    property string mobileLayout: "osmund" // osmund | ios | android
+    readonly property string mobileLayout: Theme.phoneId
+    function setNav(how) { layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "nav", how]; layoutSetProc.running = true; }
     property bool macRandomised: true
     property bool usbDebugging: true
     property bool wirelessDebugging: false
@@ -65,7 +70,7 @@ Rectangle {
         : (wifiAvailable ? "Not connected" : "Hardware offline")
 
     Component.onCompleted: settings.refreshAll()
-    onVisibleChanged: if (visible) settings.refreshAll()
+    onVisibleChanged: { if (settings.visible) settings.refreshAll(); else picker.end(); }
     Timer {
         interval: 300
         running: settings.visible
@@ -74,7 +79,6 @@ Rectangle {
     }
     function refreshAll() {
         settings.refreshWifi();
-        layoutStatusProc.running = true;
         devStatusProc.running = true;
         fpListProc.running = true;
     }
@@ -119,8 +123,17 @@ Rectangle {
         settings.fpStep = "overview";
     }
 
+    // A row of the first page, tapped here or found by the menu
+    function openRow(id) {
+        if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
+        else if (id === "assistant") settings.openAssistantRequested();
+        else {
+            settings.page = id;
+            if (id === "wifi") { settings.refreshWifi(); settings.scanNetworks(true); }
+        }
+    }
     function setMobileLayout(id) {
-        settings.mobileLayout = id;
+        Theme.phoneId = id;
         layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "set", id];
         layoutSetProc.running = true;
     }
@@ -142,10 +155,59 @@ Rectangle {
     }
     // Joining: tap a network, type its password if it needs one
     property string joinSsid: ""
-    property string joinPassword: ""
     property bool joinShow: false
+    // What the side buttons do, read by osmund-mobile-keys at each press
+    property var buttons: ({ power_double: "none", power_long: "menu", volume_up_long: "volume", volume_down_long: "volume" })
+    property string picking: ""        // the button being set
+    readonly property var buttonRows: [
+        { id: "power_long", name: "Hold the power button" },
+        { id: "power_double", name: "Press the power button twice" },
+        { id: "volume_up_long", name: "Hold volume up" },
+        { id: "volume_down_long", name: "Hold volume down" }
+    ]
+    readonly property var buttonActions: [
+        { id: "volume", name: "Keep changing the volume", icon: "sound" },
+        { id: "assistant", name: "Assistant", icon: "mic" },
+        { id: "search", name: "Menu and search", icon: "search" },
+        { id: "menu", name: "Power menu", icon: "power" },
+        { id: "torch", name: "Torch", icon: "torch" },
+        { id: "camera", name: "Camera", icon: "camera" },
+        { id: "silent", name: "Silent on or off", icon: "mute-bell" },
+        { id: "screenshot", name: "Screenshot", icon: "image" },
+        { id: "half", name: "Use the good half", icon: "half" },
+        { id: "none", name: "Nothing", icon: "close" }
+    ]
+    function actionName(id) { const a = settings.buttonActions.find(x => x.id === id); return a ? a.name : "Nothing"; }
+    function setButton(what, id) {
+        const n = Object.assign({}, settings.buttons);
+        n[what] = id;
+        settings.buttons = n;
+        buttonsFile.setText(JSON.stringify(n) + "\n");
+        settings.picking = "";
+    }
+    FileView {
+        id: buttonsFile
+        path: Quickshell.env("HOME") + "/.config/osmund/buttons.json"
+        printErrors: false
+        onLoaded: { try { settings.buttons = Object.assign({}, settings.buttons, JSON.parse(text())); } catch (e) {} }
+    }
+    property int screenOffAfter: 120
+    property bool silent: false
+    onPageChanged: { scroller.contentY = 0; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
+    Process {
+        id: volumeProc
+        command: ["/usr/lib/osmund/volume", "get"]
+        stdout: StdioCollector { id: volumeOut }
+        onExited: (code, status) => { try { settings.silent = JSON.parse(volumeOut.text).silent === true; } catch (e) {} }
+    }
+    FileView {
+        path: Quickshell.env("HOME") + "/.config/osmund/screen-off-after"
+        printErrors: false
+        onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
+    }
     function goBack() {
-        settings.joinPassword = "";
+        if (picker.box) { picker.end(); return; }
+        joinField.clear();
         if (settings.page === "fingerprint") {
             if (settings.fpStep !== "overview") {
                 settings.cancelFpFlow();
@@ -153,14 +215,14 @@ Rectangle {
             }
             settings.page = "privacy";
         } else {
-            settings.page = settings.page === "join" ? "wifi" : "root";
+            settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
         }
         settings.qrPngPath = "";
         settings.statusNote = "";
     }
     function pickNetwork(n) {
         if (settings.busy || n.active) return;
-        settings.joinPassword = "";
+        joinField.clear();
         settings.joinShow = false;
         settings.statusNote = "";
         settings.joinSsid = n.ssid;
@@ -171,7 +233,7 @@ Rectangle {
         if (settings.busy) return;
         settings.busy = true;
         settings.statusNote = "Joining " + settings.joinSsid + "…";
-        joinProc.stdinText = JSON.stringify({ ssid: settings.joinSsid, password: settings.joinPassword });
+        joinProc.stdinText = JSON.stringify({ ssid: settings.joinSsid, password: joinField.text });
         joinProc.running = true;
     }
     Process {
@@ -185,7 +247,7 @@ Rectangle {
             let j = null;
             try { j = JSON.parse(joinOut.text); } catch (e) {}
             if (j && j.ok) {
-                settings.joinPassword = "";
+                joinField.clear();
                 settings.page = "wifi";
                 settings.refreshWifi();
                 settings.scanNetworks(false);
@@ -220,17 +282,6 @@ Rectangle {
         wifiActionProc.running = true;
     }
 
-    Process {
-        id: layoutStatusProc
-        command: ["/usr/lib/osmund/mobile-layout", "status"]
-        stdout: StdioCollector { id: lsOut }
-        onExited: (code, status) => {
-            try {
-                const j = JSON.parse(lsOut.text);
-                if (j && j.ok && j.layout) settings.mobileLayout = j.layout;
-            } catch (e) {}
-        }
-    }
     Process {
         id: layoutSetProc
         command: ["/usr/lib/osmund/mobile-layout", "status"]
@@ -420,11 +471,12 @@ Rectangle {
     height: Math.min(parent ? parent.height - 28 : 760, col.height + 36)
     radius: Theme.panelRadius(Theme.radiusLg)
     color: Theme.panelBg
-    border.width: 1
+    border.width: Theme.phoneOsmund ? 1 : 0
     border.color: Theme.panelBorder
     GlassRim {}
 
     Flickable {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 16
         contentHeight: col.height
@@ -452,6 +504,12 @@ Rectangle {
                         : settings.page === "wifi" ? "Wi-Fi & Hotspot"
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
+                        : settings.page === "sounds" ? "Sounds"
+                        : settings.page === "buttons" ? "Buttons"
+                        : settings.page === "battery" ? "Battery"
+                        : settings.page === "links" ? "Maps & Email"
+                        : settings.page === "keyboard" ? "Keyboard"
+                        : settings.page === "termkeys" ? "Terminal keys"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : settings.page === "fingerprint" ? "Fingerprint Unlock"
                         : "Developer Options"
@@ -486,9 +544,16 @@ Rectangle {
                         id: rootGroup
                         width: parent.width
                         Repeater {
+                            id: rootRows
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
-                                { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
+                                { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
+                                { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "battery", icon: "battery", title: "Battery", sub: "What used it, and what may go on out of sight" },
+                                { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
+                                { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
+                                { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
+                                { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: settings.fpEnrolled > 0 ? (settings.fpEnrolled + " fingerprint" + (settings.fpEnrolled === 1 ? "" : "s") + " · CE+ v3.3.1") : "Fingerprint · Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -509,7 +574,8 @@ Rectangle {
                                     color: rowMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent"
                                 }
                                 Rectangle { visible: rowItem.index > 0; x: 52; width: parent.width - 52; height: 1; color: Theme.c.border }
-                                Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: rowItem.modelData.icon; size: 20; ink: Theme.c.accent }
+                                Rectangle { visible: !Theme.phoneOsmund; x: 26 - width / 2; anchors.verticalCenter: parent.verticalCenter; width: Theme.phoneIos ? 32 : 38; height: width; radius: Theme.phoneIos ? 9 : 19; color: Theme.phoneIos ? Theme.phoneTint(rowItem.modelData.id) : Theme.c.accent2 }
+                                Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: rowItem.modelData.icon; size: 20; ink: Theme.phoneOsmund ? Theme.c.accent : Theme.phoneIos ? "white" : Theme.onColor(Theme.c.accent2) }
                                 Column {
                                     x: 52
                                     width: parent.width - 88
@@ -522,24 +588,16 @@ Rectangle {
                                 MouseArea {
                                     id: rowMa
                                     anchors.fill: parent
-                                    onClicked: {
-                                        if (rowItem.modelData.id === "about") {
-                                            settings.closeRequested();
-                                            settings.openAboutRequested();
-                                        } else {
-                                            settings.page = rowItem.modelData.id;
-                                            if (rowItem.modelData.id === "wifi") {
-                                                settings.refreshWifi();
-                                                settings.scanNetworks(true);
-                                            }
-                                        }
-                                    }
+                                    onClicked: settings.openRow(rowItem.modelData.id)
                                 }
                             }
                         }
                     }
                 }
             }
+
+            // ---- MAPS & EMAIL ----
+            PhoneLinks { visible: settings.page === "links"; width: parent.width }
 
             // ---- WI-FI & HOTSPOT PAGE (QR SCAN + QR SHARE) ----
             Column {
@@ -708,15 +766,17 @@ Rectangle {
                     color: Theme.c.surface
                     border.width: 1
                     border.color: Theme.c.accent
-                    Text {
+                    EditLine {
+                        id: joinField
+                        shown: settings.visible && settings.page === "join"
+                        objectName: "wifi-password"
                         x: 16
                         width: parent.width - 100
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: settings.joinPassword === "" ? "Password" : settings.joinShow ? settings.joinPassword : "•".repeat(settings.joinPassword.length)
-                        color: settings.joinPassword === "" ? Theme.c.muted : Theme.c.fg
-                        font.family: Theme.font
-                        font.pixelSize: 18
-                        elide: Text.ElideLeft
+                        height: parent.height
+                        placeholder: "Password"
+                        hidden: !settings.joinShow
+                        guarded: true
+                        marks: picker
                     }
                     ObButton { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; kind: "ghost"; text: settings.joinShow ? "Hide" : "Show"; onClicked: settings.joinShow = !settings.joinShow }
                 }
@@ -729,9 +789,27 @@ Rectangle {
                 visible: settings.page === "display"
                 width: parent.width
                 spacing: 10
+                Text { text: "Brightness"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { width: parent.width }
+                Text { text: "Turn the screen off after"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Repeater {
+                        model: [ { s: 30, t: "30 s" }, { s: 60, t: "1 min" }, { s: 120, t: "2 min" }, { s: 300, t: "5 min" }, { s: 0, t: "Never" } ]
+                        delegate: ObButton {
+                            required property var modelData
+                            semanticId: "screen-off-" + modelData.s
+                            width: Math.floor((parent.width - 32) / 5)
+                            kind: settings.screenOffAfter === modelData.s ? "primary" : "secondary"
+                            text: modelData.t
+                            onClicked: { settings.screenOffAfter = modelData.s; Quickshell.execDetached(["sh", "-c", "mkdir -p \"$HOME/.config/osmund\" && echo " + modelData.s + " > \"$HOME/.config/osmund/screen-off-after\""]); }
+                        }
+                    }
+                }
                 Text {
                     width: parent.width
-                    text: "Home Screen Layout (OSmund Admiralty Theme)"
+                    text: "Phone style"
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm
@@ -759,9 +837,105 @@ Rectangle {
                         onClicked: settings.setMobileLayout("android")
                     }
                 }
-                ObRow {
-                    label: "Admiralty Dark Theme"
-                    ObToggle { checked: Theme.dark; onToggled: Theme.setDark(!Theme.dark) }
+                Text {
+                    width: parent.width
+                    text: Theme.phoneIos ? "Dock and App Library, a control page from the top, and swipes to move around."
+                        : Theme.phoneAndroid ? "Search and favourites at the bottom, wide switches from the top, and swipes to move around."
+                        : "OSmund's own look, the same as on your computer."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
+                Text { width: parent.width; text: "Moving around"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    ObButton { semanticId: "nav-gestures"; kind: Theme.phoneGestures ? "primary" : "secondary"; text: "Swipes"; onClicked: settings.setNav("gestures") }
+                    ObButton { semanticId: "nav-buttons"; kind: Theme.phoneGestures ? "secondary" : "primary"; text: "Three buttons"; onClicked: settings.setNav("buttons") }
+                }
+                PhoneSwitch {
+                    label: "Dark look"
+                    checked: Theme.dark
+                    onToggled: Theme.saveLook(!Theme.dark)
+                }
+                Text { width: parent.width; text: "Damaged screen"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSwitch { label: "Use only the good part"; checked: DisplaySafeArea.on; onToggled: DisplaySafeArea.flip() }
+                ObButton { semanticId: "damage-mark"; width: parent.width; height: Theme.controlH; text: DisplaySafeArea.marked ? "Change the damaged part" : "Mark the damaged part"; onClicked: settings.damageRequested() }
+                PhoneSwitch { label: "Swipe on the black part"; checked: DisplaySafeArea.saved.touch_works; onToggled: DisplaySafeArea.keep(Object.assign({}, DisplaySafeArea.saved, { touch_works: !DisplaySafeArea.saved.touch_works })) }
+                Text {
+                    width: parent.width
+                    text: "The black part takes no taps. If touch still works there, swipes can: up for home, sideways for back. The pull-down and Settings, Buttons can turn the good part on in one press."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            // ---- SOUNDS PAGE ----
+            Column {
+                visible: settings.page === "sounds"
+                width: parent.width
+                spacing: 10
+                PhoneSwitch {
+                    label: "Silent"
+                    checked: settings.silent
+                    onToggled: { settings.silent = !settings.silent; Quickshell.execDetached(["/usr/lib/osmund/volume", "silent", settings.silent ? "on" : "off"]); }
+                }
+                Text { text: "Ringer and texts"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Ringer volume"; icon: "bell"; read: ["/usr/lib/osmund/volume", "get"]; field: "ringer"; write: ["/usr/lib/osmund/volume", "set", "ringer"]; least: 0; width: parent.width }
+                Text { text: "Music, videos and apps"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
+                Text { text: "Calls"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Call volume"; icon: "phone"; read: ["/usr/lib/osmund/volume", "get"]; field: "call"; write: ["/usr/lib/osmund/volume", "set", "call"]; least: 0; width: parent.width }
+                Text { text: "Alarms and timers"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Alarm volume"; icon: "clock"; read: ["/usr/lib/osmund/volume", "get"]; field: "alarm"; write: ["/usr/lib/osmund/volume", "set", "alarm"]; least: 0.3; width: parent.width }
+                Text {
+                    width: parent.width
+                    text: "The side buttons change the call in a call, media while something plays, and the ringer the rest of the time. Either one hushes a ringing phone. Alarms sound in Silent too."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
+            // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
+            Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }
+
+            PhoneBatterySettings { visible: settings.visible && settings.page === "battery"; width: parent.width }
+
+            // ---- BUTTONS PAGE ----
+            Column {
+                visible: settings.page === "buttons"
+                width: parent.width
+                spacing: 4
+                Repeater {
+                    model: settings.buttonRows
+                    delegate: Item {
+                        id: buttonRow
+                        required property var modelData
+                        objectName: "button-" + modelData.id
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.name + ", " + settings.actionName(settings.buttons[modelData.id])
+                        width: parent.width
+                        height: 64
+                        Rectangle { anchors.fill: parent; radius: Theme.radius; color: buttonMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent" }
+                        Text { x: 4; y: 10; text: buttonRow.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Text { x: 4; y: 34; text: settings.actionName(settings.buttons[buttonRow.modelData.id]); color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                        Glyph { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; name: "next"; size: 16; ink: Theme.c.muted }
+                        MouseArea { id: buttonMa; anchors.fill: parent; onClicked: settings.picking = buttonRow.modelData.id }
+                    }
+                }
+                Text {
+                    width: parent.width
+                    text: "A short press of the power button always turns the screen on or off. Power and volume together take a screenshot. Holding power for ten seconds restarts the phone."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
                 }
             }
 
@@ -982,34 +1156,28 @@ Rectangle {
                 visible: settings.page === "developer"
                 width: parent.width
                 spacing: 8
-                ObRow {
+                PhoneSwitch {
                     label: "USB Debugging (SSH " + settings.devUsbIp + ")"
-                    ObToggle {
-                        checked: settings.usbDebugging
-                        onToggled: {
-                            settings.usbDebugging = !settings.usbDebugging;
-                            settings.setDevOption("usb-debug", settings.usbDebugging);
-                        }
+                    checked: settings.usbDebugging
+                    onToggled: {
+                        settings.usbDebugging = !settings.usbDebugging;
+                        settings.setDevOption("usb-debug", settings.usbDebugging);
                     }
                 }
-                ObRow {
+                PhoneSwitch {
                     label: "Wireless Debugging" + (settings.devWifiIp !== "" ? " (" + settings.devWifiIp + ")" : "")
-                    ObToggle {
-                        checked: settings.wirelessDebugging
-                        onToggled: {
-                            settings.wirelessDebugging = !settings.wirelessDebugging;
-                            settings.setDevOption("wireless-debug", settings.wirelessDebugging);
-                        }
+                    checked: settings.wirelessDebugging
+                    onToggled: {
+                        settings.wirelessDebugging = !settings.wirelessDebugging;
+                        settings.setDevOption("wireless-debug", settings.wirelessDebugging);
                     }
                 }
-                ObRow {
+                PhoneSwitch {
                     label: "Allow App Sideloading (.apk / .ipa / .deb)"
-                    ObToggle {
-                        checked: settings.sideloadingEnabled
-                        onToggled: {
-                            settings.sideloadingEnabled = !settings.sideloadingEnabled;
-                            settings.setDevOption("sideload-policy", settings.sideloadingEnabled);
-                        }
+                    checked: settings.sideloadingEnabled
+                    onToggled: {
+                        settings.sideloadingEnabled = !settings.sideloadingEnabled;
+                        settings.setDevOption("sideload-policy", settings.sideloadingEnabled);
                     }
                 }
                 Text {
@@ -1025,13 +1193,26 @@ Rectangle {
     }
 
     TouchKeyboard {
+        id: typist
         visible: settings.page === "join"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        onKeyPressed: t => settings.joinPassword = (settings.joinPassword + t).slice(0, 64)
-        onBackspacePressed: settings.joinPassword = settings.joinPassword.slice(0, -1)
+        into: joinField
+        kind: "password"
+        enter: "go"
+        onKeyPressed: t => joinField.insert(t)
+        onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()
+    }
+    PhoneSelect { id: picker; keysH: typist.visible ? typist.height + 12 : 0 }
+    PhoneSheet {
+        visible: settings.picking !== ""
+        anchors.fill: parent
+        title: { const r = settings.buttonRows.find(x => x.id === settings.picking); return r ? r.name : ""; }
+        items: settings.buttonActions.filter(a => a.id !== "volume" || settings.picking.startsWith("volume"))
+        onChosen: id => settings.setButton(settings.picking, id)
+        onCloseRequested: settings.picking = ""
     }
 }

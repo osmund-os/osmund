@@ -115,9 +115,9 @@ fn descriptor() -> u64 {
         d
     })
 }
-extern "sysv64" fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(descriptor(), [a, b, c])
-}
+} }
 /// Type and address of the default value of `object`.
 fn default_value(object: u64) -> (u64, u64) {
     let md = rd64(object);

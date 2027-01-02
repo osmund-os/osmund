@@ -1,0 +1,162 @@
+From e1628d26fe25b9b26bbf1c098b7f80ba5ffa0cdb Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Thu, 31 Dec 2026 20:53:24 +0000
+Subject: [PATCH] regulator: slg51000: support boards that switch the chip's
+ own supplies
+
+The Pixel 6 and 6 Pro feed the SLG51000 camera PMIC from two switched board
+rails, and need a further GPIO high once the chip is ready. Take the rails
+(vbb, vbuck) before the chip select and release them after it, check that
+the chip answers before anything it feeds is switched, and drive the new
+dlg,pu GPIO. Boards without these properties behave as before, apart from
+the logged pattern ID and the new check.
+
+The order and the waits are from Google's GPL-2.0 gs101 kernel
+(drivers/mfd/slg51000-core.c).
+---
+ .../bindings/regulator/dlg,slg51000.yaml      | 16 +++++
+ drivers/regulator/slg51000-regulator.c        | 70 ++++++++++++++++++-
+ 2 files changed, 85 insertions(+), 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml b/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
+index bad1404..bfaaade 100644
+--- a/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
++++ b/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
+@@ -25,6 +25,22 @@ properties:
+     description:
+       GPIO for chip select
+ 
++  dlg,pu-gpios:
++    maxItems: 1
++    description:
++      GPIO the board needs high once the chip is ready, before any output is
++      enabled
++
++  vbb-supply:
++    description:
++      Switched board supply (buck-boost) feeding the chip, if the chip has to
++      turn it on before its chip select
++
++  vbuck-supply:
++    description:
++      Switched board supply (buck) feeding the chip, if the chip has to turn
++      it on before its chip select
++
+   vin3-supply:
+     description:
+       Input supply for ldo3, required if regulator is enabled
+diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
+index d682764..1cee659 100644
+--- a/drivers/regulator/slg51000-regulator.c
++++ b/drivers/regulator/slg51000-regulator.c
+@@ -41,6 +41,7 @@ struct slg51000 {
+ 	struct regulator_desc *rdesc[SLG51000_MAX_REGULATORS];
+ 	struct regulator_dev *rdev[SLG51000_MAX_REGULATORS];
+ 	struct gpio_desc *cs_gpiod;
++	struct gpio_desc *pu_gpiod;
+ 	int chip_irq;
+ };
+ 
+@@ -435,17 +436,60 @@ static void slg51000_clear_fault_log(struct slg51000 *chip)
+ 		dev_dbg(chip->dev, "Fault log: FLT_POR\n");
+ }
+ 
++/* Before its input rails go away: outputs idle, back to low-power reset */
++static void slg51000_board_power_off(void *data)
++{
++	struct slg51000 *chip = data;
++
++	if (chip->pu_gpiod) {
++		gpiod_set_value_cansleep(chip->pu_gpiod, 0);
++		fsleep(1000);
++	}
++	if (chip->cs_gpiod) {
++		gpiod_set_value_cansleep(chip->cs_gpiod, 0);
++		fsleep(10000);
++	}
++}
++
++/*
++ * Boards that switch the chip's own input rails (the Pixel 6's camera PMIC)
++ * name them here: they come up before the chip select, in stock's order, and
++ * go down after it.
++ */
++static int slg51000_board_supplies(struct device *dev)
++{
++	static const char * const names[] = { "vbb", "vbuck" };
++	unsigned int i, found = 0;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(names); i++) {
++		ret = devm_regulator_get_enable_optional(dev, names[i]);
++		if (ret == -ENODEV)
++			continue;
++		if (ret)
++			return dev_err_probe(dev, ret, "%s supply\n", names[i]);
++		found++;
++	}
++
++	return found;
++}
++
+ static int slg51000_i2c_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+ 	struct slg51000 *chip;
+ 	struct gpio_desc *cs_gpiod;
+-	int error, ret;
++	int error, ret, board_supplies;
++	u8 id[3];
+ 
+ 	chip = devm_kzalloc(dev, sizeof(struct slg51000), GFP_KERNEL);
+ 	if (!chip)
+ 		return -ENOMEM;
+ 
++	board_supplies = slg51000_board_supplies(dev);
++	if (board_supplies < 0)
++		return board_supplies;
++
+ 	cs_gpiod = devm_gpiod_get_optional(dev, "dlg,cs",
+ 					   GPIOD_OUT_HIGH |
+ 						GPIOD_FLAGS_BIT_NONEXCLUSIVE);
+@@ -457,6 +501,13 @@ static int slg51000_i2c_probe(struct i2c_client *client)
+ 		chip->cs_gpiod = cs_gpiod;
+ 	}
+ 
++	/* A high chip select must not outlive the rails switched above */
++	if (board_supplies) {
++		ret = devm_add_action_or_reset(dev, slg51000_board_power_off, chip);
++		if (ret)
++			return ret;
++	}
++
+ 	usleep_range(10000, 11000);
+ 
+ 	i2c_set_clientdata(client, chip);
+@@ -470,6 +521,23 @@ static int slg51000_i2c_probe(struct i2c_client *client)
+ 		return error;
+ 	}
+ 
++	/* The chip must answer before anything it feeds is switched */
++	ret = regmap_bulk_read(chip->regmap, SLG51000_SYSCTL_PATN_ID_B0,
++			       id, sizeof(id));
++	if (ret)
++		return dev_err_probe(dev, ret, "no answer\n");
++	dev_info(dev, "pattern ID 0x%02x%02x%02x\n", id[2], id[1], id[0]);
++
++	/* Raised once the chip is ready, before any output is enabled */
++	chip->pu_gpiod = devm_gpiod_get_optional(dev, "dlg,pu", GPIOD_OUT_HIGH);
++	if (IS_ERR(chip->pu_gpiod)) {
++		ret = PTR_ERR(chip->pu_gpiod);
++		chip->pu_gpiod = NULL;
++		return dev_err_probe(dev, ret, "dlg,pu GPIO\n");
++	}
++	if (chip->pu_gpiod)
++		fsleep(1000);
++
+ 	ret = slg51000_regulator_init(chip);
+ 	if (ret < 0) {
+ 		dev_err(chip->dev, "Failed to init regulator(%d)\n", ret);
+-- 
+2.53.0
+

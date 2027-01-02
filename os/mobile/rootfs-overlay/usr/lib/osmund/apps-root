@@ -1,0 +1,193 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The part of `apps` that runs as root (osmund-apps.socket). It takes an app's name, never a package or a
+# path, and decides for itself what may come and go.
+#   can ID | remove ID           ID is a desktop file's name
+#   look ID | get ID | drop ID   ID is a line of get-apps. Hanging up ends a download
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C
+say() { printf '{"%s":%s,"how":"%s","why":"%s"}\n' "$1" "$2" "${3:-}" "${4:-}"; exit 0; }
+IFS=' ' read -r -t 5 what id rest || exit 0
+[[ $what =~ ^(can|remove|look|get|drop)$ ]] && [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ ]] && [[ -z $rest ]] || say ok false "" "Not an app"
+if [[ $what =~ ^(look|get|drop)$ ]]; then
+  trap '' PIPE                    # who asked may be gone; what is half in place is still finished
+  tell() { printf '{%s}\n' "$1" 2>/dev/null; }
+  fail() { tell "\"ok\":false,\"wrong\":\"$1\",\"why\":\"$2\""; exit 0; }
+  how=""
+  IFS='|' read -r _ how goods _ < <(grep -m1 "^$id|" "${OSMUND_GET_APPS:-/usr/share/osmund/mobile/get-apps}")
+  [[ $how == apt || $how == flatpak ]] || fail phones "There is no version of it for phones"
+  read -ra goods <<< "$goods"
+  kept=/var/lib/osmund/apps/$id   # what came along with it, so that can go too
+  work=$(mktemp -d)               # in this service's own /tmp, which goes when it ends
+  : > "$work/log"
+  part_of() { awk -v p="${1//[!0-9.]/}" 'BEGIN { printf "%.3f", p / 100 }'; }
+
+  # What went wrong, in words, from what the tools wrote
+  explain() {
+    [[ -e $work/stopped ]] && fail stopped "Stopped. Nothing was installed"
+    if grep -qiE 'no space left|enough (free |disk )?space' "$work/log"; then fail space "There isn't enough room on the phone"; fi
+    if grep -qiE 'unable to locate package|no installation candidate|nothing matches' "$work/log"; then fail phones "There is no version of it for phones"; fi
+    if grep -qiE 'could not resolve|temporary failure|could not connect|unable to connect|failed to fetch|network is unreachable|timed? ?out|connection (failed|refused|reset)' "$work/log"; then fail internet "No internet. Check Wi-Fi and try again"; fi
+    tail -n 20 "$work/log" >&2
+    fail other "$1"
+  }
+  # Something that may be stopped half way. The first word is how what it writes becomes progress
+  stoppable() {
+    local words=$1 job code; shift
+    [[ -e $work/stopped ]] && explain
+    setsid "$@" > >(stdbuf -oL tr '\r' '\n' | tee -a "$work/log" | "$words") 2>> "$work/log" < /dev/null &
+    job=$!
+    echo "$job" > "$work/job"
+    wait "$job"; code=$?
+    : > "$work/job"
+    return "$code"
+  }
+  listen() {
+    local job
+    while read -r _ <&4; do :; done
+    : > "$work/stopped"
+    # More than once: one may be between two jobs
+    for _ in 1 2 3 4; do
+      job=$(cat "$work/job" 2>/dev/null)
+      [[ -n $job ]] && kill -TERM -- "-$job" 2>/dev/null
+      sleep 0.3
+    done
+  }
+  quiet() { cat > /dev/null; }
+  apt_words() { local k part; while IFS=: read -r k _ part _; do [[ $k == dlstatus ]] && tell "\"at\":\"download\",\"stop\":true,\"part\":$(part_of "$part")"; done; }
+  flat_words() {
+    local line n=1 of=1
+    while read -r line; do
+      [[ $line =~ ([0-9]+)/([0-9]+) && ${BASH_REMATCH[2]} -gt 0 ]] && n=${BASH_REMATCH[1]} of=${BASH_REMATCH[2]}
+      [[ $line =~ ([0-9]{1,3})% ]] && tell "\"at\":\"download\",\"stop\":true,\"part\":$(part_of "$(( (100 * (n - 1) + BASH_REMATCH[1]) / of ))")"
+    done
+  }
+  lists() {
+    [[ -n $(find /var/lib/apt/lists -name '*Packages*' -mmin -1440 -print -quit 2>/dev/null) ]] && return
+    stoppable quiet apt-get -q -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o APT::Update::Error-Mode=any update || explain "The list of apps could not be read"
+  }
+  # Bytes to download, and bytes it takes when it is in place
+  apt_size() {
+    apt-get -s --no-install-recommends install -- "$@" > "$work/plan" 2>> "$work/log" || return 1
+    get=$(apt-get --print-uris -qq --no-install-recommends install -- "$@" 2>> "$work/log" | awk "/^'/ { n += \$3 } END { printf \"%d\", n }")
+    mapfile -t news < <(awk '$1 == "Inst" { print $2 }' "$work/plan")
+    use=0
+    [[ ${#news[@]} -eq 0 ]] || use=$(apt-cache --no-all-versions show -- "${news[@]}" 2>/dev/null | awk '/^Installed-Size:/ { n += $2 } END { printf "%d", n * 1024 }')
+  }
+  flat_size() {
+    local facts base
+    facts=$(curl -fsS --max-time 15 "https://flathub.org/api/v2/summary/$1" 2>> "$work/log") || return 1
+    [[ $facts == *"\"$(uname -m)\""* ]] || fail phones "There is no version of it for phones"
+    number() { grep -o "\"$1\": *[0-9]*" <<< "$facts" | head -n1 | tr -dc 0-9; }
+    get=$(number download_size); use=$(number installed_size)
+    # The parts that many apps share come with the first of them
+    base=$(grep -o '"runtime": *"[^"]*' <<< "$facts" | head -n1 | sed 's/.*"//; s|/[^/]*/|//|')
+    flatpak info --system "$base" > /dev/null 2>&1 || shared=true
+  }
+  size() {
+    shared=false; get=0; use=0
+    if [[ $how == apt ]]; then lists; apt_size "${goods[@]}"; else flat_size "${goods[0]}"; fi || explain "Its size could not be read"
+    get=${get:-0} use=${use:-0} free=$(df -B1 --output=avail / | tail -n1 | tr -dc 0-9)
+  }
+  room() {
+    local more=300000000; [[ $shared == true ]] && more=1800000000
+    (( free > use + get + more )) || fail space "There isn't enough room on the phone"
+  }
+  # Downloading can be stopped. Putting it in place can't: that would leave it in pieces
+  apt_get() {
+    stoppable apt_words apt-get -y -q --no-install-recommends --download-only -o Acquire::Retries=1 -o APT::Status-Fd=1 install -- "$@" || explain "It could not be downloaded"
+    [[ -e $work/stopped ]] && explain
+    tell '"at":"install","stop":false,"part":0'
+    apt-get -y -q --no-install-recommends --no-download -o APT::Status-Fd=3 -o Dpkg::Use-Pty=0 install -- "$@" 3>&1 >> "$work/log" 2>&1 < /dev/null \
+      | while IFS=: read -r k _ part _; do [[ $k == pmstatus ]] && tell "\"at\":\"install\",\"stop\":false,\"part\":$(part_of "$part")"; done
+    [[ ${PIPESTATUS[0]} -eq 0 ]] || explain "It could not be put in place"
+  }
+
+  if [[ $what == look ]]; then
+    size
+    tell "\"ok\":true,\"get\":$get,\"use\":$use,\"free\":$free,\"shared\":$shared"
+    exit 0
+  fi
+  exec 9> "${OSMUND_APPS_LOCK:-/run/osmund-apps.lock}"
+  flock -n 9 || fail busy "Another app is being installed or removed"
+
+  if [[ $what == get ]]; then
+    exec 4<&0
+    listen 9>&- &
+    trap 'kill %1 2>/dev/null' EXIT
+    tell '"at":"start","stop":true,"part":0'
+    size
+    room
+    if [[ $how == apt ]]; then
+      mkdir -p "${kept%/*}" && printf '%s\n' "${news[@]}" > "$kept"
+      apt_get "${goods[@]}"
+    else
+      if ! command -v flatpak > /dev/null 2>&1; then lists; apt_get flatpak; fi
+      tell '"at":"download","stop":true,"part":0'
+      stoppable quiet flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || explain "Flathub could not be reached"
+      stoppable flat_words flatpak install --system -y flathub "${goods[0]}" || explain "It could not be installed"
+    fi
+    tell '"ok":true'
+    exit 0
+  fi
+
+  # drop
+  if [[ $how == flatpak ]]; then
+    flatpak uninstall --system -y --noninteractive "${goods[0]}" >> "$work/log" 2>&1 || explain "It could not be removed"
+    flatpak uninstall --system -y --noninteractive --unused >> "$work/log" 2>&1
+    tell '"ok":true'
+    exit 0
+  fi
+  for one in "${goods[@]}"; do
+    if [[ $one != firefox ]] && grep -qxF "$one" /usr/share/osmund/mobile/system-packages 2>/dev/null; then fail other "It is part of OSmund"; fi
+  done
+  if [[ ${goods[0]} == firefox ]] && grep -qs '^Exec=/usr/lib/osmund/phone-\(webapp\|t3code\)' /usr/share/applications/*.desktop; then fail other "T3 Code and X run in Firefox"; fi
+  while read -r one; do
+    known=no
+    for main in "${goods[@]}"; do [[ $one == "$main" || $one == "$main"-* ]] && known=yes; done
+    [[ $known == yes ]] || fail other "Other parts of the phone need it"
+  done < <(apt-get -s remove -- "${goods[@]}" 2>/dev/null | awk '$1 == "Remv" { print $2 }')
+  apt-get -y -q remove -- "${goods[@]}" >> "$work/log" 2>&1 || explain "It could not be removed"
+  # What came only for it goes as well, if nothing else would
+  if [[ -s $kept ]] && ! apt-get -s autoremove 2>/dev/null | awk '$1 == "Remv" { print $2 }' | grep -qvxFf "$kept"; then
+    apt-get -y -q autoremove >> "$work/log" 2>&1
+  fi
+  tell '"ok":true'
+  exit 0
+fi
+
+key=can; [[ $what == remove ]] && key=ok
+file=/usr/share/applications/$id.desktop
+[[ -f $file && ! -L $file ]] || say $key false "" "No such app"
+package=$(dpkg-query -S "$file" 2>/dev/null | cut -d: -f1 | head -n1)
+
+if [[ -n $package ]]; then
+  # What the phone needs, by name. Firefox is an app like any other, but web apps run in it.
+  if [[ $package != firefox ]] && grep -qxF "$package" /usr/share/osmund/mobile/system-packages 2>/dev/null; then
+    say $key false "" "It is part of OSmund"
+  fi
+  if [[ $package == firefox ]] && grep -qs '^Exec=/usr/lib/osmund/phone-\(webapp\|t3code\)' /usr/share/applications/*.desktop; then
+    say $key false "" "T3 Code and X run in Firefox"
+  fi
+  # Nothing else may go with it but its own parts, such as its languages
+  gone=$(apt-get -s remove -- "$package" 2>/dev/null | awk '$1 == "Remv" { print $2 }')
+  [[ -n $gone ]] || say $key false "" "It can't be removed"
+  while read -r one; do
+    [[ $one == "$package" || $one == "$package"-* ]] || say $key false "" "Other parts of the phone need it"
+  done <<< "$gone"
+  [[ $what == can ]] && say can true uninstall
+  apt-get -y -q remove -- "$package" >/dev/null 2>&1 && [[ ! -e $file ]] && say ok true
+  say ok false "" "It could not be uninstalled"
+fi
+
+# An app that lives in a folder of its own under /opt
+program=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$file" | head -n1)
+if [[ $program =~ ^/opt/([A-Za-z0-9][A-Za-z0-9._-]*)/ ]]; then
+  folder=/opt/${BASH_REMATCH[1]}
+  [[ -d $folder && ! -L $folder ]] || say $key false "" "It can't be removed"
+  dpkg-query -S "$folder" >/dev/null 2>&1 && say $key false "" "Other parts of the phone need it"
+  [[ $what == can ]] && say can true uninstall
+  rm -rf --one-file-system -- "$folder" && rm -f -- "$file" && say ok true
+  say ok false "" "It could not be uninstalled"
+fi
+say $key false "" "It is part of OSmund"

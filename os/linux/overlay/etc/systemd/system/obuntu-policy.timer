@@ -1,6 +1,6 @@
 [Unit]
 Description=Refresh the Obuntu organisation policy hourly (Experimental)
-ConditionPathExists=/etc/obuntu/enterprise/policy-source.json
+ConditionPathExists=/etc/osmund/enterprise/policy-source.json
 
 [Timer]
 OnBootSec=5min

@@ -201,12 +201,12 @@ fn tipkit_types() -> &'static TipKitTypes {
 
 macro_rules! def_tip_ma {
     ($fn_name:ident, $field:ident) => {
-        extern "sysv64" fn $fn_name(_req: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { fn $fn_name(_req: usize) -> MetadataResponse {
             MetadataResponse {
                 value: tipkit_types().$field.meta,
                 state: 0,
             }
-        }
+        } }
     };
 }
 
@@ -231,19 +231,19 @@ static STATUS_INVALIDATED: u32 = 2;
 
 // --- `swiftcc` function bodies ---
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tips_throwing_noop(f: &mut SwiftFrame) {
     // Throwing `Tips.configure(_:)` / `Tips.resetDatastore()`: succeed with swifterror = 0.
     f.error = 0;
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_display_freq_hourly(f: &mut SwiftFrame) {
     f.write_indirect_u64(3600);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_config_opt_display_freq(f: &mut SwiftFrame) {
     let val = if valid_ptr(f.arg(0)) {
         unsafe { *(f.arg(0) as *const u64) }
@@ -253,12 +253,12 @@ extern "C" fn body_config_opt_display_freq(f: &mut SwiftFrame) {
     f.write_indirect_u64(val);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_max_display_init(f: &mut SwiftFrame) {
     f.write_indirect_u64(f.arg(0));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ignores_freq_init(f: &mut SwiftFrame) {
     let b = f.arg(0) & 1;
     let p = f.indirect as usize;
@@ -270,7 +270,7 @@ extern "C" fn body_ignores_freq_init(f: &mut SwiftFrame) {
     f.ret1(b);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_event_init(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         unsafe {
@@ -282,10 +282,10 @@ extern "C" fn body_event_init(f: &mut SwiftFrame) {
     f.ret2(f.arg(0), f.arg(1));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_noop(_f: &mut SwiftFrame) {}
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_action_init(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         unsafe {
@@ -298,7 +298,7 @@ extern "C" fn body_action_init(f: &mut SwiftFrame) {
     f.ret2(f.arg(0), f.arg(1));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_action_with_index(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         if valid_ptr(f.self_) {
@@ -314,7 +314,7 @@ extern "C" fn body_action_with_index(f: &mut SwiftFrame) {
     f.ret1(f.indirect);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_param_init(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         unsafe {
@@ -324,7 +324,7 @@ extern "C" fn body_param_init(f: &mut SwiftFrame) {
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_rule_init(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         unsafe {
@@ -334,7 +334,7 @@ extern "C" fn body_rule_init(f: &mut SwiftFrame) {
     f.ret2(0, 0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_empty_array(f: &mut SwiftFrame) {
     let empty = empty_array_storage_ptr() as u64;
     if valid_ptr(f.indirect) {
@@ -345,7 +345,7 @@ extern "C" fn body_empty_array(f: &mut SwiftFrame) {
     f.ret1(empty);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_options_builder_opaque(f: &mut SwiftFrame) {
     if valid_ptr(f.indirect) {
         unsafe {
@@ -355,19 +355,19 @@ extern "C" fn body_options_builder_opaque(f: &mut SwiftFrame) {
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tip_id_thunk(f: &mut SwiftFrame) {
     let sw = SwiftString::from_bytes(b"tip");
     f.ret2(sw.count_and_flags, sw.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tip_should_display(f: &mut SwiftFrame) {
     // Suppress TipKit popovers cleanly on Linux desktop.
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tip_status_updates(f: &mut SwiftFrame) {
     let stream = crate::concurrency::stream::make_finished_stream(tipkit_types().t_status.meta as u64);
     if valid_ptr(f.indirect) {
@@ -378,12 +378,12 @@ extern "C" fn body_tip_status_updates(f: &mut SwiftFrame) {
     f.ret1(stream);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_mini_style_static(f: &mut SwiftFrame) {
     f.write_indirect_u64(1);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tip_nsview_alloc_init(f: &mut SwiftFrame) {
     let cname = CString::new("NSView").unwrap();
     let cls = objc_getClass(cname.as_ptr());
@@ -399,7 +399,7 @@ extern "C" fn body_tip_nsview_alloc_init(f: &mut SwiftFrame) {
     f.ret1(view as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_tip_nspopover_init(f: &mut SwiftFrame) {
     if f.self_ >= 0x1000 {
         f.ret1(f.self_);
@@ -419,43 +419,43 @@ extern "C" fn body_tip_nspopover_init(f: &mut SwiftFrame) {
     f.ret1(pop as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_throwing_noop, body_tips_throwing_noop);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_freq_hourly, body_display_freq_hourly);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_opt_freq, body_config_opt_display_freq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_max_display, body_max_display_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_ignores_freq, body_ignores_freq_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_event_init, body_event_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_noop, body_noop);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_action_init, body_action_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_action_idx, body_action_with_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_param_init, body_param_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_rule_init, body_rule_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_empty_arr, body_empty_array);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_opts_opaque, body_options_builder_opaque);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_id_thunk, body_tip_id_thunk);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_should_display, body_tip_should_display);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_status_updates, body_tip_status_updates);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_mini_style, body_mini_style_static);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_nsview_init, body_tip_nsview_alloc_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_tip_nspopover_init, body_tip_nspopover_init);
 
 pub fn register_tipkit_symbols(syms: &mut HashMap<&'static str, usize>) {
@@ -507,7 +507,7 @@ pub fn register_tipkit_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_$s6TipKit4TipsO14OptionsBuilderV17buildPartialBlock5firstQrx_tAA0A6OptionRzlFZQOMQ", tk.opaque_opts_first);
     syms.insert("_$s6TipKit4TipsO14OptionsBuilderV17buildPartialBlock11accumulated4nextQrx_q_tAA0A6OptionRzAaIR_r0_lFZQOMQ", tk.opaque_opts_next);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let entries: &[(&'static str, usize)] = &[
             ("_$s6TipKit4TipsO9configureyySayAC19ConfigurationOptionVGKFZ", crate::swift_entry_addr!(obuntu_aot_tip_throwing_noop)),

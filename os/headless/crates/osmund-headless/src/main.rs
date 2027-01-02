@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use osmund_core::{OsAdapter, SecurityAuditor};
+use osmund_core::{audit_pqc_posture, OsAdapter, SecurityAuditor};
+use osmund_headless::agent_desktop::{build_dev_desktop_plan, DevDesktopConfig, DevDesktopStore};
 use osmund_headless::browser::{
     extract_web_page, BrowserContextPool, DEFAULT_BROWSER_POOL_CAPACITY,
 };
@@ -67,6 +68,13 @@ fn default_state_dir(rest: &[String]) -> PathBuf {
 fn run_cli(args: &[String]) -> Result<ExitCode, String> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    // These two pass the user's own words on, so nothing else may read them first
+    #[cfg(target_os = "linux")]
+    match cmd {
+        "dev" => return osmund_headless::dev::run(rest),
+        "dev-inside" => return osmund_headless::dev::run_inside(rest),
+        _ => {}
+    }
     let use_synthetic = has_flag(rest, "--synthetic");
     let as_json = has_flag(rest, "--json");
 
@@ -809,6 +817,101 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "pqc-status" => {
+            let posture = audit_pqc_posture(&node)?;
+            if as_json {
+                println!("{}", posture.to_json());
+            } else {
+                println!(
+                    "OSmund Headless PQC Posture (ready={}):",
+                    posture.is_pqc_ready()
+                );
+                println!(
+                    "  SSH KEX:      {} (active={})",
+                    posture.kem_algorithm.ssh_kex_name(),
+                    posture.ssh_ml_kem_active
+                );
+                println!(
+                    "  TLS Group:    {} (active={})",
+                    posture.kem_algorithm.tls_group_name(),
+                    posture.tls_ml_kem_active
+                );
+                println!(
+                    "  Artifact Sig: {} (verified={})",
+                    posture.sig_algorithm.as_str(),
+                    posture.update_ml_dsa_verified
+                );
+                println!("  Console KEX:  enforced={}", posture.console_kex_enforced);
+            }
+            if posture.is_pqc_ready() {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(2))
+            }
+        }
+        "agent-desktop" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("plan");
+            let sub_rest = if rest.is_empty() { rest } else { &rest[1..] };
+            let state_dir = default_state_dir(sub_rest);
+            let store = DevDesktopStore::new(&state_dir);
+            match sub {
+                "list" => {
+                    let list = store.list()?;
+                    println!("Active isolated agent desktops: {}", list.len());
+                    for r in &list {
+                        println!(
+                            "  {}  workspace={}  wayland={}  mcp={}",
+                            r.agent_id, r.workspace_dir, r.wayland_display, r.mcp_unix_socket
+                        );
+                    }
+                }
+                "stop" => {
+                    let agent = get_opt(sub_rest, "--agent")
+                        .ok_or_else(|| "missing required --agent <id>".to_string())?;
+                    let removed = store.remove(&agent)?;
+                    println!(
+                        "{{\"agent_id\":\"{}\",\"removed\":{removed}}}",
+                        json_escape(&agent)
+                    );
+                }
+                _ => {
+                    let agent =
+                        get_opt(sub_rest, "--agent").unwrap_or_else(|| "agent-dev-01".into());
+                    let workspace = get_opt(sub_rest, "--workspace")
+                        .unwrap_or_else(|| format!("/var/lib/osmund-agents/{agent}/workspace"));
+                    let cmd_str = get_opt(sub_rest, "--cmd").unwrap_or_else(|| "bash -l".into());
+                    let cmd: Vec<String> = cmd_str.split_whitespace().map(str::to_string).collect();
+                    let mut cfg = DevDesktopConfig::minimal(agent, workspace, cmd);
+                    cfg.base_template_dir = get_opt(sub_rest, "--base-dir");
+                    for w in sub_rest.windows(2) {
+                        if w[0] == "--allow-domain" {
+                            cfg.allow_domains.push(w[1].clone());
+                        }
+                    }
+                    let plan = build_dev_desktop_plan(&cfg)?;
+                    if sub == "register" {
+                        let _ = store.register(&plan, now)?;
+                    }
+                    if as_json {
+                        println!("{}", plan.to_json());
+                    } else {
+                        println!(
+                            "Daemon-free Bubblewrap Agent Desktop '{}' (zero Docker, PQC ML-KEM):",
+                            plan.agent_id
+                        );
+                        println!("  Workspace:  {}", plan.workspace_dir);
+                        println!("  Wayland:    {}", plan.wayland.wayland_display);
+                        println!("  MCP Socket: {}", plan.mcp_unix_socket);
+                        println!(
+                            "  Command:    {} {}",
+                            plan.scoped_sandbox.program,
+                            plan.scoped_sandbox.args.join(" ")
+                        );
+                    }
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "bench" => {
             let iters = get_opt(rest, "--iterations")
                 .and_then(|v| v.parse::<u32>().ok())
@@ -969,6 +1072,7 @@ USAGE:\n\
   osmund-headless audit [--json] [--synthetic]\n\
   osmund-headless doctor [--fix [--apply]] [--playbooks] [--json | --markdown] [--synthetic]\n\
   osmund-headless sandbox-plan --agent <id> --workspace <abs-path> [--cmd <cmd>] [--allow-net] [--json]\n\
+  osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [-- <command>...]\n\
   osmund-headless sandbox-run --agent <id> --workspace <abs-path> --cmd <cmd> [--allow-net] [--dry-run] [--state-dir <dir>] [--json]\n\
   osmund-headless session <allocate|release|list|browser-plan> [--agent <id>] [--binary <bin>] [--state-dir <dir>] [--json]\n\
   osmund-headless lease <acquire|release|list|reap> [--agent <id>] [--summary <text>] [--ttl-secs <n>] [--state-dir <dir>] [--json]\n\
@@ -979,6 +1083,8 @@ USAGE:\n\
   osmund-headless web extract --html-file <path> [--url <url>] [--json]\n\
   osmund-headless egress <check|serve> [--url <url>] [--port <p>] [--allow-domain <d>] [--json]\n\
   osmund-headless browser-pool <status|acquire> [--agent <id>] [--cdp-endpoint <url>] [--json]\n\
+  osmund-headless pqc-status [--json] [--synthetic]\n\
+  osmund-headless agent-desktop <plan|register|list|stop> [--agent <id>] [--workspace <abs-path>] [--base-dir <abs-path>] [--allow-domain <d>] [--json]\n\
   osmund-headless mcp [--unix-socket <path>] [--ui-only --agent <id>] [--max-connections <n>] [--synthetic]\n\
   osmund-headless mcp-stdio [--synthetic]\n\
   osmund-headless bench [--iterations <n>] [--json]",

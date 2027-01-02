@@ -1,0 +1,11 @@
+[Unit]
+Description=Install or uninstall an app
+
+[Service]
+ExecStart=/usr/lib/osmund/apps-root
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=180
+PrivateTmp=yes
+ProtectHome=yes

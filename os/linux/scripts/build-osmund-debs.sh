@@ -153,10 +153,20 @@ def classify(rel: str) -> str | None:
     if rel in POSTINST_MANAGED:
         return None
 
+    # --- osmund-desktop polkit agent (sole desk fallback; works with or without osmund-phone) ---
+    desktop_polkit = {
+        "usr/local/bin/obuntu-polkit-agent",
+        "usr/local/lib/obuntu/companion/__init__.py",
+        "usr/local/lib/obuntu/companion/permission.py",
+        "usr/local/lib/obuntu/companion/polkit_agent.py",
+        "etc/systemd/user/osmund-polkit-fallback.service",
+    }
+    if rel in desktop_polkit:
+        return "osmund-desktop"
+
     # --- osmund-phone (standalone OPTIONAL opt-in package; never pulled in by default) ---
     phone_exact = {
         "usr/local/bin/obuntu-phone",
-        "usr/local/bin/obuntu-polkit-agent",
         "etc/systemd/user/obuntu-phone.service",
         "etc/systemd/user/obuntu-polkit-agent.service",
     }
@@ -363,6 +373,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-screensaver",
         "usr/local/bin/obuntu-lockwatch",
         "usr/local/bin/obuntu-idle-lock",
+        "usr/local/bin/osmund-idle",
         "usr/local/bin/obuntu-wallpaper",
         "usr/local/bin/obuntu-font",
         "usr/local/bin/obuntu-icons",
@@ -388,6 +399,8 @@ def classify(rel: str) -> str | None:
         "usr/local/lib/obuntu/sh/session-env.sh",
         "usr/local/lib/obuntu/sh/setup-greeter.sh",
         "usr/lib/tmpfiles.d/obuntu-greeter.conf",
+        "etc/pam.d/obuntu-lock",
+        "usr/lib/tmpfiles.d/obuntu-lock.conf",
         "usr/local/lib/obuntu/sh/network-handover.sh",
         "usr/share/applications/obuntu-appimage-handler.desktop",
         "usr/share/applications/obuntu-deb-install.desktop",
@@ -396,11 +409,14 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-zen",
         "usr/local/bin/obuntu-display",
         "usr/local/bin/osmund-display-safe-area",
+        "usr/local/bin/osmund-screen-damage",
+        "usr/local/bin/osmund-own-session",
         "usr/local/bin/obuntu-form",
         "usr/local/bin/obuntu-task",
         "usr/local/bin/obuntu-dock",
         "usr/local/bin/obuntu-spacedock",
         "usr/local/bin/obuntu-window",
+        "usr/local/bin/obuntu-close",
         "etc/systemd/user/obuntu-window-gestures.service",
         "usr/local/bin/obuntu-expose",
         "etc/systemd/user/obuntu-tailscale-places.service",
@@ -410,6 +426,10 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-flea-setup",
         "usr/share/mime/packages/obuntu-appimage.xml",
         "usr/share/wayland-sessions/obuntu.desktop",
+        "usr/share/xdg-desktop-portal/portals/osmund.portal",
+        "usr/share/xdg-desktop-portal/osmund-portals.conf",
+        "usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.osmund.service",
+        "etc/systemd/user/xdg-desktop-portal-osmund.service",
     }
     desk_prefixes = (
         "usr/local/lib/obuntu/desktop/",
@@ -481,11 +501,23 @@ set -e
 if [ "$1" = "configure" ]; then
   # Clean up old multi-user.target symlink that caused an ordering cycle with power-profiles-daemon
   rm -f /etc/systemd/system/multi-user.target.wants/obuntu-cooling.service
+  # Folders tools made in /usr/share/obuntu themselves (cursor cache, models): reachable as osmund too
+  for old in /usr/share/obuntu/*; do
+    new="/usr/share/osmund/${old##*/}"
+    [ -e "$old" ] && [ ! -e "$new" ] && [ ! -L "$new" ] && ln -s "../obuntu/${old##*/}" "$new" || true
+  done
   # Automatically migrate existing obuntu.dev APT sources -> osmund.uk once reachable
   if [ -x /usr/local/lib/obuntu/sh/migrate-apt-domain.sh ]; then
     /usr/local/lib/obuntu/sh/migrate-apt-domain.sh || true
   fi
-""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  # /tmp lives here from the next start (tmp.mount.d/obuntu.conf)
+  mkdir -p /var/obuntu-tmp && chmod 1777 /var/obuntu-tmp
+  # Without a network disk, open-iscsi only holds up the sign-in screen (obuntu-iscsi.path brings it back when needed)
+  if [ -z "$(ls -A /var/lib/iscsi/nodes 2>/dev/null)" ] && [ -z "$(ls -A /sys/class/iscsi_session 2>/dev/null)" ]; then
+    systemctl disable open-iscsi.service >/dev/null 2>&1 || true
+  fi
+""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer", "obuntu-iscsi.path") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl start obuntu-iscsi.path 2>/dev/null || true
     if systemctl is-active --quiet power-profiles-daemon.service && [ "$(tr '\\0' ' ' < "/proc/$(systemctl show -p MainPID --value power-profiles-daemon.service)/cmdline" 2>/dev/null)" = "/usr/libexec/power-profiles-daemon " ]; then
       systemctl daemon-reload 2>/dev/null || true
       systemctl restart power-profiles-daemon.service 2>/dev/null || true
@@ -502,20 +534,21 @@ exit 0
     "osmund-desktop": {
         "legacy": "obuntu-desktop",
         "depends": (
-            f"osmund-core (= {version}), osmund-shell | quickshell, qt6-wayland, qt6-svg-plugins, adwaita-icon-theme-legacy, mako-notifier, zenity, qrencode, wl-clipboard, brightnessctl, libnotify-bin, "
-            "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, hyprpolkitagent, pkexec, "
-            "wtype, grim, slurp, jq, python3-dbus"
+            f"osmund-core (= {version}), quickshell, qt6-wayland, qt6-svg-plugins, adwaita-icon-theme-legacy, mako-notifier, zenity, qrencode, wl-clipboard, brightnessctl, libnotify-bin, "
+            "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, pkexec, "
+            "wtype, grim, slurp, jq, python3-dbus, python3-gi"
         ),
-        "recommends": "obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
+        "recommends": "osmund-linux, obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
         "suggests": "mpv, ddcutil, uidmap, osmund-layout-windows, osmund-layout-macos, osmund-layout-omarchy, osmund-layout-ubuntu",
         "provides": f"obuntu-desktop (= {version})",
-        "breaks": f"obuntu-desktop (<< {version})",
-        "replaces": f"obuntu-desktop (<< {version})",
+        "breaks": f"obuntu-desktop (<< {version}), osmund-phone (<< {version})",
+        "replaces": f"obuntu-desktop (<< {version}), osmund-phone (<< {version})",
         "description": "OSmund Hyprland + shared Quickshell desktop shell, canonical themes, cursors & Plymouth splash\n"
                        " Zero-GNOME, zero-XFCE Wayland desktop layer for genuine Ubuntu 26.04 LTS.",
         "postinst": """#!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/obuntu-lock.conf 2>/dev/null || true
   fc-cache -f /usr/local/share/fonts 2>/dev/null || true
   update-mime-database /usr/share/mime 2>/dev/null || true
   update-desktop-database /usr/share/applications 2>/dev/null || true
@@ -574,7 +607,7 @@ exit 0
     },
     "osmund-ai": {
         "legacy": "obuntu-ai",
-        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography",
+        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography, git, bubblewrap",
         "recommends": "python3-gi, gir1.2-atspi-2.0, acl, python3-onnxruntime, python3-numpy, systemd-coredump",
         "provides": f"obuntu-ai (= {version})",
         "breaks": f"obuntu-ai (<< {version})",
@@ -709,6 +742,7 @@ def build_deb(pkg_root: Path, out_deb: Path) -> None:
 with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
     td_path = Path(td)
     build_jobs: list[tuple[str, Path, Path, str]] = []
+    share_link_owner: dict[str, str] = {}
 
     # 1. Stage the 6 primary osmund-* packages
     for pkg_name, meta in PACKAGES.items():
@@ -824,22 +858,26 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                     pkg_file_count += 1
                     shared_core_files += 1
 
-            # Expose canonical /usr/share/osmund/* symlinks for all OSmund desktop assets
-            osmund_share = pkg_root / "usr/share/osmund"
-            osmund_share.mkdir(parents=True, exist_ok=True)
-            for sub in (
-                "quickshell", "themes", "layouts", "branding", "hypr", "menu", "greeter", "greetd",
-                "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
-            ):
-                link_dst = osmund_share / sub
-                if not link_dst.exists() and not link_dst.is_symlink():
-                    os.symlink(f"../obuntu/{sub}", link_dst)
-                    pkg_file_count += 1
             # Expose canonical Wayland session entry alongside compat obuntu.desktop
             ws_osmund = pkg_root / "usr/share/wayland-sessions/osmund.desktop"
             if (pkg_root / "usr/share/wayland-sessions/obuntu.desktop").is_file() and not ws_osmund.exists():
                 os.symlink("obuntu.desktop", ws_osmund)
                 pkg_file_count += 1
+
+        # /usr/share/osmund/<name> for everything this package ships in /usr/share/obuntu. The code uses only
+        # the osmund paths, so every one of them has to exist, and each may belong to only one package.
+        share_obuntu = pkg_root / "usr/share/obuntu"
+        if share_obuntu.is_dir():
+            osmund_share = pkg_root / "usr/share/osmund"
+            osmund_share.mkdir(parents=True, exist_ok=True)
+            for entry in sorted(share_obuntu.iterdir()):
+                owner = share_link_owner.setdefault(entry.name, pkg_name)
+                if owner != pkg_name:
+                    raise SystemExit(f"ERROR: {owner} and {pkg_name} both ship /usr/share/obuntu/{entry.name}")
+                link_dst = osmund_share / entry.name
+                if not link_dst.exists() and not link_dst.is_symlink():
+                    os.symlink(f"../obuntu/{entry.name}", link_dst)
+                    pkg_file_count += 1
 
         installed_kb = max(1, (installed_bytes + 1023) // 1024)
         control = (
@@ -851,7 +889,10 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
             f"Installed-Size: {installed_kb}\n"
             f"Maintainer: OSmund Maintainers <security@osmund.uk>\n"
             f"Homepage: https://osmund.uk\n"
-            f"Depends: {meta['depends']}\n"
+            # The others use the /usr/share/osmund links core ships, so core has to be there before they are
+            # unpacked: an upgrade that stops half-way then never leaves new scripts without their files.
+            + (f"Pre-Depends: osmund-core (= {version})\n" if pkg_name != "osmund-core" else "")
+            + f"Depends: {meta['depends']}\n"
             + (f"Recommends: {meta['recommends']}\n" if meta.get("recommends") else "")
             + (f"Suggests: {meta['suggests']}\n" if meta.get("suggests") else "")
             + (f"Provides: {meta['provides']}\n" if meta.get("provides") else "")

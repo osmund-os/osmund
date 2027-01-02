@@ -49,10 +49,10 @@ PHONETIC = (
     "measure the azure vision on the beige garage wall", "jack quietly moved up front and seized the big ball of wax",
 )
 COMMANDS = (
-    "hey obuntu open the files app", "turn on dark mode", "what's using my cpu", "take a screenshot",
+    "hey osmund open the files app", "turn on dark mode", "what's using my cpu", "take a screenshot",
     "mute the microphone", "turn the volume down", "switch to light mode", "lock the screen",
     "open the network panel", "turn bluetooth off", "show me my calendar", "close this window",
-    "hey obuntu what time is it", "make the screen brighter", "pause the music", "next track please",
+    "hey osmund what time is it", "make the screen brighter", "pause the music", "next track please",
     "search the web for train times", "start a new note", "turn on do not disturb", "open the settings",
 )
 APPS = ("firefox", "files", "terminal", "settings", "calculator", "text editor", "thunderbird", "libreoffice writer",
@@ -258,7 +258,7 @@ def recorder_cmd() -> list[str]:
     pw-record (PipeWire), then arecord (ALSA), then ffmpeg. RuntimeError (plain words) if none."""
     if shutil.which("pw-record"):
         from voice import store as vs
-        return vs.record_cmd(RATE)[:-1] + ["--media-name=Obuntu Voice (learning a voice)", "-"]
+        return vs.record_cmd(RATE)[:-1] + ["--media-name=OSmund Voice (learning a voice)", "-"]
     if shutil.which("arecord"):
         return ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1"]
     if shutil.which("ffmpeg"):

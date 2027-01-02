@@ -70,7 +70,7 @@ pub extern "C" fn swift_initStructMetadata(
     crate::metadata::swift_initStructMetadata(meta, layout, num_fields, types, offsets);
 }
 
-pub extern "sysv64" fn swift_updateClassMetadata2(
+crate::swift_abi_fn! { pub fn swift_updateClassMetadata2(
     meta: *mut c_void,
     layout: usize,
     num_fields: usize,
@@ -78,7 +78,7 @@ pub extern "sysv64" fn swift_updateClassMetadata2(
     offsets: *mut usize,
 ) -> crate::metadata::MetadataResponse {
     crate::metadata::swift_updateClassMetadata2(meta, layout, num_fields, types, offsets)
-}
+} }
 pub extern "C" fn swift_deletedMethodError() -> ! { std::process::abort() }
 
 #[cfg(all(test, target_arch = "x86_64"))]

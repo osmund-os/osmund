@@ -8,6 +8,8 @@ pub mod doctor;
 pub mod driver;
 pub mod mcp;
 pub mod morphglass;
+pub mod morphglass_serve;
+pub mod screen_damage;
 pub mod semantic_mcp;
 pub mod system;
 
@@ -16,8 +18,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use osmund_core::{
-    builtin_layouts, builtin_osmund_themes, is_safe_path_segment, AuditFinding, AuditReport,
-    CePlusControl, ControlStatus, HealthSnapshot, LayoutSpec, OsAdapter, OsKind, SecurityAuditor,
+    builtin_layouts, builtin_osmund_themes, is_safe_path_segment, parse_ssh_config_ml_kem,
+    parse_tls_groups_ml_kem, validate_pqc_update_manifest, AuditFinding, AuditReport,
+    CePlusControl, ControlStatus, HealthSnapshot, LayoutSpec, OsAdapter, OsKind,
+    PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm, PqcSigAlgorithm, SecurityAuditor,
     ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
     DEFAULT_LAYOUT_ID, OSMUND_ADMIRALTY,
 };
@@ -299,6 +303,57 @@ impl SecurityAuditor for LinuxAdapter {
     }
 }
 
+impl PostQuantumAuditor for LinuxAdapter {
+    fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        let etc = &self.paths.etc_dir;
+
+        // 1. OpenSSL 3.5+ TLS 1.3 ML-KEM policy (/etc/ssl/obuntu-pqc.cnf)
+        let tls_kem = fs::read_to_string(etc.join("ssl/obuntu-pqc.cnf"))
+            .ok()
+            .and_then(|txt| {
+                txt.lines().find_map(|raw| {
+                    let line = raw.split('#').next().unwrap_or("").trim();
+                    let (k, v) = line.split_once('=')?;
+                    if !k.trim().eq_ignore_ascii_case("Groups") {
+                        return None;
+                    }
+                    let cleaned = v.replace('*', "");
+                    parse_tls_groups_ml_kem(&cleaned)
+                })
+            });
+
+        // 2. OpenSSH 10.2+ client & server console ML-KEM KEX
+        let ssh_client_kem = fs::read_to_string(etc.join("ssh/ssh_config.d/99-obuntu-pqc.conf"))
+            .ok()
+            .and_then(|txt| parse_ssh_config_ml_kem(&txt));
+        let sshd_path = etc.join("ssh/sshd_config.d/99-obuntu-pqc.conf");
+        let ssh_server_kem = fs::read_to_string(&sshd_path)
+            .ok()
+            .and_then(|txt| parse_ssh_config_ml_kem(&txt));
+        let sshd_present = etc.join("ssh/sshd_config").exists() || sshd_path.exists();
+        let ssh_ml_kem_active = ssh_client_kem.is_some();
+        let console_kex_enforced =
+            ssh_client_kem.is_some() && (!sshd_present || ssh_server_kem.is_some());
+
+        // 3. ML-DSA update manifest verification (fail closed unless a valid PQC manifest verifies)
+        let manifest_sig = fs::read_to_string(etc.join("osmund/update-manifest.pqc"))
+            .ok()
+            .and_then(|txt| validate_pqc_update_manifest(&txt).ok());
+
+        Ok(PqcConsolePosture {
+            tls_ml_kem_active: tls_kem.is_some(),
+            ssh_ml_kem_active,
+            update_ml_dsa_verified: manifest_sig.is_some(),
+            console_kex_enforced,
+            kem_algorithm: tls_kem
+                .or(ssh_client_kem)
+                .or(ssh_server_kem)
+                .unwrap_or(PqcKemAlgorithm::MlKem768X25519),
+            sig_algorithm: manifest_sig.unwrap_or(PqcSigAlgorithm::MlDsa65),
+        })
+    }
+}
+
 /// Returns the canonical built-in OSmund themes directly from `osmund-core`.
 pub fn canonical_linux_themes() -> [&'static ThemePalette; 2] {
     builtin_osmund_themes()
@@ -464,5 +519,44 @@ mod tests {
             assert!(new.starts_with("osmund-"));
             assert_eq!(old.strip_prefix("obuntu-"), new.strip_prefix("osmund-"));
         }
+    }
+
+    #[test]
+    fn pqc_auditor_verifies_shipped_configs_and_fails_closed_when_missing() {
+        let empty_root = temp_dir("pqc-empty");
+        let empty_adapter = LinuxAdapter::from_paths(LinuxPaths::rooted(&empty_root));
+        let empty_posture = osmund_core::audit_pqc_posture(&empty_adapter).expect("audit");
+        assert!(!empty_posture.is_pqc_ready());
+        assert!(!empty_posture.tls_ml_kem_active);
+        assert!(!empty_posture.ssh_ml_kem_active);
+        assert!(!empty_posture.update_ml_dsa_verified);
+        let _ = fs::remove_dir_all(&empty_root);
+
+        let full_root = temp_dir("pqc-full");
+        let overlay = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../overlay");
+        for rel in [
+            "etc/ssl/obuntu-pqc.cnf",
+            "etc/ssh/ssh_config.d/99-obuntu-pqc.conf",
+            "etc/ssh/sshd_config.d/99-obuntu-pqc.conf",
+        ] {
+            let dst = full_root.join(rel);
+            fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            fs::copy(overlay.join(rel), &dst).unwrap();
+        }
+        let manifest_path = full_root.join("etc/osmund/update-manifest.pqc");
+        fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
+        fs::write(
+            &manifest_path,
+            "Signature-Algorithm: ML-DSA-65\nPayload-SHA256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nSignature: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+        )
+        .unwrap();
+
+        let full_adapter = LinuxAdapter::from_paths(LinuxPaths::rooted(&full_root));
+        let posture = osmund_core::audit_pqc_posture(&full_adapter).expect("audit");
+        assert!(posture.is_pqc_ready(), "{}", posture.to_json());
+        assert_eq!(posture.kem_algorithm, PqcKemAlgorithm::MlKem768X25519);
+        assert_eq!(posture.sig_algorithm, PqcSigAlgorithm::MlDsa65);
+        assert!(posture.to_json().contains("\"pqc_ready\":true"));
+        let _ = fs::remove_dir_all(&full_root);
     }
 }

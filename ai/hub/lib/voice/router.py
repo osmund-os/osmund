@@ -3,7 +3,7 @@
     route(text, ctx) -> dict
         kind     "text"     type it into the focused field (after optional cleanup)
                  "command"  do it / answer it (action: quick | ask | agent)
-                 "wake"     only the wake phrase was said ("Hey Obuntu"): listen for the request
+                 "wake"     only the wake phrase was said ("Hey OSmund"): listen for the request
                  "stop"     stop / cancel
                  "ignore"   nothing usable (silence hallucination, empty)
         payload  the text to type, or the request with the wake phrase stripped
@@ -31,8 +31,9 @@ from typing import Callable
 # Whisper spells "Obuntu" many ways; "computer" is a wake word only when it is
 # clearly addressed ("Computer, ..." or "Computer open ...").
 _OBUNTU = r"(?:o|oh|a|uh)[\s-]?bunt(?:u|o|oo|ou)|obuntu|ubuntu|abuntu|obunto|o'buntu"
+_OSMUND = r"o[\s-]?s[\s-]?m[uo]nd|osmund|osmond|ozmund|ozmond|ossmund|ossmond|osmand|osmon|o\.s\.m[uo]nd"
 WAKE_RE = re.compile(
-    rf"^\s*(?:(?:hey|hi|hello|okay|ok|yo)[\s,]+)?(?P<name>{_OBUNTU})\b[\s,.!:;-]*(?P<rest>.*)$",
+    rf"^\s*(?:(?:hey|hi|hello|okay|ok|yo)[\s,]+)?(?P<name>{_OSMUND}|{_OBUNTU})\b[\s,.!:;-]*(?P<rest>.*)$",
     re.IGNORECASE | re.DOTALL,
 )
 COMPUTER_WAKE_RE = re.compile(
@@ -148,7 +149,7 @@ def _low(text: str) -> str:
 
 
 def strip_wake(text: str) -> tuple[bool, str]:
-    """Return (woken, rest). Recognises 'Hey Obuntu, ...', 'Obuntu ...', 'Computer, ...'."""
+    """Return (woken, rest). Recognises 'Hey OSmund, ...', the old 'Hey Obuntu, ...', and 'Computer, ...'."""
     t = _norm(text)
     m = WAKE_RE.match(t)
     if m:

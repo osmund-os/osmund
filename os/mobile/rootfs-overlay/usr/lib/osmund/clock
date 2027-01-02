@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Alarms, timers, stopwatch and world times: os/mobile/crates/osmund-clock. "clock --help" lists what it does.
+exec "${OSMUND_CLOCK_BIN:-/usr/local/bin/osmund-clock}" "$@"

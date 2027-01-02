@@ -214,4 +214,4 @@ def tell(env: Env, r: dict[str, Any]) -> None:
     for d in found:
         if d.name.isdigit() and int(d.name) >= 1000 and (d / "bus").exists():
             env.run(["setpriv", "--reuid", d.name, "--regid", str(d.stat().st_gid), "--clear-groups", "env", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{d.name}/bus",
-                     "notify-send", "-a", "Obuntu", "-i", "battery-caution", "Your laptop didn't sleep well", f"{w['title']}. {w['text']}. {w['hint']}"], timeout=10)
+                     "notify-send", "-a", "OSmund", "-i", "battery-caution", "Your laptop didn't sleep well", f"{w['title']}. {w['text']}. {w['hint']}"], timeout=10)

@@ -1627,7 +1627,11 @@ fn lower_insn(
         },
 
         A64Insn::FpMadd { is64, neg, sub, rd, rn, rm, ra } => {
-            if !std::arch::is_x86_feature_detected!("fma") {
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            let has_fma = std::arch::is_x86_feature_detected!("fma");
+            #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+            let has_fma = false;
+            if !has_fma {
                 call_simd_exec(asm, word, abi);
                 return;
             }

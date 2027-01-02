@@ -1,0 +1,13 @@
+[Unit]
+Description=OSmund Mobile camera drivers
+# Last of all: a camera must never keep the phone from starting
+After=osmund-phone.service osmund-modemd.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 15
+ExecStart=/usr/lib/osmund/camera-start
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target

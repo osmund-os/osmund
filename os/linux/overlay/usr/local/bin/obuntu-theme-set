@@ -262,6 +262,8 @@ def apply_theme(name: str, reload_apps: bool = True, quiet: bool = False):
         f"$ubu_accent = rgba({hex_no_hash(c['accent'])}ff)\n"
         f"$ubu_accent2 = rgba({hex_no_hash(c['accent2'])}ff)\n"
         f"$ubu_red = rgba({hex_no_hash(c['red'])}ff)\n"
+        # The card moves with the boxes on it (hyprlock.conf). Set here as well, for a hyprlock.conf from before that.
+        "$lock_x = 0\n$lock_y = 0\nsource = ~/.config/osmund/lock-place.conf\n"
         + (glass_lock_conf(c) if glass else "")
     )
 
@@ -503,7 +505,7 @@ def apply_theme(name: str, reload_apps: bool = True, quiet: bool = False):
         subprocess.run(["pkill", "-SIGUSR2", "waybar"], stderr=subprocess.DEVNULL, check=False)
         subprocess.run(["makoctl", "reload"], stderr=subprocess.DEVNULL, check=False)
         if not quiet:
-            subprocess.run(["notify-send", "-a", "Obuntu", "Theme Applied", f"{meta.get('display_name', name)} ({meta.get('appearance', 'dark')})"],
+            subprocess.run(["notify-send", "-a", "OSmund", "Theme Applied", f"{meta.get('display_name', name)} ({meta.get('appearance', 'dark')})"],
                            stderr=subprocess.DEVNULL, check=False)
 
     print(f"Applied Obuntu theme: {name} ({meta.get('display_name', name)})")
@@ -619,7 +621,7 @@ def glass_lock_conf(c: dict) -> str:
     return (f"\nbackground {{\n    monitor =\n    path = {LOCK_PICTURE}\n    color = $ubu_bg\n    zindex = -1\n}}\n"
             f"\nshape {{\n    monitor =\n    size = 560, 460\n    color = rgba({hex_no_hash(c['bg'])}88)\n"
             f"    rounding = 28\n    border_size = 1\n    border_color = rgba({hex_no_hash(c['fg'])}40)\n"
-            f"    position = 0, 10\n    halign = center\n    valign = center\n    zindex = 0\n}}\n")
+            f"    position = {{{{lock_x + 0}}}}, {{{{lock_y + 10}}}}\n    halign = center\n    valign = center\n    zindex = 0\n}}\n")
 
 
 def set_wallpaper_live(bg: pathlib.Path):

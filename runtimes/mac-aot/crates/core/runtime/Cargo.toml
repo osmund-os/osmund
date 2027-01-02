@@ -24,6 +24,7 @@ obuntu-bridge-nearby = { path = "../../bridge/nearby" }
 obuntu-bridge-print = { path = "../../bridge/print" }
 obuntu-bridge-security = { path = "../../bridge/security" }
 obuntu-bridge-swiftui = { path = "../../bridge/swiftui" }
+obuntu-bridge-uikit = { path = "../../bridge/uikit" }
 obuntu-bridge-wayland = { path = "../../bridge/wayland" }
 obuntu-bridge-webkit = { path = "../../bridge/webkit" }
 obuntu-macho = { path = "../macho" }

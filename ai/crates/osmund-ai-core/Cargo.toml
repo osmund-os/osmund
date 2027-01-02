@@ -5,7 +5,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["cli"]
+# Runs the hub's commands on this computer. Has the crate's only `unsafe` (prctl in watch).
+cli = ["dep:libc"]
+# Talks to osmund-hub-link on another computer. A phone wants only this:
+#   osmund-ai-core = { path = "...", default-features = false, features = ["link"] }
+link = ["dep:p256", "dep:sha2", "dep:hkdf", "dep:aes-gcm", "dep:getrandom", "dep:zeroize"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-libc = "0.2"
+libc = { version = "0.2", optional = true }
+p256 = { version = "0.13", features = ["ecdh"], optional = true }
+sha2 = { version = "0.10", optional = true }
+hkdf = { version = "0.12", optional = true }
+aes-gcm = { version = "0.10", optional = true }
+getrandom = { version = "0.3", optional = true }
+zeroize = { version = "1", optional = true }

@@ -13,12 +13,17 @@ import shutil
 import subprocess
 import sys
 
-MENU_FILE = pathlib.Path("/usr/share/obuntu/menu/obuntu-menu.json")
+MENU_FILE = pathlib.Path("/usr/share/osmund/menu/obuntu-menu.json")
 QS_TRIGGER = pathlib.Path("/tmp/obuntu-qs-menu.trigger")
 
 
 def load_menus():
     return json.loads(MENU_FILE.read_text())["menus"]
+
+
+def shell_running() -> bool:
+    """The desktop shell, whichever engine runs it."""
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "osmund-shell|quickshell"], stdout=subprocess.DEVNULL).returncode == 0
 
 
 def resolve(menu_id: str) -> str:
@@ -106,7 +111,7 @@ USAGE = """usage: obuntu-menu [MENU-ID | apps | grid | themes | emoji | about]
        obuntu-menu --dump          list every menu id with its title and item count
        obuntu-menu MENU-ID --dmenu use Fuzzel/fzf instead of the Obuntu launcher
 
-Opens the Obuntu menu (Super+Space): nine job groups, then their actions.
+Opens the OSmund menu (Super+Space): nine job groups, then their actions.
 With no MENU-ID it opens the top level. Old ids (setup, trigger.capture, ...) still work.
 The launcher is also scriptable: qs -p /usr/share/obuntu/quickshell/shell.qml ipc call launcher open MENU-ID"""
 
@@ -215,7 +220,7 @@ def main():
     # Native launcher: apps and every menu id open in the Quickshell overlay
     if (arg == "apps" or arg in load_menus()) \
        and os.environ.get("WAYLAND_DISPLAY") \
-       and subprocess.run(["pgrep", "-x", "quickshell"], stdout=subprocess.DEVNULL).returncode == 0 \
+       and shell_running() \
        and "--dmenu" not in sys.argv:
         QS_TRIGGER.write_text(json.dumps({"menu": arg, "ts": os.times().elapsed}) + "\n")
         return
@@ -252,8 +257,8 @@ def main():
 
     if arg == "about":
         # Read-only window, no terminal (obuntu-task falls back to one if the shell is down)
-        subprocess.Popen(["obuntu-task", "--show", "About Obuntu",
-                          "obuntu about; echo; fastfetch --logo none --pipe 2>/dev/null || true"])
+        subprocess.Popen(["obuntu-task", "--show", "About OSmund",
+                          "OSMUND_ABOUT_TEXT=1 osmund about"])
         return
 
     navigate(arg)

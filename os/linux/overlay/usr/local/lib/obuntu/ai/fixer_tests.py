@@ -319,7 +319,7 @@ class Sends(Base):
         super().setUp()
         self.origin = self.tmp / "origin.git"
         seed = self.tmp / "seed"
-        lib = seed / "overlay/usr/local/lib/obuntu/tools"
+        lib = seed / "os/linux/overlay/usr/local/lib/obuntu/tools"
         lib.mkdir(parents=True)
         (lib / "notes.py").write_text("SIZE = 0\n")
         (lib / "notes_tests.py").write_text("print('ok')\n")
@@ -337,10 +337,10 @@ class Sends(Base):
                 if argv[1:3] == ["api", "user"]:
                     return 0, '{"login": "me", "id": 7}'
                 if argv[1] == "api" and "/forks" in argv[2]:
-                    return 0, "me/obuntu"
+                    return 0, "me/osmund"
                 if argv[1] == "api":
                     return 0, "true" if self.push_ok else "false"
-                return 0, "https://github.com/obuntu-os/obuntu/pull/12\n" if argv[1] == "pr" else ""
+                return 0, "https://github.com/osmund-os/osmund/pull/12\n" if argv[1] == "pr" else ""
             if argv[0] == "git":
                 argv = [a if not a.startswith("https://github.com/") else str(self.origin) for a in argv]
                 r = subprocess.run(argv, capture_output=True, text=True)
@@ -371,7 +371,7 @@ class Sends(Base):
         self.assertEqual(self.u.look(jid)["upstream"]["state"], "writing")
         w = pathlib.Path(self.t.ws["path"])
         if change:
-            (w / "overlay/usr/local/lib/obuntu/tools/notes.py").write_text(change)
+            (w / "os/linux/overlay/usr/local/lib/obuntu/tools/notes.py").write_text(change)
         (w / up.NOTE).write_text("# Notes: use the right size\n\nThe size was zero.\n")
         self.t.status = "done"
         return self.u.look(jid)
@@ -379,11 +379,11 @@ class Sends(Base):
     def test_from_a_problem_to_a_draft_pull_request(self) -> None:
         j = self.written()
         d = j["upstream"]
-        self.assertEqual((d["state"], d["title"], d["files"]), ("draft", "Notes: use the right size", ["overlay/usr/local/lib/obuntu/tools/notes.py"]))
+        self.assertEqual((d["state"], d["title"], d["files"]), ("draft", "Notes: use the right size", ["os/linux/overlay/usr/local/lib/obuntu/tools/notes.py"]))
         self.assertIn("+SIZE = 9", d["patch"])
         self.assertNotIn(up.NOTE, d["patch"])
         self.assertIn("python3 -m tools.notes_tests", d["body"])
-        self.assertIn("written by AI", d["body"])
+        self.assertNotIn("written by AI", d["body"])
         self.assertTrue(all("--offline" in r for r in self.m.ran if r[0] == "env"))
         self.assertFalse(any(g[1] in ("pr", "repo") for g in self.gh))                  # nothing public yet
         with self.assertRaises(fx.FixError):
@@ -391,7 +391,7 @@ class Sends(Base):
         self.u.post(j["id"], d["hash"])
         self.u.work(self.jobs.pop()[3])
         d = self.job()["upstream"]
-        self.assertEqual((d["state"], d["url"]), ("posted", "https://github.com/obuntu-os/obuntu/pull/12"))
+        self.assertEqual((d["state"], d["url"]), ("posted", "https://github.com/osmund-os/osmund/pull/12"))
         pr = next(g for g in self.gh if g[1] == "pr")
         self.assertIn("--draft", pr)
         self.assertIn("me:fix/" + j["id"], pr)

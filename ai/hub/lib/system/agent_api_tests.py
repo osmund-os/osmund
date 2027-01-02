@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for the Obuntu Agent API (system.agent_api).
 
-Run:  cd /usr/local/lib/obuntu && HOME=$(mktemp -d) python3 -m unittest system.agent_api_tests
+Run:  cd /usr/local/lib/osmund && HOME=$(mktemp -d) python3 -m unittest system.agent_api_tests
 Every command goes to a fake runner that simulates the desktop; nothing on this machine is read
 from or changed (no wpctl, nmcli, hyprctl or obuntu-* CLI is ever started).
 """

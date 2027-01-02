@@ -23,7 +23,8 @@ except Exception:                      # run as a plain module, or damaged: rule
     except Exception:
         _model = None  # type: ignore[assignment]
 
-SCHEMA = "obuntu-verifier/1"
+SCHEMA = "osmund-verifier/3"
+LEGACY_SCHEMA = "obuntu-verifier/1"
 EFFECT = ("worked", "no_effect", "error")            # what the last action did
 BLOCKER = ("none", "dialog", "error_message", "sign_in")   # what is now in the way
 GOAL_DONE = ("yes", "no", "unknown")                 # "unknown" = only a model (or the person) can say
@@ -56,8 +57,80 @@ def view(state: Any) -> dict[str, Any]:
     }
 
 
-def signals(before: dict[str, Any], after: dict[str, Any], action: dict[str, Any], result_ok: bool) -> dict[str, Any]:
-    """The cheap features (also the learned verifier's input)."""
+def semantic_delta_signals(
+    semantic_delta: dict[str, Any] | None,
+    action: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Extract zero-vision verification features from a `servers.osmund-ui` `observe_delta()` payload."""
+    if not isinstance(semantic_delta, dict):
+        return {
+            "semantic_delta_present": False,
+            "semantic_mode": "",
+            "semantic_added": 0,
+            "semantic_changed": 0,
+            "semantic_removed": 0,
+            "semantic_vision_tokens": 0,
+            "semantic_compression_x": 1.0,
+            "semantic_blocker": "none",
+            "semantic_typed_visible": False,
+        }
+    added = semantic_delta.get("added") or []
+    changed = semantic_delta.get("changed") or []
+    removed = semantic_delta.get("removed") or []
+    mode = str(semantic_delta.get("mode") or ("delta" if ("added" in semantic_delta or "changed" in semantic_delta) else "full"))
+    vision_tokens = int(semantic_delta.get("vision_tokens", 0) or 0)
+
+    # Compute compression ratio when not explicitly supplied
+    comp = semantic_delta.get("compression_ratio") or semantic_delta.get("delta_compression_x")
+    if comp is None:
+        full_n = int(semantic_delta.get("full_node_count") or (len(added) + len(changed) + int(semantic_delta.get("unchanged_count") or 0)))
+        delta_n = max(1, len(added) + len(changed) + len(removed))
+        comp = round(full_n / delta_n, 2) if full_n > 0 else 1.0
+    else:
+        comp = round(float(comp), 2)
+
+    # Scan newly added/changed semantic nodes for blockers and typed text
+    text = str((action or {}).get("text") or "").strip().lower()
+    typed_hit = False
+    blocker = "none"
+    for node in list(added) + list(changed):
+        if not isinstance(node, dict):
+            continue
+        role = str(node.get("role") or "")
+        label = str(node.get("label") or node.get("name") or "")
+        val = str(node.get("value") or node.get("text") or "")
+        blob = f"{role} {label} {val}".strip()
+        if text and len(text) >= 2 and text[:60] in blob.lower():
+            typed_hit = True
+        if blocker == "none":
+            if _SIGNIN.search(blob):
+                blocker = "sign_in"
+            elif _ERROR_TITLE.search(blob):
+                blocker = "error_message"
+            elif _DIALOG_CLASS.search(role) or _DIALOG_CLASS.search(label):
+                blocker = "dialog"
+
+    return {
+        "semantic_delta_present": True,
+        "semantic_mode": mode,
+        "semantic_added": len(added),
+        "semantic_changed": len(changed),
+        "semantic_removed": len(removed),
+        "semantic_vision_tokens": vision_tokens,
+        "semantic_compression_x": comp,
+        "semantic_blocker": blocker,
+        "semantic_typed_visible": typed_hit,
+    }
+
+
+def signals(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    action: dict[str, Any],
+    result_ok: bool,
+    semantic_delta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The cheap features (also the learned verifier's input), enriched with optional zero-vision semantic deltas."""
     bw, aw = before.get("windows", []), after.get("windows", [])
     added = [w for w in aw if w not in bw]
     removed = [w for w in bw if w not in aw]
@@ -65,21 +138,30 @@ def signals(before: dict[str, Any], after: dict[str, Any], action: dict[str, Any
     text = str(action.get("text") or "").strip().lower()
     haystack = " ".join(f"{n} {v}" for _r, n, v in ae).lower() + " " + str(after.get("title", "")).lower()
     target = str(action.get("target") or action.get("app") or "").strip().lower()
+    sd = semantic_delta_signals(semantic_delta, action)
+    sem_changed = bool(sd["semantic_added"] or sd["semantic_changed"] or sd["semantic_removed"])
     return {
         "result_ok": bool(result_ok),
         "active_changed": before.get("address") != after.get("address") or before.get("class") != after.get("class"),
         "title_changed": before.get("title") != after.get("title"),
         "windows_added": added, "windows_removed": removed,
         "elements_added": len(ae - be), "elements_removed": len(be - ae),
-        "screen_changed": bool(added or removed or ae != be or before.get("title") != after.get("title")),
-        "typed_text_visible": bool(text) and len(text) >= 2 and text[:60] in haystack,
+        "screen_changed": bool(added or removed or ae != be or before.get("title") != after.get("title") or sem_changed),
+        "typed_text_visible": (bool(text) and len(text) >= 2 and text[:60] in haystack) or sd["semantic_typed_visible"],
         "target_in_focus": bool(target) and (target in str(after.get("class", "")) or target in str(after.get("title", "")).lower()),
         "url_changed": before.get("url") != after.get("url") and bool(after.get("url")),
-        "new_dialog": any(_DIALOG_CLASS.search(c) for c, _t in added),
-        "error_title": any(_ERROR_TITLE.search(t) for _c, t in added) or bool(_ERROR_TITLE.search(str(after.get("title", "")))
-                                                                               and not _ERROR_TITLE.search(str(before.get("title", "")))),
-        "sign_in": any(_SIGNIN.search(f"{c} {t}") for c, t in added) or bool(_SIGNIN.search(str(after.get("title", ""))))
-        and not _SIGNIN.search(str(before.get("title", ""))),
+        "new_dialog": any(_DIALOG_CLASS.search(c) for c, _t in added) or sd["semantic_blocker"] == "dialog",
+        "error_title": (
+            any(_ERROR_TITLE.search(t) for _c, t in added)
+            or bool(_ERROR_TITLE.search(str(after.get("title", ""))) and not _ERROR_TITLE.search(str(before.get("title", ""))))
+            or sd["semantic_blocker"] == "error_message"
+        ),
+        "sign_in": (
+            any(_SIGNIN.search(f"{c} {t}") for c, t in added)
+            or (bool(_SIGNIN.search(str(after.get("title", "")))) and not _SIGNIN.search(str(before.get("title", ""))))
+            or sd["semantic_blocker"] == "sign_in"
+        ),
+        **sd,
     }
 
 
@@ -92,16 +174,27 @@ def goal_is_open_only(goal: str) -> str:
 
 
 def verdict(before: dict[str, Any], after: dict[str, Any], action: dict[str, Any], result_ok: bool, goal: str = "",
-            start: dict[str, Any] | None = None, learned: bool = True) -> dict[str, Any]:
-    """Rule verdict from the cheap signals; then, only when `start` (the task's first view) is given and a model file exists,
-    the learned check may add a `not_progress` flag. ask_llm is True when it can't tell (confidence < MIN_CONFIDENCE)."""
-    v = _rules(before, after, action, result_ok, goal)
+            start: dict[str, Any] | None = None, learned: bool = True,
+            semantic_delta: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Rule verdict from cheap signals + optional zero-vision semantic delta; then, only when `start` is given
+    and a model file exists, the learned check may add a `not_progress` flag."""
+    v = _rules(before, after, action, result_ok, goal, semantic_delta=semantic_delta)
     if learned and start is not None and goal and result_ok and v["effect"] != "error":
         try:
             _learned_check(v, before, after, action, goal, start)
         except Exception:
             pass
     return v
+
+
+def verdict_from_semantic_delta(
+    semantic_delta: dict[str, Any],
+    action: dict[str, Any],
+    result_ok: bool,
+    goal: str = "",
+) -> dict[str, Any]:
+    """Zero-vision fast path (<0.1 ms, 0 vision tokens) verifying a `servers.osmund-ui` action from its delta alone."""
+    return verdict({}, {}, action, result_ok, goal=goal, start=None, learned=False, semantic_delta=semantic_delta)
 
 
 def _learned_check(v: dict[str, Any], before: dict[str, Any], after: dict[str, Any], action: dict[str, Any], goal: str,
@@ -125,8 +218,16 @@ def _learned_check(v: dict[str, Any], before: dict[str, Any], after: dict[str, A
 _OBSERVE_ONLY = ("wait", "screenshot", "extract_text", "zoom", "mouse_move", "hover")
 
 
-def _rules(before: dict[str, Any], after: dict[str, Any], action: dict[str, Any], result_ok: bool, goal: str = "") -> dict[str, Any]:
-    s = signals(before, after, action, result_ok)
+def _rules(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    action: dict[str, Any],
+    result_ok: bool,
+    goal: str = "",
+    *,
+    semantic_delta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    s = signals(before, after, action, result_ok, semantic_delta=semantic_delta)
     kind = str(action.get("type") or action.get("kind") or "")
     blocker = "none"
     if s["sign_in"]:
@@ -139,13 +240,34 @@ def _rules(before: dict[str, Any], after: dict[str, Any], action: dict[str, Any]
         return _v("error", blocker, "unknown", 0.95, "the action itself reported a failure", s)
     if kind in _OBSERVE_ONLY:
         return _v("worked", blocker, "unknown", 0.9, "observation only", s)
-    if kind in ("type", "type_text") and s["typed_text_visible"]:
-        return _v("worked", blocker, "unknown", 0.9, "the typed text is on screen", s)
+    if kind in ("type", "type_text", "ui_type") and s["typed_text_visible"]:
+        return _v("worked", blocker, "unknown", 0.92, "the typed text is on screen", s)
     what = goal_is_open_only(goal)
-    if kind in ("open_app", "focus_window", "open_url", "launch") and s["target_in_focus"] and what:
+    if kind in ("open_app", "focus_window", "open_url", "launch", "ui_focus") and s["target_in_focus"] and what:
         tgt = str(action.get("target") or action.get("app") or "").lower()
         if tgt and (tgt in what or what in tgt):
             return _v("worked", blocker, "yes", 0.9, f"{what} is in front, and that was the whole goal", s)
+    # Zero-vision `servers.osmund-ui` semantic delta path (0 vision tokens, <0.1 ms)
+    if s["semantic_delta_present"] and s["semantic_vision_tokens"] == 0:
+        sem_mut = s["semantic_added"] + s["semantic_changed"] + s["semantic_removed"]
+        if sem_mut > 0:
+            return _v(
+                "worked",
+                blocker,
+                "unknown",
+                0.9 if blocker == "none" else 0.7,
+                f"zero-vision semantic delta confirmed ({s['semantic_added']}+/{s['semantic_changed']}~/{s['semantic_removed']}- nodes, 0 vision tokens)",
+                s,
+            )
+        if s["semantic_mode"] == "delta":
+            return _v(
+                "no_effect",
+                blocker,
+                "unknown",
+                0.85 if re.search(r"click|key|press|type|submit|select|set_prop|scroll", kind) else 0.6,
+                "zero-vision semantic delta reported zero node changes",
+                s,
+            )
     if not s["screen_changed"] and len(after.get("elements", [])) < 3:
         return _v("no_effect", blocker, "unknown", 0.5, "almost nothing readable on screen: can't tell (games, canvas apps)", s)
     if not s["screen_changed"]:

@@ -8,7 +8,7 @@ block, separate from [computer].allow_cloud_screenshots: even when the owner all
 screenshots, a visible blocked app drops the picture and the model gets a redacted text view.
 
 The built-in list can only grow. Extra apps come from `cloud_screenshot_block_apps` in
-/etc/obuntu/ai-policy.toml ([computer], org policy: always enforced) and in
+/etc/osmund/ai-policy.toml ([computer], org policy: always enforced) and in
 ~/.config/obuntu/pilot.json (the person's own additions). A person may relax only the non-core
 chat/mail entries with `cloud_screenshot_unblock_apps` in pilot.json; Teams, password managers,
 authentication prompts and lock screens, and anything the org policy lists, stay blocked.

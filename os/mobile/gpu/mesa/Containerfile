@@ -1,0 +1,14 @@
+# Builds Mesa for the phone (arm64) on a PC. Used by build.sh.
+# SPDX-License-Identifier: MIT
+FROM public.ecr.aws/docker/library/ubuntu:26.04
+RUN dpkg --add-architecture arm64 \
+ && sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources \
+ && printf 'Types: deb\nArchitectures: arm64\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: resolute resolute-updates resolute-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' > /etc/apt/sources.list.d/arm64.sources \
+ && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    meson ninja-build pkg-config gcc g++ gcc-aarch64-linux-gnu g++-aarch64-linux-gnu bison flex \
+    python3-mako python3-yaml python3-packaging python3-ply glslang-tools libwayland-bin wayland-protocols \
+    llvm-21-dev libclang-21-dev libclang-cpp21-dev clang-21 libclc-21-dev libllvmspirvlib-21-dev spirv-tools spirv-tools-dev \
+    libdrm-dev libwayland-dev libwayland-egl-backend-dev libexpat1-dev zlib1g-dev libzstd-dev libudev-dev libglvnd-dev libelf-dev \
+    libdrm-dev:arm64 libwayland-dev:arm64 libwayland-egl-backend-dev:arm64 libexpat1-dev:arm64 zlib1g-dev:arm64 libzstd-dev:arm64 libudev-dev:arm64 libglvnd-dev:arm64 \
+    libegl1:arm64 libgles2:arm64 libgbm1:arm64 \
+ && rm -rf /var/lib/apt/lists/*

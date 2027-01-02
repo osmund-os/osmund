@@ -149,7 +149,7 @@ pub fn format_date(secs: f64) -> String {
     struct Tm([i32; 9], i64, *const i8);
     extern "C" {
         fn localtime_r(t: *const i64, tm: *mut Tm) -> *mut Tm;
-        fn strftime(s: *mut u8, max: usize, fmt: *const i8, tm: *const Tm) -> usize;
+        fn strftime(s: *mut u8, max: usize, fmt: *const std::ffi::c_char, tm: *const Tm) -> usize;
     }
     let t = secs as i64;
     let mut tm = Tm([0; 9], 0, std::ptr::null());

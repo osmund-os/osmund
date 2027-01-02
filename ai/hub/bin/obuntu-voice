@@ -100,7 +100,7 @@ def open_voice_panel() -> None:
 def say(title: str, body: str) -> None:
     print(f"{title}. {body}")
     if os.environ.get("WAYLAND_DISPLAY") and shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-a", "Obuntu Voice", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["notify-send", "-a", "OSmund Voice", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def ctx_from(args) -> dict:
@@ -139,7 +139,7 @@ def cmd_route(args) -> int:
         pass
     if not args.dry_run:
         reply = ve.daemon_up_and_send("handle " + json.dumps({"text": args.text}))
-        print(reply or "Obuntu Voice service isn't running")
+        print(reply or "OSmund Voice service isn't running")
         return 0 if reply else 1
     ctx = ctx_from(args)
     from voice import onekey as ok
@@ -234,7 +234,7 @@ def cmd_always_on(args) -> int:
         if not service("restart"):
             subprocess.Popen([sys.executable, str(LIB / "voice/listen.py")], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
-        say("Hands-free listening is on", "Say \"Hey Obuntu\" and your request. Everything stays on this computer. "
+        say("Hands-free listening is on", "Say \"Hey OSmund\" and your request. Everything stays on this computer. "
             "Click 󰍬 in the top bar to turn it off.")
     elif args.state == "off":
         ve.save_setting("always_on", False)
@@ -562,7 +562,7 @@ def cmd_profile(args) -> int:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(prog="obuntu-voice", description="Obuntu Voice: one key for dictation and computer control")
+    p = argparse.ArgumentParser(prog="obuntu-voice", description="OSmund Voice: one key for dictation and computer control")
     sub = p.add_subparsers(dest="cmd")
     for c in ("toggle", "start", "stop", "cancel", "flip", "undo", "stop-action", "autostart", "key-down", "key-up"):
         sub.add_parser(c)
@@ -645,7 +645,7 @@ def main() -> int:
             return 0
         reply = ve.daemon_up_and_send("vtoggle" if cmd == "toggle" else "vstart")
         if reply is None:
-            subprocess.run(["notify-send", "-a", "Obuntu Voice", "Voice isn't available",
+            subprocess.run(["notify-send", "-a", "OSmund Voice", "Voice isn't available",
                             "The voice service didn't start. Open the Voice panel to check the setup."])
             return 1
         return 0
@@ -721,7 +721,7 @@ def main() -> int:
         return cmd_profile(args)
     if cmd in ("approve", "deny"):
         from voice import engine as ve
-        print(ve.daemon_send(f"{cmd} {args.token}") or "Obuntu Voice isn't running")
+        print(ve.daemon_send(f"{cmd} {args.token}") or "OSmund Voice isn't running")
         return 0
     p.print_help()
     return 2

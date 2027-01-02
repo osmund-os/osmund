@@ -694,39 +694,39 @@ fn store_tag(t: *const c_void, ptr: usize, tag: u32) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_make_iterator, array_make_iterator);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_count, array_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_is_empty, array_is_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_start, array_start_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_end, array_end_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_indices, array_indices);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sk_indices, random_access_indices);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_read, array_subscript_read);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_after, array_index_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_form_after, array_form_index_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_before, array_index_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_form_before, array_form_index_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_distance, array_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_offset, array_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_offset_limited, array_offset_limited);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_underestimated, array_underestimated);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_iter_next, iterator_next);
 
 /// Witness tables by (protocol key, conforming type).
@@ -750,12 +750,12 @@ pub(crate) fn build_wt(key: &'static str, ty: usize, fill: &[(&'static str, usiz
     *wt_cache().lock().unwrap().entry((key, ty)).or_insert(addr)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn iterator_wt(iter_meta: usize, element: usize) -> usize {
     build_wt("St", iter_meta, &[("_$s7ElementStTl", element), ("_$sSt4next7ElementQzSgyFTq", crate::swift_entry_addr!(obuntu_aot_iter_next))])
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn array_wt(key: &'static str, array_meta: usize) -> usize {
     let t = element_type(array_meta);
     match key {
@@ -854,13 +854,13 @@ pub fn collection_of_one_descriptors() -> [u64; 2] {
     })
 }
 
-extern "sysv64" fn coo_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
+crate::swift_abi_fn! { fn coo_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(collection_of_one_descriptors()[0], [elem, 0, 0])
-}
+} }
 
-extern "sysv64" fn coo_iter_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
+crate::swift_abi_fn! { fn coo_iter_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(collection_of_one_descriptors()[1], [elem, 0, 0])
-}
+} }
 
 /// `CollectionOfOne.init(_ element: Element)`
 extern "C" fn coo_init(f: &mut SwiftFrame) {
@@ -932,37 +932,37 @@ extern "C" fn coo_index_before_direct(f: &mut SwiftFrame) {
     f.ret1(f.arg(0).wrapping_sub(1));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_init, coo_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_make_iterator, coo_make_iterator);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_iter_next, coo_iter_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_zero, coo_zero);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_one, coo_one);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_start_indirect, coo_start_index_indirect);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_end_indirect, coo_end_index_indirect);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_indices, coo_indices);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_subscript_get, coo_subscript_get);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_subscript_read, coo_subscript_read);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_index_after_direct, coo_index_after_direct);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coo_index_before_direct, coo_index_before_direct);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn coo_iter_wt(iter_meta: usize, element: usize) -> usize {
     build_wt("St", iter_meta, &[("_$s7ElementStTl", element), ("_$sSt4next7ElementQzSgyFTq", crate::swift_entry_addr!(obuntu_aot_coo_iter_next))])
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn coo_wt(key: &'static str, coo_meta: usize) -> usize {
     let t = element_type(coo_meta);
     match key {
@@ -1087,29 +1087,29 @@ extern "C" fn slice_iter_next(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_make_iterator, slice_make_iterator);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_count, slice_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_is_empty, slice_is_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_start, slice_start_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_end, slice_end_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_indices, slice_indices);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_read, slice_subscript_read);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_slice_iter_next, slice_iter_next);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn slice_iter_wt(iter_meta: usize, element: usize) -> usize {
     build_wt("St", iter_meta, &[("_$s7ElementStTl", element), ("_$sSt4next7ElementQzSgyFTq", crate::swift_entry_addr!(obuntu_aot_slice_iter_next))])
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn slice_wt(key: &'static str, slice_meta: usize) -> usize {
     let t = element_type(slice_meta);
     match key {
@@ -1170,7 +1170,7 @@ fn slice_wt(key: &'static str, slice_meta: usize) -> usize {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn collection_conformance(conf: usize, meta: usize) -> Option<usize> {
     let (kind, key) = *conformance_keys().lock().unwrap().get(&conf)?;
     Some(match kind {
@@ -1182,7 +1182,7 @@ fn collection_conformance(conf: usize, meta: usize) -> Option<usize> {
 }
 
 /// `swift_conformsToProtocol` for `Array`, `ContiguousArray`, `ArraySlice`, and `CollectionOfOne`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn lookup(meta: usize, proto: usize) -> Option<usize> {
     let t = tables();
     let desc = crate::metadata::swift_getTypeContextDescriptor(meta as *const c_void);
@@ -1237,7 +1237,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_$ss15CollectionOfOneVMa", coo_accessor as *const () as usize);
     syms.insert("_$ss15CollectionOfOneV8IteratorVMn", coo_iter_desc as usize);
     syms.insert("_$ss15CollectionOfOneV8IteratorVMa", coo_iter_accessor as *const () as usize);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         for &(sym, wt, slot) in &t.thunks {
             syms.insert(sym, crate::dispatch_thunks::thunk(wt, slot));

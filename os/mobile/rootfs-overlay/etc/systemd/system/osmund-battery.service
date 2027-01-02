@@ -1,0 +1,6 @@
+[Unit]
+Description=Turn off properly before the battery is empty
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/osmund/battery-guard

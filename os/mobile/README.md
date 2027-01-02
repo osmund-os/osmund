@@ -30,11 +30,105 @@
 | [`docs/NATIVE-LINUX-ANDROID-SANDBOX.md`](./docs/NATIVE-LINUX-ANDROID-SANDBOX.md) | **Inverted Sandbox Blueprint:** Native Linux host + Waydroid LXC (`cgroup v2` freezer) / KVM microVM / Bubblewrap PWA, `nftables` netns isolation, `osmund-nfcd` experimental NCI passthrough & honest UK payment boundaries |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
+| [`docs/MODEM.md`](./docs/MODEM.md) | How calls, texts, mobile data and sound work on the Pixel 6 Pro: our own Rust services, how the modem's memory is kept safe, and how to move a phone over |
+| [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
+| [`docs/GPU.md`](./docs/GPU.md) | The Pixel 6 Pro's graphics chip: what Mesa and the kernel need, the tests from harmless to heavy, and what comes after |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
 | [`docs/FINGERPRINT-RAVEN.md`](./docs/FINGERPRINT-RAVEN.md) | Pixel 6 Pro under-screen fingerprint sensor: what it needs, what it would write to the phone, and the staged plan. Not run on a phone yet |
 | [`docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md`](./docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md) | Cryptographic reality of Play Integrity, Titan M2 `avb_custom_key`, UK banks, Curve Pay, Garmin Pay, Fidesmo, Linux `neard`/`libnfc`, and sandboxed NFC limits |
 
 ---
+
+## Calls, texts and contacts
+
+`crates/osmund-telephony` is the one program behind Phone, Messages and Contacts. It keeps everything in one SQLite file only its owner can read (`~/.local/share/osmund/comms.db`), and `telephony watch` writes the small state file the shell follows. The modem is behind the `Modem` trait in `src/modem.rs`; `src/socket_modem.rs` is a stand-in until OSmund's own modem service takes over.
+
+It has SQLite in it, so building it for the phone needs a C compiler for arm64 (`gcc-aarch64-linux-gnu` on Ubuntu). Plain `cargo build` leaves it out:
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-telephony --release --target aarch64-unknown-linux-gnu
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-telephony
+```
+
+It goes to `/usr/local/bin/osmund-telephony` (`build-osmund-mobile-os.sh --telephony-bin`). `/usr/lib/osmund/telephony` starts it, and `telephony --help` lists what it does.
+
+## Alarms, timers and the stopwatch
+
+`crates/osmund-clock` is the one program behind Clock. It keeps everything in `~/.local/share/osmund/clock.json`, which only its owner can read. `clock watch` belongs to the shell: it sleeps on a kernel timer until the next thing is due, rings, and writes the small state file the shell follows. It has no C in it, so no C compiler is needed:
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-clock --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-clock
+```
+
+It goes to `/usr/local/bin/osmund-clock` (`build-osmund-mobile-os.sh --clock-bin`). `/usr/lib/osmund/clock` starts it, and `clock --help` lists what it does. It needs the `tzdata` package.
+
+- An alarm sounds in Silent. Its own volume (`volume set alarm`) never goes below 30, and it rises over 30 seconds. If the speaker is turned down or muted, it is turned up while the alarm rings and put back afterwards.
+- If the phone was off when an alarm was due, it still rings within 5 minutes. After that it is reported as missed. So is one that rings for 10 minutes with nobody there.
+- During a call it makes one soft note, and rings properly if it is still waiting when the call ends.
+
+### When the phone learns to sleep
+
+Alarms ring today because the phone never suspends. Before suspend is turned on, all of this must be true:
+
+1. The kernel has a driver for the hardware clock and can wake from it: `/sys/class/rtc/rtc0/wakealarm` exists, and `rtcwake -m mem -s 60` wakes the phone.
+2. `osmund-clock-wake.path` is enabled. When the next ring changes, it runs `clock arm-rtc` as root, which sets the wake-up 20 seconds early. Nothing else may use `rtc0`'s wake-up, or the last one to write wins.
+3. Whatever suspends the phone waits until that has run, and does not suspend while something rings or is due within a minute. `$XDG_RUNTIME_DIR/clock-next` has the time of the next ring, in seconds since 1970, or 0.
+
+The kernel may not start a phone that is fully off for an alarm. That depends on the bootloader, and is not planned here.
+
+## Picking text
+
+Hold a word, or tap it twice, in any of our own panels: two handles, a magnifier, and a bar with what can be done. A panel has one `controls/PhoneSelect.qml`; `PhoneText`, `PhoneEntry` and `EditLine` hand it the finger. `controls/TextPlaces.js` works out where letters are and never cuts one in half. `controls/PhoneClip.qml` is the only file that knows the clipboard.
+
+`crates/osmund-text` says what a text is (link, phone number, address, time, code, sum), with no network. It offers; the person taps. Calls, texts, contacts and alarms are only filled in. A link that is not encrypted, or is written to look like another, asks first. Which map and mail service opens an address is in Settings, Maps & Email; `src/choices.rs` is the only file that knows them.
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-text --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-text
+node os/mobile/tests/test-text-places.mjs <osmund-shell>
+os/mobile/tests/test-text-select.py <osmund-shell> <osmund-text> <osmund-keys>
+```
+
+It goes to `/usr/local/bin/osmund-text` (`build-osmund-mobile-os.sh --text-bin`). `/usr/lib/osmund/text` starts it.
+
+Apps pick text their own way. Firefox and web apps have handles and a menu, which `/usr/lib/osmund/firefox-touch` makes large enough. In the terminal two taps pick a word, four a line, and a hold and a drag the rest; it is copied at once.
+
+## The assistant
+
+`crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md). The OSmund AI app, with threads on the phone and on your computer, is in the same program: [`docs/AI-APP.md`](./docs/AI-APP.md).
+
+`crates/osmund-speech` turns speech into words on the phone, with our own engine and nothing sent. The model, its licence, how many mistakes it makes, and voice typing: [`docs/SPEECH.md`](./docs/SPEECH.md).
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-assistant --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-assistant
+os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
+```
+
+It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
+
+## Battery
+
+`crates/osmund-battery` counts what uses the processor, app by app, and slows the larger cores while the screen is dark. `phone-apps` freezes apps that are out of sight. What was found, what it saves, the settings, and how to try real sleep: [`docs/BATTERY.md`](./docs/BATTERY.md).
+
+```bash
+RUSTFLAGS="-C linker=rust-lld" \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-battery --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-battery
+python3 os/mobile/tests/test-phone-freeze.py
+node os/mobile/tests/test-phone-dark.mjs <osmund-shell>
+```
+
+It goes to `/usr/local/bin/osmund-battery` (`build-osmund-mobile-os.sh --battery-bin`). `osmund-battery-use.service` runs it, and `/usr/lib/osmund/battery-use` answers Settings.
+
+## Files
+
+`crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).
 
 ## Quick Verification
 

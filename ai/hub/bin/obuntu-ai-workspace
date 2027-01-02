@@ -80,7 +80,7 @@ def notify(title: str, body: str = "", urgency: str = "normal"):
         print(f"[dry-run] notify: {title}: {body}", file=sys.stderr)
         return
     if shutil.which("notify-send") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
-        subprocess.run(["notify-send", "-a", "Obuntu", "-u", urgency, title, body],
+        subprocess.run(["notify-send", "-a", "OSmund", "-u", urgency, title, body],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -651,7 +651,7 @@ def run_sandbox(net: str, run: str, model: str, folder: str) -> int:
         argv += ["obuntu-ai", "agents", "local", run.split(":", 1)[1]] + ([model] if model and model != "auto" else [])
     else:
         argv.append(run)
-    print("\033[1mObuntu AI sandbox\033[0m  ·  " + folder)
+    print("\033[1mOSmund AI sandbox\033[0m  ·  " + folder)
     print("  Only this folder can be changed. Your home folder, keys and logins are hidden.")
     print("  Network: " + ("ON (internet and local Ollama reachable)" if net == "on" else "OFF (fully offline)"))
     print("  Type exit to leave.\n", flush=True)

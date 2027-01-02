@@ -11,6 +11,8 @@ members = [
 # with targeted unsafe FFI/SIMD boundaries while path-depending on core/crates/osmund-*.
 exclude = [
     "runtimes/win-aot",
+    "runtimes/apk-aot",
+    "runtimes/ios-aot",
     "os/windows/rust/obuntu-win",
     "ai/crates",
 ]

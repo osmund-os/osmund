@@ -22,7 +22,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
-command -v qs >/dev/null || { echo "qs not installed: skipped"; exit 0; }
+QS_BIN="${OSMUND_QS_BIN:-qs}"
+command -v "$QS_BIN" >/dev/null || { echo "$QS_BIN not installed: skipped"; exit 0; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/qsh.XXXXXX")"      # short: the IPC socket path must fit
 pid=""
@@ -44,7 +45,7 @@ fi
 cp -r "$SRC" "$T/cfg"
 # the launcher reads the menu from the repo, not the installed copy
 mkdir -p "$T/share/menu" && cp "$ROOT/overlay/usr/share/obuntu/menu/obuntu-menu.json" "$T/share/menu/"
-grep -rl "/usr/share/obuntu/menu/obuntu-menu.json" "$T/cfg" | xargs -r sed -i "s|/usr/share/obuntu/menu/obuntu-menu.json|$T/share/menu/obuntu-menu.json|g"
+grep -rl "/usr/share/osmund/menu/obuntu-menu.json" "$T/cfg" | xargs -r sed -i "s|/usr/share/osmund/menu/obuntu-menu.json|$T/share/menu/obuntu-menu.json|g"
 for d in "$T/cfg" "$T/cfg/controls" "$T/cfg/panels" "$T/cfg/overlays" "$T/cfg/installer"; do
   [[ -d "$d" ]] && cp "$H/StubEdges.qml" "$H/StubMargins.qml" "$H/PanelWindowStub.qml" "$d/"
 done
@@ -67,9 +68,9 @@ EOF
 ENV=(env -i PATH="$H/fakebin:/usr/bin:/bin" HOME="$T/home" XDG_RUNTIME_DIR="$T/rt" LANG=C.UTF-8 OBUNTU_QML_SMOKE=1
      QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
      ${QML_SMOKE_SCALE:+QT_SCALE_FACTOR=$QML_SMOKE_SCALE})   # QML_SMOKE_SCALE=2: 2x renders (site images)
-"${ENV[@]}" qs -p "$T/cfg/$ENTRY" >"$T/log.txt" 2>&1 &
+"${ENV[@]}" "$QS_BIN" -p "$T/cfg/$ENTRY" >"$T/log.txt" 2>&1 &
 pid=$!
-ipc() { "${ENV[@]}" timeout 10 qs -p "$T/cfg/$ENTRY" ipc call "$@" 2>&1; }
+ipc() { "${ENV[@]}" timeout 10 "$QS_BIN" -p "$T/cfg/$ENTRY" ipc call "$@" 2>&1; }
 up=0
 for _ in $(seq 1 60); do
   sleep 0.25

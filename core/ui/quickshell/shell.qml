@@ -318,13 +318,18 @@ ShellRoot {
     Variants {
         id: phones
         model: Theme.phone ? Quickshell.screens.slice(0, 1) : []
-        PhoneShell {
+        // By file, not by name: a fault in a phone file must never keep a desktop from starting
+        LazyLoader {
+            id: phoneLoader
             required property var modelData
-            screen: modelData
-            late: later.item
+            readonly property var late: later.item
+            source: Qt.resolvedUrl("panels/PhoneShell.qml")
+            active: true
+            onLateChanged: if (item) item.late = late
+            onItemChanged: if (item) { item.screen = modelData; item.late = late; }
         }
     }
-    function phone() { return phones.instances && phones.instances.length ? phones.instances[0] : null; }
+    function phone() { return phones.instances && phones.instances.length ? phones.instances[0].item : null; }
     Connections {
         target: Theme
         enabled: Theme.phone

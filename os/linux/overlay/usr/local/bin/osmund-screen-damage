@@ -1,0 +1,7 @@
+#!/bin/sh
+# Use the good part of a screen that is broken in part: `osmund-screen-damage --help`. The program is in osmund-linux.
+if ! command -v osmund-linux >/dev/null 2>&1; then
+  echo "osmund-screen-damage: the osmund-linux package isn't installed" >&2
+  exit 1
+fi
+exec osmund-linux screen-damage "$@"

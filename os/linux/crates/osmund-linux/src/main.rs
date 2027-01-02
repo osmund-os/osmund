@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use osmund_core::{
-    apply_builtin_layout, apply_builtin_theme, builtin_osmund_themes, health_snapshot_redacted,
-    OsAdapter, SecurityAuditor, ShellLayoutAdapter, ThemeTarget,
+    apply_builtin_layout, apply_builtin_theme, audit_pqc_posture, builtin_osmund_themes,
+    health_snapshot_redacted, OsAdapter, SecurityAuditor, ShellLayoutAdapter, ThemeTarget,
 };
 use osmund_linux::mcp::json_escape;
 use osmund_linux::{
@@ -120,6 +120,28 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "audit" => {
+            if has_flag(rest, "--pqc") {
+                let posture = audit_pqc_posture(&adapter)?;
+                if as_json {
+                    println!("{}", posture.to_json());
+                } else {
+                    println!(
+                        "OSmund Linux PQC Console Posture — ready={} (KEM={}, SIG={})",
+                        posture.is_pqc_ready(),
+                        posture.kem_algorithm,
+                        posture.sig_algorithm
+                    );
+                    println!("  TLS ML-KEM:    {}", posture.tls_ml_kem_active);
+                    println!("  SSH ML-KEM:    {}", posture.ssh_ml_kem_active);
+                    println!("  Console KEX:   {}", posture.console_kex_enforced);
+                    println!("  ML-DSA Update: {}", posture.update_ml_dsa_verified);
+                }
+                return if posture.is_pqc_ready() {
+                    Ok(ExitCode::SUCCESS)
+                } else {
+                    Ok(ExitCode::from(2))
+                };
+            }
             let report = adapter.audit_ce_plus()?;
             if as_json {
                 let server = LinuxLocalMcpServer::new(adapter);
@@ -411,6 +433,7 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "screen-damage" => Ok(osmund_linux::screen_damage::run(rest)),
         "morphglass" => {
             let sub = rest.first().map(String::as_str).unwrap_or("status");
             let cfg_path = osmund_linux::morphglass::config_path();
@@ -431,6 +454,10 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                     } else {
                         println!("MorphGlass overlay cleared.");
                     }
+                }
+                "serve" => {
+                    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+                    osmund_linux::morphglass_serve::serve(stdin.lock(), stdout.lock(), cfg)?;
                 }
                 "preview-drag" | "commit-drop" => {
                     let wid = osmund_linux::morphglass::parse_window_id(
@@ -469,7 +496,7 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                 }
                 other => {
                     return Err(format!(
-                        "unknown morphglass subcommand '{other}' (expected status|config|preview-drag|commit-drop|clear)"
+                        "unknown morphglass subcommand '{other}' (expected status|config|serve|preview-drag|commit-drop|clear)"
                     ));
                 }
             }
@@ -502,7 +529,8 @@ USAGE:\n\
   osmund-linux doctor [--fix [--apply]] [--json] [--synthetic | --root <dir>]\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
-  osmund-linux morphglass [status | config [--enabled true|false] | preview-drag | commit-drop | clear]\n\
+  osmund-linux morphglass [status | config [--enabled true|false] | serve | preview-drag | commit-drop | clear]\n\
+  osmund-linux screen-damage try | keep | back | toggle | reset | show | part   (also: osmund-screen-damage --help)\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",

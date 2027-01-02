@@ -12,12 +12,12 @@ set -euo pipefail
 FORCE=0
 [[ "${1:-}" == "--force" ]] && FORCE=1
 
-BRAND="${OSMUND_BRAND_DIR:-/usr/share/obuntu/branding}"
+BRAND="${OSMUND_BRAND_DIR:-/usr/share/osmund/branding}"
 THEME_DIR="${OSMUND_PLYMOUTH_DIR:-/usr/share/plymouth/themes/obuntu}"
 ICONS_ROOT="${OSMUND_ICONS_ROOT:-/usr/share/icons}"
 PIXMAPS_DIR="${OSMUND_PIXMAPS_DIR:-/usr/share/pixmaps}"
 STATE_DIR="${OSMUND_BRAND_STATE_DIR:-/var/lib/osmund}"
-CURSOR_SCRIPT="${OSMUND_CURSOR_SCRIPT:-/usr/local/lib/obuntu/desktop/build-obuntu-cursor.py}"
+CURSOR_SCRIPT="${OSMUND_CURSOR_SCRIPT:-/usr/local/lib/osmund/desktop/build-obuntu-cursor.py}"
 GRUB_SPLASH_CFG="${OSMUND_GRUB_SPLASH_CFG:-/etc/default/grub.d/50-obuntu-splash.cfg}"
 BOOT_DIR="${OSMUND_BOOT_DIR:-/boot}"
 
@@ -102,8 +102,8 @@ if [[ -f "$CURSOR_SCRIPT" ]]; then
   # /usr/share/icons/default/index.theme is an alternatives symlink that may
   # point at another theme's cursor.theme (e.g. Adwaita's): never write through
   # it. Register our own file as the x-cursor-theme alternative instead.
-  mkdir -p "$ICONS_ROOT/default" "${OSMUND_CURSOR_STATE_DIR:-/usr/share/obuntu/cursor}"
-  cursor_idx="${OSMUND_CURSOR_STATE_DIR:-/usr/share/obuntu/cursor}/index.theme"
+  mkdir -p "$ICONS_ROOT/default" "${OSMUND_CURSOR_STATE_DIR:-/usr/share/osmund/cursor}"
+  cursor_idx="${OSMUND_CURSOR_STATE_DIR:-/usr/share/osmund/cursor}/index.theme"
   printf '[Icon Theme]\nName=Default\nComment=OSmund Default Cursor Theme\nInherits=Obuntu-Cursor-Drop\n' > "$cursor_idx"
   if [[ "${OSMUND_SKIP_ALTERNATIVES:-0}" != "1" ]] && command -v update-alternatives >/dev/null 2>&1; then
     update-alternatives --install "$ICONS_ROOT/default/index.theme" x-cursor-theme \
@@ -139,5 +139,21 @@ if [[ -d "$BOOT_DIR/grub" ]] && command -v update-grub >/dev/null 2>&1; then
     update-grub >/dev/null 2>&1 || true
     printf '%s\n' "$grub_hash" > "$grub_stamp"
   fi
+fi
+
+# Optional companion packages still ship leftover Obuntu launcher names.
+# Rewrite only the visible Name=/GenericName= lines; keep the Exec and file path
+# so upgrades of those packages keep working.
+APPS_DIR="${OSMUND_APPLICATIONS_DIR:-/usr/share/applications}"
+studio_desktop="${APPS_DIR}/obuntu-ai-studio.desktop"
+if [[ -f "$studio_desktop" && -w "$studio_desktop" ]] && grep -q '^Name=Obuntu AI$' "$studio_desktop"; then
+  tmp_desktop="$(mktemp)"
+  sed -e 's/^Name=Obuntu AI$/Name=OSmund AI/' \
+      -e 's/^GenericName=AI coding threads$/GenericName=OSmund AI coding threads/' \
+      "$studio_desktop" > "$tmp_desktop"
+  if ! cmp -s "$tmp_desktop" "$studio_desktop"; then
+    cat "$tmp_desktop" > "$studio_desktop"
+  fi
+  rm -f "$tmp_desktop"
 fi
 echo "OSmund branding applied."

@@ -47,7 +47,7 @@ SET_TIMEOUT = 30.0
 SNAPSHOT_DEADLINE = 1.5
 POLL_INTERVAL = 0.15
 HIDDEN = "[hidden]"
-THEMES_DIR = pathlib.Path("/usr/share/obuntu/themes")
+THEMES_DIR = pathlib.Path("/usr/share/osmund/themes")
 
 
 class Unavailable(Exception):

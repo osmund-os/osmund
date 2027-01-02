@@ -1,0 +1,41 @@
+diff --git a/sound/soc/codecs/cs35l41.c b/sound/soc/codecs/cs35l41.c
+index b2a076706..71abeb0cd 100644
+--- a/sound/soc/codecs/cs35l41.c
++++ b/sound/soc/codecs/cs35l41.c
+@@ -357,8 +357,18 @@ static const struct snd_kcontrol_new cs35l41_aud_controls[] = {
+ 	WM_ADSP_FW_CONTROL("DSP1", 0),
+ };
+ 
++/*
++ * At low analogue gain the boost converter runs in its light-load regime,
++ * droops and is heard as crackle. With this off the output stage runs from
++ * the battery rail. Read when the amplifiers probe.
++ */
++static bool boost_en = true;
++module_param(boost_en, bool, 0444);
++MODULE_PARM_DESC(boost_en, "Run the internal boost converter (default on)");
++
+ static void cs35l41_boost_enable(struct cs35l41_private *cs35l41, unsigned int enable)
+ {
++	enable = enable && boost_en;
+ 	switch (cs35l41->hw_cfg.bst_type) {
+ 	case CS35L41_INT_BOOST:
+ 	case CS35L41_SHD_BOOST_ACTV:
+@@ -908,6 +918,8 @@ static int cs35l41_set_pdata(struct cs35l41_private *cs35l41)
+ 	ret = cs35l41_init_boost(cs35l41->dev, cs35l41->regmap, hw_cfg);
+ 	if (ret)
+ 		return ret;
++	if (!boost_en)
++		cs35l41_boost_enable(cs35l41, 0);
+ 
+ 	/* Optional */
+ 	if (hw_cfg->dout_hiz <= CS35L41_ASP_DOUT_HIZ_MASK && hw_cfg->dout_hiz >= 0)
+@@ -1442,6 +1454,8 @@ static int cs35l41_runtime_resume(struct device *dev)
+ 	}
+ 
+ 	cs35l41_init_boost(cs35l41->dev, cs35l41->regmap, &cs35l41->hw_cfg);
++	if (!boost_en)
++		cs35l41_boost_enable(cs35l41, 0);
+ 
+ 	return 0;
+ }

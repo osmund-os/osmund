@@ -11,7 +11,7 @@
 # Root / internal:
 #   obuntu-apps-setup system [--set S] [--files F] [--browser B] [--addons a,b] [--asked how]
 #                                        save the choices (when given), then install-system
-#   obuntu-apps-setup install-system     install what /etc/obuntu/setup-choices asks for
+#   obuntu-apps-setup install-system     install what /etc/osmund/setup-choices asks for
 #                                        (idempotent; the installer and obuntu-finish-install run it)
 #   obuntu-apps-setup install-browser B  install one browser from its official source, nothing
 #                                        else (Default apps uses it; the saved choices stay as they are)
@@ -32,7 +32,7 @@
 # OBUNTU_SETUP_CHOICES overrides the choices file (tests).
 set -uo pipefail
 
-CHOICES="${OBUNTU_SETUP_CHOICES:-/etc/obuntu/setup-choices}"
+CHOICES="${OBUNTU_SETUP_CHOICES:-/etc/osmund/setup-choices}"
 PENDING_FILE="${OBUNTU_PENDING_FILE:-/var/lib/obuntu/pending-packages}"
 INCOMPLETE="${OBUNTU_APPS_INCOMPLETE:-/var/lib/obuntu/apps-setup-incomplete}"
 DRY="${OBUNTU_APPS_DRY_RUN:-0}"
@@ -41,7 +41,7 @@ SELF="/usr/local/bin/obuntu-apps-setup"
 SETS="bare standard"
 FILE_MANAGERS="flea thunar none"
 BROWSERS="zen ladybird firefox chromium brave chrome none"
-WINDOW_LAYOUTS="freedom stacked tiling master"
+WINDOW_LAYOUTS="freedom morphglass stacked tiling master"
 DOCK_STYLES="obuntu spacedock autohide hidden"
 BAR_STYLES="default minimal autohide hidden"
 ADDONS_ALL="ai ai-app office dev media gaming malware-light malware-full phone android winapp enterprise"
@@ -149,7 +149,7 @@ save_choices() {   # save_choices set files browser addons asked [layout] [theme
 
 profile() {
   local p=enterprise
-  [[ -f /etc/obuntu/profile ]] && p="$(tr -d '[:space:]' < /etc/obuntu/profile)"
+  [[ -f /etc/osmund/profile ]] && p="$(tr -d '[:space:]' < /etc/osmund/profile)"
   [[ "$p" == ubuntu-ceplus ]] && p=enterprise
   printf '%s' "${p:-enterprise}"
 }
@@ -225,7 +225,7 @@ apt_purge_if_installed() {
 add_apt_repo() {   # add_apt_repo name key-url keyring fingerprint "deb line" [--dearmor]
   local name="$1" url="$2" ring="$3" fpr="$4" line="$5" mode="${6:-}"
   [[ -f "/etc/apt/sources.list.d/${name}.list" && -s "$ring" ]] && return 0
-  run /usr/local/lib/obuntu/sh/verify-gpg-key.sh "$url" "$ring" "$fpr" ${mode:+"$mode"} || return 1
+  run /usr/local/lib/osmund/sh/verify-gpg-key.sh "$url" "$ring" "$fpr" ${mode:+"$mode"} || return 1
   if [[ "$DRY" == 1 ]]; then say "[dry-run] write /etc/apt/sources.list.d/${name}.list: $line"
   else printf '%s\n' "$line" > "/etc/apt/sources.list.d/${name}.list"; fi
   APT_UPDATED=0
@@ -417,7 +417,7 @@ preseed_desktop_choices() {
 
 install_system() {
   if [[ $EUID -ne 0 && "$DRY" != 1 ]]; then
-    if [[ "${OBUNTU_TEST_ALLOW_NONROOT:-0}" != "1" || "$CHOICES" == "/etc/obuntu/setup-choices" ]]; then
+    if [[ "${OBUNTU_TEST_ALLOW_NONROOT:-0}" != "1" || "$CHOICES" == "/etc/osmund/setup-choices" ]]; then
       echo "install-system needs root." >&2; return 1
     fi
   fi
@@ -476,7 +476,7 @@ install_system() {
   local m
   for m in full light; do
     has_addon "malware-${m}" || continue
-    [[ "$(cat "${OBUNTU_MALWARE_MODE_FILE:-/etc/obuntu/malware-mode}" 2>/dev/null)" == "$m" ]] && break
+    [[ "$(cat "${OBUNTU_MALWARE_MODE_FILE:-/etc/osmund/malware-mode}" 2>/dev/null)" == "$m" ]] && break
     say "Installing add-on: antivirus & malware protection (${m})..."
     # shellcheck disable=SC2046
     apt_install $(group_packages "malware-${m}") || ok=1
@@ -645,7 +645,7 @@ cur_set, cur_files, cur_browser, addons, profile, first = sys.argv[1:7]
 addons = set(filter(None, addons.split(",")))
 cur_malware = "full" if "malware-full" in addons else "light" if "malware-light" in addons else "off"
 try:
-    m = open("/etc/obuntu/malware-mode").read().strip()
+    m = open("/etc/osmund/malware-mode").read().strip()
     if m in ("light", "full"):
         cur_malware = m
 except OSError:

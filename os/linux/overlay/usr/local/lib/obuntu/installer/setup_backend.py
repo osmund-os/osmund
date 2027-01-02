@@ -36,7 +36,7 @@ THEME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
 VALID_PROFILES = ("bare", "standard", "developer", "ai", "custom")
 VALID_APP_SETS = ("bare", "standard")
-VALID_LAYOUTS = ("freedom", "stacked", "tiling", "master")
+VALID_LAYOUTS = ("freedom", "morphglass", "stacked", "tiling", "master")
 VALID_FILE_MANAGERS = ("flea", "thunar", "none")
 VALID_BROWSERS = ("zen", "ladybird", "brave", "firefox", "chromium", "chrome", "none")
 VALID_DOCK_STYLES = ("obuntu", "spacedock", "autohide", "hidden")
@@ -155,6 +155,13 @@ WINDOW_LAYOUTS_META = [
         "badge": "Familiar",
         "icon": "󰖯",
         "summary": "Floating windows with drag, snap, and overlay controls — effortless for macOS & Windows switchers.",
+    },
+    {
+        "id": "morphglass",
+        "title": "MorphGlass — Fused Windows",
+        "badge": "Fluid",
+        "icon": "󰖯",
+        "summary": "Floating windows that fuse into one group when dragged together, then move and resize as one.",
     },
     {
         "id": "stacked",
@@ -352,7 +359,7 @@ def default_themes_dir() -> pathlib.Path:
         cand = repo / "overlay" / "usr" / "share" / "obuntu" / "themes"
         if cand.is_dir():
             return cand
-    return pathlib.Path("/usr/share/obuntu/themes")
+    return pathlib.Path("/usr/share/osmund/themes")
 
 
 def default_installer_path() -> pathlib.Path:
@@ -597,12 +604,12 @@ def detect_installed_modules() -> dict[str, bool]:
         "developer": _pkg_installed("neovim") and _pkg_installed("podman"),
         "office": _pkg_installed("libreoffice-writer"),
         "media": _pkg_installed("gimp"),
-        "enterprise": _pkg_installed("obuntu-security") and pathlib.Path("/etc/obuntu/enterprise.json").is_file(),
+        "enterprise": _pkg_installed("obuntu-security") and pathlib.Path("/etc/osmund/enterprise.json").is_file(),
     }
 
 
 def _read_saved_choices() -> dict[str, Any]:
-    json_path = pathlib.Path(os.environ.get("OBUNTU_SETUP_CHOICES_JSON", "/etc/obuntu/setup-choices.json"))
+    json_path = pathlib.Path(os.environ.get("OBUNTU_SETUP_CHOICES_JSON", "/etc/osmund/setup-choices.json"))
     if json_path.is_file():
         try:
             data = json.loads(json_path.read_text(encoding="utf-8"))
@@ -611,7 +618,7 @@ def _read_saved_choices() -> dict[str, Any]:
         except Exception:
             pass
 
-    kv_path = pathlib.Path(os.environ.get("OBUNTU_SETUP_CHOICES", "/etc/obuntu/setup-choices"))
+    kv_path = pathlib.Path(os.environ.get("OBUNTU_SETUP_CHOICES", "/etc/osmund/setup-choices"))
     if kv_path.is_file():
         parsed: dict[str, str] = {}
         try:

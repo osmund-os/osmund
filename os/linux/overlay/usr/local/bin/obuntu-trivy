@@ -42,7 +42,7 @@ RUN_JSON = pathlib.Path("/run/obuntu/trivy.json")
 LOG_DIR = pathlib.Path("/var/log/obuntu")
 LATEST_JSON = LOG_DIR / "trivy-latest.json"
 DASH_HTML = LOG_DIR / "trivy-dashboard.html"
-MODE_FILE = pathlib.Path("/etc/obuntu/trivy-mode")
+MODE_FILE = pathlib.Path("/etc/osmund/trivy-mode")
 CACHE_DIR = pathlib.Path("/var/cache/obuntu/trivy")
 FALLBACK_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "obuntu/trivy"
 
@@ -71,7 +71,7 @@ def sudo_prefix() -> list[str]:
     if os.geteuid() == 0:
         return []
     # No terminal (run from the menu / panel): ask for the password graphically.
-    askpass = "/usr/local/lib/obuntu/sh/askpass"
+    askpass = "/usr/local/lib/osmund/sh/askpass"
     if not sys.stdin.isatty() and os.environ.get("WAYLAND_DISPLAY") and os.access(askpass, os.X_OK) and shutil.which("zenity"):
         os.environ["SUDO_ASKPASS"] = askpass
         return ["sudo", "-A"]
@@ -174,7 +174,7 @@ def os_rollback_state() -> tuple[bool, str]:
 def notify_desktop(title: str, body: str, urgency: str = "normal"):
     if shutil.which("notify-send") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         subprocess.run(
-            ["notify-send", "-a", "Obuntu Security", "-u", urgency, title, body],
+            ["notify-send", "-a", "OSmund Security", "-u", urgency, title, body],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
@@ -318,7 +318,7 @@ def cmd_install():
     print("=== Installing Aqua Security Trivy from Official Pinned GPG-Signed APT Repo ===")
     script = (
         "set -euo pipefail\n"
-        "/usr/local/lib/obuntu/sh/verify-gpg-key.sh "
+        "/usr/local/lib/osmund/sh/verify-gpg-key.sh "
         "'https://aquasecurity.github.io/trivy-repo/deb/public.key' "
         "'/usr/share/keyrings/trivy.gpg' "
         "'825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F' --dearmor\n"
@@ -421,7 +421,7 @@ def mark_pro_only(vulns: list[dict]) -> int:
     """Fixes that exist only as Ubuntu Pro (ESM) versions are not 'fixable' here: autopatch can
     never install them and the CE+ patch clock must not wait on them (security/vulnscan.py)."""
     try:
-        sys.path.insert(0, "/usr/local/lib/obuntu/security")
+        sys.path.insert(0, "/usr/local/lib/osmund/security")
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu/security"))  # repo checkout
         import vulnscan
         return vulnscan.mark_pro_only(vulns)
@@ -935,7 +935,7 @@ def cmd_mode(new_mode: str | None):
         sys.exit(1)
 
     script = [
-        f"mkdir -p /etc/obuntu && echo '{new_mode}' > /etc/obuntu/trivy-mode",
+        f"mkdir -p /etc/osmund && echo '{new_mode}' > /etc/osmund/trivy-mode",
         "systemctl daemon-reload 2>/dev/null || true",
         "systemctl disable --now obuntu-trivy-boot.service obuntu-trivy-daily.timer "
         "obuntu-trivy-watch.timer obuntu-trivy-always.timer 2>/dev/null || true",

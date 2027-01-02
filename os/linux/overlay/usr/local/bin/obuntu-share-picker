@@ -52,8 +52,11 @@ def save(d: dict):
 
 
 def requesting_app() -> str:
-    """Who is asking. The portal logs it just before starting the picker, but the journal can
-    lag by a moment, so look a few times (up to ~1.5 s) before giving up."""
+    """Who is asking. xdg-desktop-portal-osmund passes OSMUND_SHARE_APP_ID directly;
+    under xdg-desktop-portal-hyprland we fall back to the D-Bus Request + journal."""
+    direct = os.environ.get("OSMUND_SHARE_APP_ID", "").strip()
+    if direct:
+        return direct
     for _ in range(8):
         app = _requesting_app_once()
         if app:
@@ -354,8 +357,8 @@ def selection_from_answer(ans: dict) -> str:
 def role_blocks_sharing() -> bool:
     """Organisation permissions (obuntu-enterprise permissions): this person's role may not share the screen."""
     try:
-        if "/usr/local/lib/obuntu" not in sys.path:
-            sys.path.append("/usr/local/lib/obuntu")
+        if "/usr/local/lib/osmund" not in sys.path:
+            sys.path.append("/usr/local/lib/osmund")
         from enterprise import permissions
         return not permissions.allowed("screen_sharing")
     except Exception:

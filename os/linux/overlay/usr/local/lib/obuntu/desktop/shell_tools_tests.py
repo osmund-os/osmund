@@ -2,7 +2,7 @@
 history, ...). They load the scripts as modules and replace the calls that would talk
 to mako or Hyprland, so nothing here needs a session.
 
-    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/obuntu)
+    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/osmund)
 """
 from __future__ import annotations
 import pathlib as _pl  # noqa: E402  test sandbox first: temp HOME/XDG_*, never the live session
@@ -15,11 +15,17 @@ import importlib.util
 import re
 import json
 import os
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
+
+from companion import polkit_agent
+from computer import perception
+from system import mem_stats, perf_snapshot
 
 BIN = Path(__file__).resolve().parents[2].parent / "bin"   # .../usr/local/bin
 QS = Path(__file__).resolve().parents[8] / "core/ui/quickshell"   # monorepo shared core/ui/quickshell
@@ -328,7 +334,11 @@ class GlassThemes(unittest.TestCase):
         for ns in used - {"obuntu-panel-backdrop", "obuntu-computer-hud", "obuntu-screensaver", "obuntu-dock-keys",
                           "obuntu-snap-preview", "obuntu-voice-corner", "obuntu-capture-picker", "obuntu-dock", "obuntu-hotcorner-",
                           # phones: solid on every theme
-                          "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone"}:
+                          "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone", "osmund-dead-patch", "osmund-screen-damage",
+                          "osmund-phone-home", "osmund-phone-bar", "osmund-phone-nav", "osmund-phone-panel",
+                          "osmund-phone-call", "osmund-phone-ring", "osmund-phone-ring-card", "osmund-phone-lock", "osmund-phone-hud", "osmund-phone-volume", "osmund-phone-edge", "osmund-phone-keys", "osmund-phone-assistant-sign", "osmund-phone-assistant-bar", "osmund-phone-assistant-frame", "osmund-phone-assistant", "osmund-phone-sheet", "osmund-phone-volumes",
+                          "osmund-phone-damage", "osmund-phone-damage-ask", "osmund-phone-page-name",
+                          "osmund-call", "osmund-gesture-bottom", "osmund-gesture-left", "osmund-gesture-right", "osmund-gesture-top"}:
             self.assertRegex(ns, f"^({self.ts.GLASS_LAYERS})$")
 
 
@@ -669,6 +679,121 @@ class RemoveOneNotification(unittest.TestCase):
     def test_only_a_number_is_accepted(self):
         self.assertEqual(self.m.main(["remove", "-a"]), 2)
         self.assertEqual((self.ids(), self.ran), ([7, 6, 5], []))
+
+
+class ShellLauncherLeavesCallersScope(unittest.TestCase):
+    """The bar must outlive the agent, IDE or terminal that restarted it (systemd kills a stopped scope whole)."""
+
+    def launch(self, cgroup, systemd_run_ok=True, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "cgroup").write_text(cgroup + "\n")
+            stub = d / "systemd-run"
+            stub.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{d}/calls"\nexit {0 if systemd_run_ok else 1}\n')
+            stub.chmod(0o755)
+            manager = d / "systemctl"
+            manager.write_text("#!/bin/bash\nprintf '%s\\n' PATH=/usr/bin:/bin WAYLAND_DISPLAY=wayland-9 "
+                               "XDG_DATA_DIRS=/usr/share \"GREETING=\\$'a b'\" LD_LIBRARY_PATH=/old\n")
+            manager.chmod(0o755)
+            # Run only the hand-off: everything after it would start a real shell.
+            head, sep, _ = (BIN / "obuntu-shell-launcher").read_text().partition("unset OSMUND_SHELL_SCOPED\n")
+            self.assertTrue(sep)
+            script = d / "launcher"
+            script.write_text(head + sep + "echo continued\n")
+            r = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True, env={
+                **os.environ, "PATH": f"{d}:/usr/bin:/bin", "OSMUND_CGROUP_FILE": str(d / "cgroup"), **env})
+            calls = (d / "calls").read_text() if (d / "calls").exists() else ""
+            return calls, "continued" in r.stdout
+
+    def test_agent_scope_is_left(self):
+        calls, continued = self.launch("0::/user.slice/app.slice/t3code-claude-1.scope")
+        self.assertIn("--scope", calls.splitlines())
+        self.assertIn("OSMUND_SHELL_SCOPED=1", calls.splitlines())
+        self.assertFalse(continued)
+
+    def test_callers_environment_does_not_reach_the_shell(self):
+        calls, _ = self.launch("0::/app.slice/t3code-claude-1.scope", WAYLAND_DISPLAY="wayland-1",
+                               LD_LIBRARY_PATH="/tmp/.mount_x/lib", XDG_DATA_DIRS="/tmp/.mount_x/share",
+                               CLAUDE_CODE_MESSAGING_TOKEN="secret", OSMUND_SHELL_ENGINE="bloodlang")
+        args = calls.splitlines()
+        self.assertEqual(args[args.index("env") + 1], "-i")
+        self.assertIn("WAYLAND_DISPLAY=wayland-1", args)      # the caller's display, not the manager's stale one
+        self.assertIn("XDG_DATA_DIRS=/usr/share", args)
+        self.assertIn("OSMUND_SHELL_ENGINE=bloodlang", args)
+        for leaked in (".mount_x", "secret", "LD_LIBRARY_PATH", "wayland-9"):
+            self.assertNotIn(leaked, calls)
+
+    def test_login_session_starts_directly(self):
+        self.assertEqual(self.launch("0::/user.slice/user-1000.slice/session-2.scope"), ("", True))
+
+    def test_already_moved_does_not_loop(self):
+        self.assertEqual(self.launch("0::/session.slice/run-1.scope", OSMUND_SHELL_SCOPED="1"), ("", True))
+
+    def test_no_user_manager_still_starts_the_shell(self):
+        calls, continued = self.launch("0::/app.slice/foot.scope", systemd_run_ok=False)
+        self.assertTrue(calls)
+        self.assertTrue(continued)
+
+
+class ShellIsFoundUnderEitherEngine(unittest.TestCase):
+    """The desktop shell runs as `osmund-shell` or `quickshell`; what asks whether it runs must know both."""
+
+    def pretend(self, name):
+        """A process of that name, as pgrep and /proc/<pid>/comm see it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        exe = Path(tmp.name) / name
+        shutil.copy(os.path.realpath(shutil.which("tail")), exe)
+        p = subprocess.Popen([str(exe), "-f", "/dev/null"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(100):
+            if Path(f"/proc/{p.pid}/comm").read_text().strip() == name:
+                return p.pid
+            time.sleep(0.02)
+        self.skipTest("this system's tail does not keep its name when copied")
+
+    def test_menu_asks_for_both(self):
+        menu = load("obuntu-menu")
+        with unittest.mock.patch.object(menu.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(menu.shell_running())
+        pattern = run.call_args.args[0][-1]
+        for name, runs in (("osmund-shell", True), ("quickshell", True), ("osmund-shell-helper", False)):
+            self.assertEqual(re.fullmatch(pattern, name) is not None, runs, name)
+
+    def test_menu_opens_in_osmund_shell(self):
+        self.pretend("osmund-shell")
+        menu = load("obuntu-menu")
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(menu, "QS_TRIGGER", Path(d) / "trigger"), \
+                unittest.mock.patch.object(menu, "MENU_FILE", QS.parents[2] / "os/linux/overlay/usr/share/obuntu/menu/obuntu-menu.json"), \
+                unittest.mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-test"), \
+                unittest.mock.patch.object(menu.sys, "argv", ["obuntu-menu"]):
+            menu.main()
+            self.assertEqual(json.loads((Path(d) / "trigger").read_text())["menu"], "root")
+
+    def test_ai_never_sees_the_approval_card(self):
+        self.assertIn(self.pretend("osmund-shell"), perception._quickshell_pids())
+
+    def test_polkit_prompt_of_osmund_shell_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "polkit-shell.pid").write_text(str(self.pretend("osmund-shell")))
+            self.assertTrue(polkit_agent.shell_agent_registered(Path(d)))
+
+    def test_ending_the_shell_is_not_offered(self):
+        self.assertIn("osmund-shell", perf_snapshot.ESSENTIAL_COMMS)
+        self.assertIn("osmund-shell", mem_stats.SHELL_EXACT_COMMS)
+
+    def test_no_check_knows_only_quickshell(self):
+        root = BIN.parents[1]
+        only = re.compile(r"""pgrep[^\n]*-x[", ]+quickshell|== "quickshell"|_proc_running\("quickshell"\)""")
+        for f in [*BIN.iterdir(), *(root / "local/lib/obuntu").rglob("*.py")]:
+            if not f.is_file() or f.name.endswith("_tests.py"):
+                continue
+            for n, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
+                if only.search(line) and "osmund-shell" not in line:
+                    # `osmund` and obuntu-capture ask for osmund-shell in the line before
+                    before = f.read_text(errors="ignore").splitlines()[max(0, n - 12):n]
+                    self.assertTrue(any("osmund-shell" in b for b in before), f"{f.name}:{n}: {line.strip()}")
 
 
 class ThemeKeepsWallpaper(unittest.TestCase):

@@ -25,19 +25,39 @@ import subprocess
 import sys
 import time
 
-for _lib in (pathlib.Path("/usr/local/lib/obuntu"), pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"):
+for _lib in (pathlib.Path("/usr/local/lib/osmund"), pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 
-DEFAULT_CONF = pathlib.Path("/usr/share/obuntu/hypr/hypridle.conf")
-MANAGED = pathlib.Path("/etc/obuntu/managed/hypridle.conf")
+DEFAULT_CONF = pathlib.Path("/usr/share/osmund/hypr/hypridle.conf")
+MANAGED = pathlib.Path("/etc/osmund/managed/hypridle.conf")
 LOGIND_DROPIN = pathlib.Path("/etc/systemd/logind.conf.d/50-obuntu-policy.conf")
 _SOURCE_RE = re.compile(r"^\s*source\s*=\s*(.+)$")
 
 
-def _lock() -> None:
-    if subprocess.run(["pidof", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode != 0:
-        subprocess.run(["hyprlock"], check=False)
+LOCK_QML = pathlib.Path("/usr/share/osmund/quickshell/lock.qml")
+
+
+def _lock(
+    *,
+    env: dict[str, str] | None = None,
+    lock_qml: pathlib.Path | None = None,
+    runner=subprocess.run,
+    which=None,
+) -> None:
+    import shutil
+    env_map = os.environ if env is None else env
+    qml = LOCK_QML if lock_qml is None else lock_qml
+    finder = shutil.which if which is None else which
+
+    # Inside our own session, prefer our shell's lock page (PR #218). If it exits non-zero
+    # (fail-closed because ext-session-lock-v1 could not be acquired), fall back to hyprlock.
+    if env_map.get("OSMUND_OWN_SESSION") and finder("osmund-shell") and qml.is_file():
+        res = runner(["osmund-shell", "-p", str(qml)], check=False)
+        if res.returncode == 0:
+            return
+    if runner(["pidof", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode != 0:
+        runner(["hyprlock"], check=False)
 
 
 def _runtime_dir(runtime_dir: pathlib.Path | None = None) -> pathlib.Path:
@@ -112,7 +132,7 @@ def effective_config(
     """Return the hypridle config path to pass to `hypridle -c`.
 
     Preserves the user's own `~/.config/hypr/hypridle.conf` overrides, and guarantees that
-    `/etc/obuntu/managed/hypridle.conf` (when present) is always loaded even if the user edited
+    `/etc/osmund/managed/hypridle.conf` (when present) is always loaded even if the user edited
     their local config and removed or commented out its `source =` line.
     """
     cfg_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or (pathlib.Path.home() / ".config"))
@@ -137,9 +157,34 @@ def effective_config(
     return out
 
 
+def idle_daemon(
+    *,
+    env: dict[str, str] | None = None,
+    which=None,
+) -> str:
+    """Choose which idle daemon `start` launches.
+
+    Existing Hyprland sessions keep `hypridle` unchanged until the switch; our own session
+    (`OSMUND_OWN_SESSION=1`) and systems without `hypridle` use `osmund-idle`.
+    """
+    import shutil
+    env_map = os.environ if env is None else env
+    finder = shutil.which if which is None else which
+
+    forced = env_map.get("OSMUND_IDLE_DAEMON", "").strip()
+    if forced:
+        return forced
+    if env_map.get("OSMUND_OWN_SESSION") and finder("osmund-idle"):
+        return "osmund-idle"
+    if not finder("hypridle") and finder("osmund-idle"):
+        return "osmund-idle"
+    return "hypridle"
+
+
 def start() -> int:
     cfg = effective_config()
-    os.execvp("hypridle", ["hypridle", "-c", str(cfg)])
+    daemon = idle_daemon()
+    os.execvp(daemon, [daemon, "-c", str(cfg)])
     return 0
 
 

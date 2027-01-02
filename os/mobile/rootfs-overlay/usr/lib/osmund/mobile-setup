@@ -7,7 +7,9 @@
   mobile-setup wifi-qr                {"payload" | "image" | "camera"} on stdin — scan & join WIFI: QR
   mobile-setup create                 {"name", "pin", "theme", "timezone"} on stdin
   mobile-setup fingerprint            enrol a finger; prints a line for each touch
-  mobile-setup finish                 end setup and go to the lock screen
+  mobile-setup sim                    what the modem says about the SIM
+  mobile-setup finish                 {"theme", "style", "privacy", "ai", "apps", "screen"} on stdin, all optional:
+                                      keep what was chosen, end setup and go to the lock screen
 
 The setup screen runs as an unprivileged user that may run only this file, and
 only until setup is finished. After that, setup stays gone until a factory reset.
@@ -204,6 +206,49 @@ def fingerprint():
     os.execv(FINGER, [FINGER, "finger", "enroll", user])
 
 
+def sim():
+    """"unknown" when the modem isn't there, or isn't ready to say."""
+    try:
+        m = json.loads((ROOT / "run/osmund-modem/state.json").read_text())["modem"]
+        return {"state": str(m["sim"]["state"])[:20], "operator": str(m.get("operator") or "")[:40]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "unknown", "operator": ""}
+
+
+def keep(user, req):
+    """What was chosen on the later pages, in the new owner's own folder. None of it is worth stopping setup for."""
+    who = pwd.getpwnam(user)
+    folder = pathlib.Path(who.pw_dir) / ".config/osmund"
+    files = {}
+    if req.get("theme") in THEMES:
+        write(ROOT / "etc/osmund/mobile/theme", req["theme"] + "\n")
+        files["look"] = req["theme"] + "\n"
+    if req.get("style") in ("osmund", "ios", "android"):
+        files["mobile-layout.json"] = json.dumps({"layout": req["style"]}) + "\n"
+    screen = req.get("screen")
+    if isinstance(screen, dict) and isinstance(screen.get("dead_zones"), list) and screen["dead_zones"]:
+        number = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 100000 else 0
+        zones = [{k: number(z.get(k)) for k in ("x", "y", "width", "height")} for z in screen["dead_zones"][:20] if isinstance(z, dict)]
+        on = screen.get("marked_on") if isinstance(screen.get("marked_on"), dict) else {}
+        output = screen.get("output") if re.fullmatch(r"[A-Za-z0-9-]{1,40}", str(screen.get("output"))) else "DSI-1"
+        files["display-safe-areas.json"] = json.dumps({"version": 2, "displays": [{"output": output, "mask_oled_black": True,
+            "enabled": screen.get("enabled") is True, "insets": {}, "dead_zones": zones, "marked_on": {k: number(on.get(k)) for k in ("width", "height")}}]}) + "\n"
+    apps = req.get("apps") if isinstance(req.get("apps"), list) else []
+    apps = [a for a in apps if isinstance(a, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", a)][:40]
+    if apps or req.get("ai") is True:
+        # The session installs these after the first unlock, and then empties the file
+        files["setup-next.json"] = json.dumps({"apps": apps, "ai": req.get("ai") is True}) + "\n"
+    for name, text in files.items():
+        write(folder / name, text)
+    for path in (folder.parent, folder, *(folder / n for n in files)):
+        if path.exists():
+            os.chown(path, who.pw_uid, who.pw_gid)
+    privacy = req.get("privacy") if isinstance(req.get("privacy"), dict) else {}
+    for what in ("camera", "microphone", "location"):
+        if isinstance(privacy.get(what), bool):
+            subprocess.run(["/usr/lib/osmund/privacy-switches", "set", what, "on" if privacy[what] else "off"], capture_output=True, timeout=20)
+
+
 def handoff(user):
     """Leave setup and start the lock screen. Safe to call again after setup is done."""
     write(ROOT / "etc/systemd/system/osmund-phone.service.d/user.conf",
@@ -222,10 +267,14 @@ def handoff(user):
     run(["systemctl", "restart", "osmund-phone.service"])
 
 
-def finish():
+def finish(req):
     user = made_user()
     if not user:
         raise SetupError("Choose a name and PIN first")
+    try:
+        keep(user, req)
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as e:
+        print(f"mobile-setup: not all choices were kept: {type(e).__name__}", file=sys.stderr)
     # Last, so an interrupted setup starts again instead of leaving a phone nobody can open
     write(DONE, "1\n")
     handoff(user)
@@ -251,13 +300,13 @@ def main():
             out = {"ok": True, "networks": wifi_list()}
         elif what == "fingerprint":
             fingerprint()
-        elif what == "finish":
-            out = {"ok": True, **finish()}
-        elif what in ("wifi-connect", "wifi-qr", "create"):
-            req = json.loads(sys.stdin.read(4096) or "{}")
+        elif what == "sim":
+            out = {"ok": True, **sim()}
+        elif what in ("wifi-connect", "wifi-qr", "create", "finish"):
+            req = json.loads(sys.stdin.read(16384) or "{}")
             if not isinstance(req, dict):
                 raise SetupError("Bad request")
-            handler = {"wifi-connect": wifi_connect, "wifi-qr": wifi_qr, "create": create}[what]
+            handler = {"wifi-connect": wifi_connect, "wifi-qr": wifi_qr, "create": create, "finish": finish}[what]
             out = {"ok": True, **(handler(req) or {})}
         else:
             raise SetupError("Unknown request")

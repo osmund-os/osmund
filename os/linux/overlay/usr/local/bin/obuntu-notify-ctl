@@ -136,7 +136,7 @@ def ipc(*args: str) -> bool:
 
 def looks_like_error(n: dict) -> bool:
     try:
-        sys.path.insert(0, "/usr/local/lib/obuntu")
+        sys.path.insert(0, "/usr/local/lib/osmund")
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"))
         from ai import explain
         return explain.looks_like_error(n["app"], n["summary"], n["body"], n["urgency"])

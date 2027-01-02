@@ -4,6 +4,7 @@
 //! (Linux/Obuntu/Hyprland/Wayland and Windows/Win32/DirectComposition/Vulkan/WASAPI/CNG/WebView2)
 //! behind 8 narrow, zero-third-party-crate delegate traits.
 
+pub mod abi_core_bridge;
 pub mod audio;
 pub mod desktop;
 pub mod exec;
@@ -20,6 +21,11 @@ pub mod linux;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+pub use abi_core_bridge::{
+    from_flea_request, path_to_file_uri, surface_material_for_vibrancy, to_flea_request,
+    window_surface_options, MacAotSandbox,
+};
+pub use osmund_abi_core;
 pub use audio::{
     AudioDeviceDesc, AudioDirection, AudioRenderCallback, AudioStream, AudioStreamConfig,
     AudioTransport, HostAudio,

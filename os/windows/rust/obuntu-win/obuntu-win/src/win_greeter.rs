@@ -1,5 +1,5 @@
 //! Obuntu-Branded Windows Lock Screen, LogonUI & Winlogon-Safe Greeter Manager
-//! (`obuntu-win lockscreen` / `obuntu-win greeter`).
+//! (`osmund-win lockscreen` / `osmund-win greeter`).
 //!
 //! Security guarantee: NEVER disables Windows Lock Screen, NEVER bypasses Windows Hello,
 //! PIN, password, BitLocker, or Winlogon authentication! Syncs Obuntu theme wallpaper &
@@ -399,17 +399,17 @@ pub fn apply_winrt_lockscreen_image(image_path: &Path) {
 fn find_shell_exe() -> PathBuf {
     if let Ok(cur) = std::env::current_exe() {
         if let Some(dir) = cur.parent() {
-            let p = dir.join("obuntu-win-shell.exe");
+            let p = dir.join("osmund-win-shell.exe");
             if p.is_file() {
                 return p;
             }
         }
     }
-    let bin = default_bin_dir().join("obuntu-win-shell.exe");
+    let bin = default_bin_dir().join("osmund-win-shell.exe");
     if bin.is_file() {
         return bin;
     }
-    PathBuf::from("obuntu-win-shell.exe")
+    PathBuf::from("osmund-win-shell.exe")
 }
 
 pub fn launch_greeter_ui(preview: bool) -> Result<(), String> {
@@ -425,53 +425,69 @@ pub fn launch_greeter_ui(preview: bool) -> Result<(), String> {
     Ok(())
 }
 
+const CREDENTIAL_PROVIDERS: &str =
+    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers";
+
+/// The only place the sign-in DLL may be loaded from: `<Program Files>\OSmund\bin`.
+///
+/// LogonUI runs it as SYSTEM, so a folder that an ordinary user can write to (`%LOCALAPPDATA%`,
+/// and by default new folders in `ProgramData`) would let any user become SYSTEM. The location
+/// comes from the machine registry because a user can override the `ProgramFiles` variable.
+fn trusted_provider_dll() -> Option<PathBuf> {
+    Some(machine_program_files()?.join(r"OSmund\bin\OSmundCredentialProvider.dll"))
+}
+
+fn machine_program_files() -> Option<PathBuf> {
+    win_ops::reg_query_sz(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", "ProgramFilesDir").map(PathBuf::from)
+}
+
+/// The DLL Windows would load for our sign-in tile, if the tile is registered.
+fn registered_provider_dll() -> Option<String> {
+    win_ops::reg_query_sz(&format!(r"{CREDENTIAL_PROVIDERS}\{OBUNTU_CP_CLSID}"), "")?;
+    Some(
+        win_ops::reg_query_sz(
+            &format!(r"HKLM\SOFTWARE\Classes\CLSID\{OBUNTU_CP_CLSID}\InprocServer32"),
+            "",
+        )
+        .unwrap_or_default(),
+    )
+}
+
+/// `Some(path)` when the tile is registered from somewhere other than Program Files. Installs from
+/// before the rename load it from `Obuntu\bin` there, which is just as well protected.
+fn untrusted_provider_dll() -> Option<String> {
+    let current = registered_provider_dll()?;
+    let trusted = machine_program_files().is_some_and(|pf| {
+        [r"OSmund\bin\OSmundCredentialProvider.dll", r"Obuntu\bin\ObuntuCredentialProvider.dll"]
+            .iter()
+            .any(|dll| pf.join(dll).display().to_string().eq_ignore_ascii_case(&current))
+    });
+    (!trusted).then_some(current)
+}
+
 pub fn register_credential_provider(dry_run: bool) -> Result<(), String> {
     let clsid = OBUNTU_CP_CLSID;
-    let cp_reg = format!(
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
-    );
-    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    let bin_dir = default_bin_dir();
-    let progdata_greeter = default_program_data_root().join("greeter");
-    let legacy_greeter = legacy_program_data_root().join("greeter");
-    let progdata_dll = progdata_greeter.join("OSmundCredentialProvider.dll");
-
-    let mut search_paths: Vec<PathBuf> = Vec::new();
-    for dll_name in ["OSmundCredentialProvider.dll", "ObuntuCredentialProvider.dll"] {
-        if let Some(ref d) = exe_dir {
-            search_paths.push(d.join(dll_name));
-        }
-        search_paths.push(bin_dir.join(dll_name));
-        search_paths.push(progdata_greeter.join(dll_name));
-        search_paths.push(legacy_greeter.join(dll_name));
+    let dll = trusted_provider_dll().ok_or("could not find the Program Files folder")?;
+    if !dll.is_file() {
+        return Err(format!(
+            "{} is missing. The sign-in tile runs with full system rights, so it only works from an OSmund installed for all users.",
+            dll.display()
+        ));
     }
-    let src_dll = search_paths.into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        format!(
-            "Built DLL not found in <bin>\\OSmundCredentialProvider.dll or {} (build windows/greeter/ObuntuCredentialProvider first)",
-            progdata_dll.display()
-        )
-    })?;
     if dry_run {
         println!(
             "[dry-run] [login] Would register {} under CLSID {clsid} (keeping Windows Hello/PIN/Password intact)",
-            src_dll.display()
+            dll.display()
         );
         return Ok(());
     }
     let _ = win_ops::create_snapshot("pre-greeter-cp", false);
-    let _ = std::fs::create_dir_all(&progdata_greeter);
-    let dll = if src_dll != progdata_dll && std::fs::copy(&src_dll, &progdata_dll).is_ok() {
-        progdata_dll
-    } else {
-        src_dll
-    };
     let _ = apply_obuntu_lockscreen(None, false);
-    win_ops::reg_set_sz(&cp_reg, "", "OSmundCredentialProvider")?;
+    // The DLL path goes in before the tile is announced, so Windows never sees one without the other.
+    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
     win_ops::reg_set_sz(&com_reg, "", &dll.display().to_string())?;
     win_ops::reg_set_sz(&com_reg, "ThreadingModel", "Apartment")?;
+    win_ops::reg_set_sz(&format!(r"{CREDENTIAL_PROVIDERS}\{clsid}"), "", "OSmundCredentialProvider")?;
     set_preferred_logon_provider(clsid);
     println!(
         "[login] Registered OSmund Credential Provider ({}) as preferred LogonUI tile (Windows Hello / PIN / Password preserved under Sign-in options).",
@@ -482,17 +498,23 @@ pub fn register_credential_provider(dry_run: bool) -> Result<(), String> {
 
 pub fn unregister_credential_provider(dry_run: bool) -> Result<(), String> {
     let clsid = OBUNTU_CP_CLSID;
-    let cp_reg = format!(
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
-    );
-    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
     if dry_run {
         println!("[dry-run] [login] Would unregister OSmund Credential Provider CLSID {clsid}");
         return Ok(());
     }
-    win_ops::reg_delete_value(&cp_reg, "");
-    win_ops::reg_delete_value(&com_reg, "");
+    // Windows lists every key here as a sign-in option, so the keys go, not just their values.
+    win_ops::reg_delete_tree(&format!(r"{CREDENTIAL_PROVIDERS}\{clsid}"));
+    win_ops::reg_delete_tree(&format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}"));
     set_preferred_logon_provider(STOCK_PASSWORD_CP_CLSID);
+    if registered_provider_dll().is_some() {
+        return Err("the OSmund sign-in tile is still registered; run this as administrator".into());
+    }
+    // Copies made by earlier versions. Removing them is tidying up; nothing loads them any more.
+    for dir in [default_program_data_root(), legacy_program_data_root()] {
+        for name in ["OSmundCredentialProvider.dll", "ObuntuCredentialProvider.dll"] {
+            let _ = std::fs::remove_file(dir.join("greeter").join(name));
+        }
+    }
     println!("[login] Unregistered OSmund Credential Provider (stock LogonUI providers active).");
     Ok(())
 }
@@ -566,6 +588,9 @@ pub fn login_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
                 println!("=== OSmund Custom Login & Speed Status ===");
                 println!("  Theme:                {} (wallpaper exists={})", lock_st.theme_id, lock_st.wallpaper_exists);
                 println!("  Credential Provider:  {}", if lock_st.credential_provider_installed { "ACTIVE (OSmund LogonUI tile)" } else { "not registered (run `osmund-win login enable-provider`)" });
+                if let Some(path) = untrusted_provider_dll() {
+                    println!("  SECURITY WARNING:     the sign-in tile loads '{path}', which is not in Program Files. Run `osmund-win login disable-provider` as administrator.");
+                }
                 println!("  Post-Logon Shell:     {}", lock_st.winlogon_shell);
                 println!("  Windows Auth Intact:  {} (Hello / PIN / BitLocker / UAC preserved)", lock_st.windows_auth_intact);
                 println!(

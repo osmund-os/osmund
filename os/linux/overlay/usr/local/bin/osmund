@@ -80,7 +80,7 @@ cmd_status() {
   mem_total="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
   mem_avail="$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
   theme="$(cat "${HOME}/.local/state/obuntu/current-theme" 2>/dev/null || echo osmund-admiralty)"
-  release_ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+  release_ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/osmund/release 2>/dev/null || echo 1.8.0)"
   if [[ "${1:-}" == "--json" ]]; then
     printf '{"os":"linux","version":"%s","hostname":"%s","base_os":"%s","ram_total_mb":%s,"ram_available_mb":%s,"active_theme_id":"%s","apt_origin":"https://osmund.uk"}\n' \
       "$release_ver" "$host" "$pretty" "$mem_total" "$mem_avail" "$theme"
@@ -101,7 +101,7 @@ case "$cmd" in
     print_help
     ;;
   -V|--version|version)
-    ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+    ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/osmund/release 2>/dev/null || echo 1.8.0)"
     printf 'osmund %s (Linux / Ubuntu 26.04 LTS)\n' "$ver"
     ;;
   status)
@@ -246,19 +246,95 @@ case "$cmd" in
     fi
     ;;
   about)
+    # From the menu or a launcher there is no terminal, so open the About window.
+    if [[ -n "${WAYLAND_DISPLAY:-}" && ! -t 1 && "${OSMUND_ABOUT_TEXT:-}" != 1 ]]; then
+      exec_tool obuntu-menu about
+    fi
     # shellcheck disable=SC1091
-    [[ -f /etc/obuntu/release ]] && source /etc/obuntu/release
-    echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}} (${OBUNTU_BASE_OS:-Ubuntu 26.04 LTS})"
-    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
-    echo "Base OS:    $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    [[ -f /etc/osmund/release ]] && source /etc/osmund/release
+    echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}}"
+    echo "Based on:   $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
     echo "Kernel:     $(uname -r)"
-    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+    [[ "$(cat /etc/osmund/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
+    if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
       # shellcheck disable=SC1091
-      source /usr/local/lib/obuntu/sh/common.sh
+      source /usr/local/lib/osmund/sh/common.sh
       echo "Profile:    $(obuntu_profile)"
     fi
-    echo "GNOME:      Excluded (stripped-back official Ubuntu LTS)"
-    echo "Qualys ID:  $(grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2) $(grep '^VERSION_ID=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    # Nested osmund-wm / osmund-shell used for screenshot checks must not change
+    # what About reports for the live session. Prefer the compositor that owns
+    # $WAYLAND_DISPLAY, then processes attached to that display.
+    compositor="not running"
+    session_comm="$(
+      python3 - <<'PY' 2>/dev/null || true
+import os, glob
+disp = os.environ.get("WAYLAND_DISPLAY") or ""
+rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+if not disp:
+    raise SystemExit(0)
+want = os.path.join(rt, disp)
+# /proc/<pid>/fd shows the socket's own inode, not the inode of the file at its
+# path, so map the path to its listening socket (flag 0x10000) first.
+needles = set()
+with open("/proc/net/unix", encoding="utf-8", errors="replace") as table:
+    for line in table:
+        col = line.split(None, 7)
+        if len(col) == 8 and col[7].rstrip("\n") == want and col[3] == "00010000":
+            needles.add(f"socket:[{col[6]}]")
+if not needles:
+    raise SystemExit(0)
+owners = ("Hyprland", "hyprland", "osmund-wm")
+for fd in glob.glob("/proc/[0-9]*/fd/[0-9]*"):
+    try:
+        dest = os.readlink(fd)
+    except OSError:
+        continue
+    if dest not in needles:
+        continue
+    pid = fd.split("/")[2]
+    try:
+        comm = open(f"/proc/{pid}/comm", encoding="utf-8").read().strip()
+    except OSError:
+        continue
+    if comm in owners:
+        print(comm)
+        break
+PY
+    )"
+    proc_on_session_display() {
+      local name="$1" pid
+      [[ -n "${WAYLAND_DISPLAY:-}" ]] || return 1
+      for pid in $(pgrep -u "$(id -u)" -x "$name" 2>/dev/null); do
+        if tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | grep -qx "WAYLAND_DISPLAY=${WAYLAND_DISPLAY}"; then
+          return 0
+        fi
+      done
+      return 1
+    }
+    if [[ "$session_comm" == "osmund-wm" ]]; then
+      compositor="OSmund compositor (Bloodlang)"
+    elif [[ "$session_comm" == "Hyprland" || "$session_comm" == "hyprland" ]]; then
+      compositor="Hyprland (OSmund compositor is not running)"
+    elif [[ -z "${WAYLAND_DISPLAY:-}" ]] && pgrep -x osmund-wm >/dev/null 2>&1; then
+      compositor="OSmund compositor (Bloodlang)"
+    elif pgrep -x Hyprland >/dev/null 2>&1 || pgrep -x hyprland >/dev/null 2>&1; then
+      compositor="Hyprland (OSmund compositor is not running)"
+    elif pgrep -x osmund-wm >/dev/null 2>&1; then
+      compositor="OSmund compositor (Bloodlang)"
+    fi
+    shell="not running"
+    if proc_on_session_display osmund-shell; then
+      shell="OSmund shell (Bloodlang)"
+    elif proc_on_session_display quickshell; then
+      shell="Quickshell (OSmund shell is not running)"
+    elif pgrep -x osmund-shell >/dev/null 2>&1; then
+      shell="OSmund shell (Bloodlang)"
+    elif pgrep -x quickshell >/dev/null 2>&1; then
+      shell="Quickshell (OSmund shell is not running)"
+    fi
+    echo "Compositor: ${compositor}"
+    echo "Shell:      ${shell}"
+    echo "Website:    ${OSMUND_URL:-https://osmund.uk}"
     ;;
   menu)          exec_tool obuntu-menu "$@" ;;
   quick-actions) exec_tool obuntu-quick-actions "$@" ;;
@@ -281,20 +357,20 @@ case "$cmd" in
   pkg)           exec_tool obuntu-pkg "$@" ;;
   hotkeys)       exec_tool obuntu-hotkeys "$@" ;;
   profile)
-    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+    if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
       # shellcheck disable=SC1091
-      source /usr/local/lib/obuntu/sh/common.sh
+      source /usr/local/lib/osmund/sh/common.sh
     fi
     if [[ $# -eq 0 ]]; then
       if declare -F obuntu_profile >/dev/null 2>&1; then
         obuntu_profile
       else
-        cat /etc/obuntu/profile 2>/dev/null || echo standard
+        cat /etc/osmund/profile 2>/dev/null || echo standard
       fi
     else
       case "$1" in
         standard|developer|enterprise)
-          echo "$1" | sudo tee /etc/obuntu/profile >/dev/null
+          echo "$1" | sudo tee /etc/osmund/profile >/dev/null
           echo "Profile set to: $1"
           ;;
         *) echo "Invalid profile: $1 (use standard, developer, enterprise)" >&2; exit 1 ;;
@@ -302,7 +378,7 @@ case "$cmd" in
     fi
     ;;
   init-user)
-    exec /usr/local/lib/obuntu/sh/init-user.sh "$@"
+    exec /usr/local/lib/osmund/sh/init-user.sh "$@"
     ;;
   *)
     echo "osmund: unknown command '${cmd}' (run 'osmund --help')" >&2

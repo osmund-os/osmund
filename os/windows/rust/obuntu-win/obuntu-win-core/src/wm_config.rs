@@ -1,4 +1,4 @@
-//! Hyprland-parity user configuration for `obuntu-win-wm.exe`.
+//! Hyprland-parity user configuration for `osmund-win-wm.exe`.
 //!
 //! Reads the EXACT same Hyprland customization files as Obuntu Linux:
 //!   - `~/.config/hypr/hyprland.conf` (and `source = ...` includes)
@@ -128,6 +128,7 @@ fn default_layout_name() -> String {
 fn default_floating_rules() -> Vec<String> {
     vec![
         "Obuntu".into(),
+        "OSmund".into(),
         "Properties".into(),
         "Dialog".into(),
         "Run".into(),

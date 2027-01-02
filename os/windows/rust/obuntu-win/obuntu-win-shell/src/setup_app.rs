@@ -1,4 +1,4 @@
-//! Native Win32/DWM GUI Setup App for Obuntu for Windows (`obuntu-win-shell.exe --setup`).
+//! Native Win32/DWM GUI Setup App for Obuntu for Windows (`osmund-win-shell.exe --setup`).
 //! Zero WebView2, zero Electron, zero .NET — pure native Rust GUI (~10 MB RAM) giving users
 //! a first-class graphical wizard alongside the PowerShell interactive TUI (`scripts/obuntu-windows.ps1`).
 
@@ -174,10 +174,10 @@ fn spawn_obuntu_win_job(title: &str, commands: Vec<Vec<String>>) {
     }
     let title_owned = title.to_string();
     std::thread::spawn(move || {
-        let cli = sibling_exe("obuntu-win.exe");
+        let cli = sibling_exe("osmund-win.exe");
         let mut all_ok = true;
         for args in commands {
-            append_log(format!("> obuntu-win {}", args.join(" ")));
+            append_log(format!("> osmund-win {}", args.join(" ")));
             match Command::new(&cli)
                 .args(&args)
                 .stdout(Stdio::piped())
@@ -332,7 +332,7 @@ fn trigger_action(hwnd: HWND, action: SetupAction) {
                 SetupAction::UndoDeb => Some(("Undo Optional .deb Support", vec![vec!["linux".into(), "undo".into()]])),
                 SetupAction::RunRestore => Some(("Restore Explorer Shell", vec![vec!["shell".into(), "restore".into()]])),
                 SetupAction::OpenTui => {
-                    let cli = sibling_exe("obuntu-win.exe");
+                    let cli = sibling_exe("osmund-win.exe");
                     let _ = Command::new("powershell.exe")
                         .args([
                             "-NoExit",
@@ -672,7 +672,7 @@ pub fn run_setup_app() -> Result<(), String> {
 
     let options = vec![
         SetupOption {
-            label: "Explorer-Free Obuntu Desktop (Top Bar + Dock + Hyprland WM + Flea)",
+            label: "Explorer-Free OSmund Desktop (Top Bar + Dock + Hyprland WM + Flea)",
             detail: "Replaces explorer.exe with 24px Top Bar, 36px Command Dock, tiling WM & Flea (~35 MB total)",
             checked: true,
         },
@@ -702,7 +702,7 @@ pub fn run_setup_app() -> Result<(), String> {
             checked: true,
         },
         SetupOption {
-            label: "Optional: Enable Zero-VM Obuntu .deb & CLI Layer (obuntu / apt / dpkg / systemctl)",
+            label: "Optional: Enable Zero-VM OSmund .deb & CLI Layer (obuntu / apt / dpkg / systemctl)",
             detail: "Opt-in (OFF by default) — uncheck & Apply or click 'Undo .deb' [L] anytime to remove cleanly",
             checked: obuntu_win_core::theme::default_state_root()
                 .join("current/obuntu-native.json")

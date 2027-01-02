@@ -11,7 +11,7 @@ Obuntu Universal AI Provider, Subscription, Keyring & Smart Routing Library
        OpenCode, GitHub Copilot CLI
 - Smart task-based routing ("best model for the job"):
     roles: default, fast, smart, code, vision, computer, grounder
-- Strict data-boundary enforcement via /etc/obuntu/ai-policy.toml + automatic PII redaction + audit log.
+- Strict data-boundary enforcement via /etc/osmund/ai-policy.toml + automatic PII redaction + audit log.
 """
 from __future__ import annotations
 
@@ -270,7 +270,7 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "supports_vision": True,
         "supports_json_schema": True,
         "env_key": "OPENROUTER_API_KEY",
-        "extra_headers": {"HTTP-Referer": "https://obuntu.local", "X-Title": "Obuntu AI"},
+        "extra_headers": {"HTTP-Referer": "https://osmund.uk", "X-Title": "OSmund AI"},
     },
     "opencode-zen": {
         "kind": "cloud",
@@ -404,7 +404,7 @@ def load_managed() -> dict[str, Any] | None:
 
 
 def apply_managed(pol: dict[str, Any], managed: dict[str, Any] | None) -> dict[str, Any]:
-    """Organisation settings win over /etc/obuntu/ai-policy.toml and anything the user picked.
+    """Organisation settings win over /etc/osmund/ai-policy.toml and anything the user picked.
     pol["managed"] = {"org": ..., "keys": ["ai.mode", ...]} so panels can say who set what."""
     pol.setdefault("voice", {"cloud_allowed": True})
     if not managed:
@@ -660,7 +660,7 @@ def store_api_key(provider_id: str, api_key: str) -> str:
             r = subprocess.run(
                 [
                     "secret-tool", "store",
-                    f"--label=Obuntu AI ({provider_id})",
+                    f"--label=OSmund AI ({provider_id})",
                     "service", KEYRING_SERVICE,
                     "provider", provider_id,
                 ],
@@ -891,7 +891,7 @@ def policy_allows(provider_id: str, cfg: dict[str, Any], custom_url: str = "") -
     mode = str(cfg.get("mode", "local")).lower()
     if mode == "local":
         return False, (
-            f"Blocked by /etc/obuntu/ai-policy.toml (mode=local). "
+            f"Blocked by /etc/osmund/ai-policy.toml (mode=local). "
             f"Enable hybrid mode with: sudo obuntu-ai policy hybrid"
         )
 
@@ -1727,7 +1727,7 @@ def chat_complete(
 ) -> tuple[str, str]:
     """
     Universal inference across local Ollama, local OpenAI-compat, all major direct APIs,
-    and subscription CLIs. Respects /etc/obuntu/ai-policy.toml and automatically falls back.
+    and subscription CLIs. Respects /etc/osmund/ai-policy.toml and automatically falls back.
     Returns (response_text, backend_label).
     """
     cfg = cfg or load_policy()
@@ -2901,7 +2901,7 @@ def model_catalog(cfg: dict[str, Any] | None = None, *, hw: dict[str, Any] | Non
                     act = _fix("Download", ["obuntu-voice-models", "download", v["id"]], "download")
                 if v.get("downloading") is not None:
                     txt = f"Downloading… {v.get('downloading')}%"
-                add({"spec": "", "voice_spec": f"{role}:{v['id']}", "provider": "obuntu-voice", "provider_name": "Obuntu voice",
+                add({"spec": "", "voice_spec": f"{role}:{v['id']}", "provider": "obuntu-voice", "provider_name": "OSmund voice",
                      "kind": "voice", "model": v["id"], "label": v.get("name") or v["id"],
                      "note": v.get("detail") or v.get("note", ""), "size_gb": gb,
                      "tags": ["voice", role, "local", "private", v.get("runtime", ""), *(["gguf", "llm"] if llm else ["speech"]),

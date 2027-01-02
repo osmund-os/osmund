@@ -7,7 +7,7 @@ python3-onnxruntime (+ numpy and Pillow) are installed and OBUNTU_SCREEN_OCR is 
 missing or failing = "" and nothing changes. The screenshot never leaves the computer.
 
 Model lookup: $OBUNTU_SCREEN_OCR (a .onnx path), ~/.local/share/obuntu/models/screen/,
-/usr/share/obuntu/models/screen/, ~/obuntu-models/ocr/ (where a local training run exports it).
+/usr/share/osmund/models/screen/, ~/obuntu-models/ocr/ (where a local training run exports it).
 
 Importable without the Obuntu package (tools/training/ocr/evalrec.py loads this file directly), so the
 pure parts (ctc_decode, crop geometry) need numpy only.
@@ -42,7 +42,7 @@ def model_paths() -> list[pathlib.Path]:
         p_xdg = pathlib.Path(xdg).expanduser() / "obuntu/models/screen" / MODEL_NAME
         if p_xdg not in out:
             out.append(p_xdg)
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models"))
     for p in (home / ".local/share/obuntu/models/screen" / MODEL_NAME,
               sys_dir / "screen" / MODEL_NAME,
               home / "obuntu-models/ocr" / MODEL_NAME):

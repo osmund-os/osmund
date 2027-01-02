@@ -68,6 +68,7 @@ run "test-qml-design-tokens.py" python3 "$ROOT/tests/test-qml-design-tokens.py"
 
 # Package lists that install the desktop name every runtime tool (night light needs wlsunset)
 run "test-osmund-packaging.py" python3 "$ROOT/tests/test-osmund-packaging.py"
+run "test-osmund-system-paths.py" python3 "$ROOT/tests/test-osmund-system-paths.py"
 run "test-osmund-cli.sh" bash "$ROOT/tests/test-osmund-cli.sh"
 run "test-osmund-layout.py" python3 "$ROOT/tests/test-osmund-layout.py"
 run "test-osmund-cleanup.py" python3 "$ROOT/tests/test-osmund-cleanup.py"
@@ -81,19 +82,22 @@ run "test-upstream-sync.py" python3 "$ROOT/tests/test-upstream-sync.py"
 run "test-setup-gui.py" python3 "$ROOT/tests/test-setup-gui.py"
 run "test-installer-alongside.sh" bash "$ROOT/tests/test-installer-alongside.sh"
 run "test-hypridle-sources.sh" bash "$ROOT/tests/test-hypridle-sources.sh"
+run "test-lock-rules.sh" bash "$ROOT/tests/test-lock-rules.sh"
+run "test-close-asks-first.sh" bash "$ROOT/tests/test-close-asks-first.sh"
 run "test-hyprlock-layout.py" python3 "$ROOT/tests/test-hyprlock-layout.py"
 run "test-fast-login.sh" bash "$ROOT/tests/test-fast-login.sh"
 run "test-setup-signin.sh" bash "$ROOT/tests/test-setup-signin.sh"
 run "test-keep-awake-nolock.sh" bash "$ROOT/tests/test-keep-awake-nolock.sh"
 
 # Shell tests that use stand-in programs only
-for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh; do
+for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh test-own-greeter-and-tools.sh; do
   [[ -f "$ROOT/tests/$t" ]] && run "$t" bash "$ROOT/tests/$t"
 done
 
 # Offscreen QML smoke + popup behaviour checks (software rendering, no compositor;
 # skips itself when Quickshell isn't installed)
 run "test-nightlight-start.sh" bash "$ROOT/tests/test-nightlight-start.sh"
+run "qml-compiles" bash "$ROOT/tests/qml-compiles.sh"
 run "qml-smoke" bash "$ROOT/tests/qml-smoke.sh"
 run "qml-smoke-aihub" bash "$ROOT/tests/qml-smoke-aihub.sh"
 run "qml-smoke-access" bash "$ROOT/tests/qml-smoke-access.sh"
@@ -102,6 +106,8 @@ run "qml-smoke-ask-ai" bash "$ROOT/tests/qml-smoke-ask-ai.sh"
 run "qml-smoke-phone" bash "$ROOT/tests/qml-smoke-phone.sh"
 run "qml-smoke-voice" bash "$ROOT/tests/qml-smoke-voice.sh"
 run "qml-smoke-problems" bash "$ROOT/tests/qml-smoke-problems.sh"
+run "qml-smoke-home-grid" bash "$ROOT/tests/qml-smoke-home-grid.sh"
+run "qml-smoke-damage-trial" bash "$ROOT/tests/qml-smoke-damage-trial.sh"
 run "qml-smoke-enterprise" bash "$ROOT/tests/qml-smoke-enterprise.sh"
 run "qml-smoke-dock-previews" bash "$ROOT/tests/qml-smoke-dock-previews.sh"
 run "qml-smoke-expose" bash "$ROOT/tests/qml-smoke-expose.sh"
@@ -109,6 +115,8 @@ run "qml-smoke-capture" bash "$ROOT/tests/qml-smoke-capture.sh"
 run "qml-smoke-share-picker" bash "$ROOT/tests/qml-smoke-share-picker.sh"
 run "qml-smoke-polkit" bash "$ROOT/tests/qml-smoke-polkit.sh"
 run "qml-smoke-lock" bash "$ROOT/tests/qml-smoke-lock.sh"
+run "test-desktop-lock-qml" bash "$ROOT/tests/test-desktop-lock-qml.sh"
+run "test-responsive-controls-qml" bash "$ROOT/tests/test-responsive-controls-qml.sh"
 run "qml-smoke-installer" bash "$ROOT/tests/qml-smoke-installer.sh"
 
 run "test-privacy-hwctl.sh" bash "$ROOT/tests/test-privacy-hwctl.sh"

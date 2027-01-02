@@ -1,4 +1,4 @@
-//! Obuntu Security Center Popup (`obuntu-win-shell.exe --security`).
+//! Obuntu Security Center Popup (`osmund-win-shell.exe --security`).
 //! Matches Obuntu Linux's `overlays/SecurityCenter.qml` look, layout, plain-English findings,
 //! sidebar areas, restart banner, Overview area tiles, and live Fix / Check again actions.
 //! Runs as its own lightweight Win32 GDI process (~4 MB while open, 0 MB once closed).
@@ -135,7 +135,7 @@ struct SecUiState {
 static SEC_STATE: OnceLock<Mutex<SecUiState>> = OnceLock::new();
 
 fn query_live_summary() -> SecurityCenterSummary {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     if let Ok(out) = Command::new(exe)
         .args(["security-status", "--json"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -250,13 +250,13 @@ fn build_findings(s: &SecurityCenterSummary) -> Vec<Finding> {
             id: "explorer_free",
             area: AreaId::Privacy,
             state: if s.explorer_free { FindingState::Ok } else { FindingState::Action },
-            title: "Explorer-Free Obuntu shell".into(),
+            title: "Explorer-Free OSmund shell".into(),
             text: if s.explorer_free {
-                "explorer.exe is not running (0 MB RAM); Obuntu native Rust shell is active.".into()
+                "explorer.exe is not running (0 MB RAM); OSmund native Rust shell is active.".into()
             } else {
-                "explorer.exe is still running alongside Obuntu.".into()
+                "explorer.exe is still running alongside OSmund.".into()
             },
-            why: "Running Obuntu without explorer.exe reclaims ~220-1200 MB of idle desktop RAM.".into(),
+            why: "Running OSmund without explorer.exe reclaims ~220-1200 MB of idle desktop RAM.".into(),
             fix_args: if s.explorer_free { None } else { Some(vec!["shell", "replace", "--kill-waste"]) },
         },
         Finding {
@@ -394,7 +394,7 @@ fn draw_text(hdc: HDC, txt: &str, rc: &RECT, col_hex: &str, font: HFONT, flags: 
 }
 
 fn run_fix_and_refresh(hwnd: HWND, args_list: Vec<Vec<&'static str>>) {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     for args in args_list {
         let _ = Command::new(&exe)
             .args(&args)

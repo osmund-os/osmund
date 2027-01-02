@@ -73,6 +73,7 @@ REST_AFTER_S = 3.0           # mouse and window still this long: rest
 REST_POLL_S = 0.500          # while resting, only ask where the mouse is: it moves before a window is dragged
 DEEP_REST_AFTER_S = 20.0     # mouse still this long while resting: slow down further to save idle power
 DEEP_REST_POLL_S = 1.500     # deep-rest cursor poll (any Hyprland window event still wakes at once)
+HELD_POLL_S = 0.400          # while an app is full screen in the good part of a damaged screen
 DROP_SETTLE_S = 0.180        # 180 ms of stillness marks drag release
 CURSOR_RELEASE_PX = 3.0      # cursor moving >= 3 px while window is stationary proves release
 POST_SNAP_GRACE_S = 0.450    # 450 ms grace after snapping so release twitch never auto-unsnaps
@@ -673,7 +674,7 @@ def default_notify(title: str, body: str = "") -> None:
         return
     try:
         subprocess.Popen(
-            ["notify-send", "-a", "Obuntu", "-t", "2200", title, body],
+            ["notify-send", "-a", "OSmund", "-t", "2200", title, body],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -763,6 +764,249 @@ class SnapOverlayClient:
             self._cond.notify_all()
         if was_shown:
             self._exec_ipc(["hide"])
+
+
+# ---------------------------------------------------------------------------
+# MorphGlass: windows that fuse when dropped against each other
+# ---------------------------------------------------------------------------
+
+Rect = tuple[int, int, int, int]
+
+
+def morphglass_config_path() -> pathlib.Path:
+    return wl.config_home() / "osmund" / "morphglass.json"
+
+
+def morphglass_enabled(layout: str, path: pathlib.Path | None = None) -> bool:
+    """MorphGlass is a window layout of its own, and an option (on by default) in Freedom."""
+    if layout == "morphglass":
+        return True
+    if layout != "freedom":
+        return False
+    return _coerce_bool(_read_json_dict(path or morphglass_config_path()).get("enabled"), True)
+
+
+def set_morphglass_enabled(on: bool, path: pathlib.Path | None = None) -> None:
+    p = path or morphglass_config_path()
+    cfg = _read_json_dict(p)
+    cfg.setdefault("schema", "osmund.morphglass/v1")
+    cfg["enabled"] = bool(on)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(p, cfg, indent=2)
+
+
+class MorphEngine:
+    """The long-lived `osmund-linux morphglass serve` process, which remembers the fused groups.
+
+    Started on the first drag. When it is missing, too old or stops, MorphGlass is off for a minute
+    and everything else keeps working.
+    """
+
+    RETRY_S = 60.0
+    REPLY_TIMEOUT_S = 0.5
+
+    def __init__(self, argv: list[str] | None = None) -> None:
+        self.argv = argv
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._buf = b""
+        self._retry_at = 0.0
+
+    def _start(self) -> bool:
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        self.close()
+        if time.monotonic() < self._retry_at:
+            return False
+        argv = self.argv or [shutil.which("osmund-linux") or "/usr/local/bin/osmund-linux", "morphglass", "serve"]
+        try:
+            self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        except OSError:
+            self._retry_at = time.monotonic() + self.RETRY_S
+            return False
+        return True
+
+    @property
+    def fresh(self) -> bool:
+        """True when no process is running, so nothing is remembered."""
+        return self._proc is None or self._proc.poll() is not None
+
+    def ask(self, *args: object) -> dict[str, Any] | None:
+        if not self._start():
+            return None
+        proc = self._proc
+        assert proc is not None and proc.stdin is not None and proc.stdout is not None
+        try:
+            proc.stdin.write((" ".join(str(a) for a in args) + "\n").encode())
+            deadline = time.monotonic() + self.REPLY_TIMEOUT_S
+            while b"\n" not in self._buf:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
+                    raise OSError(errno.ETIMEDOUT, "no answer")
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    raise OSError(errno.EPIPE, "stopped")
+                self._buf += chunk
+            line, self._buf = self._buf.split(b"\n", 1)
+            reply = json.loads(line)
+        except (OSError, ValueError):
+            self.close()
+            self._retry_at = time.monotonic() + self.RETRY_S
+            return None
+        return reply if isinstance(reply, dict) and "error" not in reply else None
+
+    def close(self) -> None:
+        proc, self._proc, self._buf = self._proc, None, b""
+        if proc is None:
+            return
+        for pipe in (proc.stdin, proc.stdout):
+            with contextlib.suppress(OSError):
+                if pipe is not None:
+                    pipe.close()
+        if proc.poll() is None:
+            proc.kill()
+        with contextlib.suppress(subprocess.SubprocessError):
+            proc.wait(timeout=1.0)
+
+
+class MorphOverlayClient:
+    """Hands the overlay state to the shell through a file that MorphGlassOverlay.qml watches.
+
+    An IPC call starts a process and takes a few hundred milliseconds: too slow to follow a drag.
+    """
+
+    def __init__(self, path: pathlib.Path | None = None) -> None:
+        self.path = path or runtime_dir() / "osmund-morphglass.json"
+        self._last: str | None = None
+
+    def publish(self, state: dict[str, Any] | None) -> None:
+        text = json.dumps(state if state is not None else {"enabled": False}, separators=(",", ":"))
+        if text == self._last:
+            return
+        tmp = self.path.with_name(f".{self.path.name}.tmp")
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, self.path)          # the shell never sees half a state
+            self._last = text
+        except OSError:
+            pass
+
+    def hide(self) -> None:
+        self.publish(None)
+
+    close = hide
+
+
+class MorphGlass:
+    """Connects window drags to the MorphGlass engine: what to ask it, and what to do with the answer.
+
+    Hyprland places the window itself, with the title bar drawn above it. The engine works with the
+    whole window including that bar, so windows stacked on each other do not cover one another's bar.
+    """
+
+    def __init__(self, hypr: Any, *, engine: Any | None = None, overlay: Any | None = None) -> None:
+        self.hypr = hypr
+        self.engine = engine if engine is not None else MorphEngine()
+        self.overlay = overlay if overlay is not None else MorphOverlayClient()
+        self.ready = False
+        self.used = False                       # nothing to follow up until a first drag
+        self._bars: dict[str, int] = {}
+        self._minimize_quiet_until = 0.0
+
+    # -- geometry --------------------------------------------------------
+    def _outer(self, addr: str, at: Any, size: Any) -> str:
+        bar = self._bars.get(addr, 0)
+        return f"{int(at[0])},{int(at[1]) - bar},{int(size[0])},{int(size[1]) + bar}"
+
+    def _apply(self, reply: dict[str, Any], skip: str | None = None) -> dict[str, Rect]:
+        placed: dict[str, Rect] = {}
+        cmds: list[str] = []
+        for addr, x, y, w, h in reply.get("windows") or []:
+            bar = self._bars.get(addr, 0)
+            placed[addr] = (x, y + bar, w, h - bar)
+            if addr != skip:
+                cmds += [
+                    f"dispatch resizewindowpixel exact {w} {h - bar},address:{addr}",
+                    f"dispatch movewindowpixel exact {x} {y + bar},address:{addr}",
+                ]
+        if cmds:
+            self.hypr.batch(cmds)
+        return placed
+
+    def _show(self, reply: dict[str, Any] | None) -> None:
+        self.ready = bool(reply and reply.get("ready"))
+        self.overlay.publish(reply.get("overlay") if reply else None)
+
+    # -- keeping up with the windows that exist --------------------------
+    def sync(self, ws: int, safe: Rect, dragged: tuple[str, Any, Any] | None = None) -> dict[str, Any] | None:
+        """`dragged` is (address, at, size) from before the drag: by now it has moved, but it has not left its group."""
+        clients = self.hypr.query("clients")
+        if not isinstance(clients, list):
+            return None
+        self.used = True
+        if self.engine.fresh:
+            self.engine.ask("config", morphglass_config_path())
+        here: list[str] = []
+        away: list[str] = []
+        for c in clients:
+            addr = str(c.get("address") or "")
+            space = c.get("workspace") or {}
+            if not addr or not c.get("mapped", True):
+                continue
+            if space.get("name") == MINIMIZED_WS:
+                away.append(addr)
+            elif space.get("id") == ws and c.get("floating") and not c.get("fullscreen") and not c.get("pinned") and not c.get("hidden"):
+                self._bars[addr] = wl.active_titlebar_height(c)
+                at, size = dragged[1:] if dragged and dragged[0] == addr else (c["at"], c["size"])
+                here.append(f"{addr}:{self._outer(addr, at, size)}")
+        return self.engine.ask("sync", ws, ",".join(map(str, safe)), ";".join(here) or "-", ",".join(away) or "-")
+
+    def refresh(self, workspace: dict[str, Any] | None, safe: Rect) -> None:
+        """Redraws the groups of the workspace in view. Nothing is drawn over a full-screen window."""
+        if not self.used or not isinstance(workspace, dict):
+            return
+        reply = self.sync(int(workspace.get("id") or 0), safe)
+        self._show(None if workspace.get("hasfullscreen") else reply)
+
+    # -- a drag ----------------------------------------------------------
+    def drag(self, ws: int, addr: str, start: tuple[Any, Any], now: tuple[Any, Any], safe: Rect) -> None:
+        self._show(self.engine.ask("drag", ws, addr, self._outer(addr, *start), self._outer(addr, *now), ",".join(map(str, safe))))
+
+    def drop(self, ws: int, addr: str, start: tuple[Any, Any], now: tuple[Any, Any], safe: Rect) -> Rect | None:
+        """Ends a drag. Returns where the dropped window went when it fused or its group moved."""
+        reply = self.engine.ask("drop", ws, addr, self._outer(addr, *start), self._outer(addr, *now), ",".join(map(str, safe)))
+        self._show(reply)
+        return self._apply(reply).get(addr) if reply else None
+
+    def resize(self, ws: int, addr: str, old: tuple[Any, Any], new: tuple[Any, Any], safe: Rect) -> Rect | None:
+        reply = self.engine.ask("resize", ws, addr, self._outer(addr, *old), self._outer(addr, *new), ",".join(map(str, safe)))
+        if not reply or reply.get("outcome") != "resized":
+            return None
+        self._show(reply)
+        return self._apply(reply).get(addr)
+
+    # -- minimising a group ----------------------------------------------
+    def quiet_minimize(self, seconds: float = 1.0) -> None:
+        """A shake minimises the other windows on purpose: do not take the shaken one along."""
+        self._minimize_quiet_until = time.monotonic() + seconds
+
+    def moved_to_workspace(self, addr: str, name: str, target: int | None) -> None:
+        if not self.used or time.monotonic() < self._minimize_quiet_until:
+            return
+        away = name == MINIMIZED_WS
+        reply = self.engine.ask("minimize", addr, "-" if away or target is None else target)
+        if not reply or reply.get("outcome") not in ("minimized", "restored"):
+            return
+        dest = MINIMIZED_WS if away else target
+        self.hypr.batch([f"dispatch movetoworkspacesilent {dest},address:{m}" for m in reply.get("members") or [] if m != addr])
+        self._show(reply)
+
+    def hide(self) -> None:
+        self.ready = False
+        self.overlay.hide()
+
+    def close(self) -> None:
+        self.overlay.close()
+        self.engine.close()
 
 
 # ---------------------------------------------------------------------------
@@ -877,8 +1121,18 @@ class GestureController:
         layout_conf_file: pathlib.Path | None = None,
         is_locked_fn: Callable[[], bool] | None = None,
         clock_fn: Callable[[], float] = time.monotonic,
+        morph: Any | None = None,
+        morph_config_file: pathlib.Path | None = None,
+        compositor_snaps: bool = False,
     ) -> None:
         self.hypr = hypr
+        self.compositor_snaps = compositor_snaps    # it snaps to edges itself: doing it here too would place a window twice
+        self.morph = morph                      # None: no MorphGlass (tests of the other gestures)
+        self.morph_config_file = morph_config_file
+        self.morph_on = False
+        self._morph_mtime: float = -1.0
+        self._morph_ctx: tuple[int, Rect] | None = None     # workspace and work area of the current drag
+        self._resize_from: tuple[tuple[int, int], tuple[int, int]] | None = None
         self.overlay = overlay if overlay is not None else SnapOverlayClient()
         self.notify_fn = notify_fn
         self.config_file = config_file
@@ -896,7 +1150,7 @@ class GestureController:
             self._is_locked = lambda: False
 
         self.shake = ShakeDetector()
-        self.config: dict[str, Any] = load_config(self.config_file)
+        self.config: dict[str, Any] = self._load_config(self.config_file)
         self._cfg_mtime: float = -1.0
         self._layout_mtime: float = -1.0
         self._layout_mode: str = wl.read_layout(self.layout_conf_file)
@@ -921,6 +1175,7 @@ class GestureController:
         self._monitors_cache: list[dict[str, Any]] = []
         self._monitors_ts: float = 0.0
         self._focus_follows_mouse: bool | None = None
+        self._held_full_screen: set[str] = set()    # full screen, as far as the app knows, in the good part of a damaged screen
 
     def _cursor(self) -> tuple[float, float] | None:
         c = self.hypr.query("cursorpos")
@@ -942,6 +1197,12 @@ class GestureController:
                 return REST_POLL_S
         return IDLE_POLL_S
 
+    def _load_config(self, path: pathlib.Path | None) -> dict[str, Any]:
+        cfg = load_config(path)
+        if self.compositor_snaps:
+            cfg["edge_snap"] = False
+        return cfg
+
     def reload_config(self, *, force: bool = False) -> dict[str, Any]:
         p = self.config_file or config_path()
         try:
@@ -950,19 +1211,37 @@ class GestureController:
             mt = 0.0
         if force or mt != self._cfg_mtime:
             self._cfg_mtime = mt
-            self.config = load_config(p)
+            self.config = self._load_config(p)
 
         lp = self.layout_conf_file or wl.layout_conf_path()
         try:
             lmt = lp.stat().st_mtime
         except OSError:
             lmt = 0.0
-        if force or lmt != self._layout_mtime:
+        lmt_changed = lmt != self._layout_mtime
+        if force or lmt_changed:
             self._layout_mtime = lmt
             self._layout_mode = wl.read_layout(lp)
+        if self.morph is not None:
+            mp = self.morph_config_file or morphglass_config_path()
+            try:
+                mmt = mp.stat().st_mtime
+            except OSError:
+                mmt = 0.0
+            if mmt != self._morph_mtime and self.morph.used:
+                self.morph.engine.ask("config", mp)
+            if force or mmt != self._morph_mtime or lmt_changed:
+                self._morph_mtime = mmt
+                was, self.morph_on = self.morph_on, morphglass_enabled(self._layout_mode, mp)
+                if was and not self.morph_on:
+                    self.morph.hide()
+                    self.morph.engine.close()
+                    self.morph.used = False
         return self.config
 
     def gestures_enabled_now(self) -> bool:
+        if self.morph_on:
+            return True
         if not (self.config.get("edge_snap") or self.config.get("shake_minimize")):
             return False
         if self.config.get("only_in_freedom") and self._layout_mode != "freedom":
@@ -980,7 +1259,10 @@ class GestureController:
     def cancel_drag(self, *, clear_active: bool = False) -> None:
         if self.active_zone is not None:
             self.overlay.hide()
+        if self.dragging and self._morph_ctx is not None and self.morph is not None:
+            self.morph.ready = False
         self.dragging = False
+        self._morph_ctx = None
         self.last_cursor = None
         self.active_zone = None
         self.active_rect = None
@@ -1009,8 +1291,56 @@ class GestureController:
             # Refresh active window state on next tick
             self._wake()
             win = self._refresh_active_window()
+            self._morph_refresh()
+            if name == "fullscreen" and _data.strip() == "1" and win:
+                self._full_screen_in_good_part(win)
             if name == "activewindowv2" and win:
                 self._raise_focused(win, _data)
+
+            if name == "closewindow":
+                self._held_full_screen.discard(f"0x{_data.strip().removeprefix('0x')}")
+        elif name == "movewindowv2" and self.morph is not None and self.morph_on:
+            addr, _, rest = _data.partition(",")
+            ws_id, _, ws_name = rest.partition(",")
+            self.morph.moved_to_workspace(f"0x{addr.removeprefix('0x')}", ws_name, _coerce_int(ws_id, 1, 1, 1 << 30))
+            self._morph_refresh()
+
+    def _full_screen_in_good_part(self, win: dict[str, Any]) -> None:
+        """On a screen that is broken in part, full screen means the whole good part. The app is told it is full screen;
+        Hyprland keeps it where a maximised window goes. osmund-wm makes the screen itself smaller instead."""
+        if self.compositor_snaps or _coerce_int(win.get("fullscreen"), 0, 0, 3) != 2:
+            return
+        addr = str(win["address"])
+        if addr in self._held_full_screen:      # the key again: Hyprland goes from "maximised" to real full screen, but it means "leave"
+            self._held_full_screen.discard(addr)
+            self.hypr.dispatch("fullscreenstate", "0 0")
+            return
+        mon = next((m for m in self._get_monitors(self.clock_fn()) if m.get("id") == win.get("monitor")), None)
+        if mon and any(_display_safe_area_insets(str(mon.get("name") or ""))):
+            self._held_full_screen.add(addr)
+            self.hypr.dispatch("fullscreenstate", "1 2")
+
+    def _release_full_screen(self) -> None:
+        """An app that leaves full screen by itself only changes what it is told, and nothing says so: the window stays big."""
+        win = self.hypr.query("activewindow")
+        addr = str(win.get("address") or "") if isinstance(win, dict) else ""
+        if addr in self._held_full_screen and not (win.get("fullscreen") == 1 and win.get("fullscreenClient") == 2):
+            self._held_full_screen.discard(addr)
+            if win.get("fullscreen"):
+                self.hypr.dispatch("fullscreenstate", "0 0")
+
+    def _morph_refresh(self) -> None:
+        if self.morph is None or not self.morph_on or not self.morph.used or self.dragging or self._resize_from is not None:
+            return
+        self.morph.refresh(self.hypr.query("activeworkspace"), self._morph_area(self.clock_fn(), None))
+
+    def _morph_area(self, now: float, win: dict[str, Any] | None) -> Rect:
+        """The work area windows may fill, with the same margin edge snapping leaves."""
+        mons = self._get_monitors(now)
+        mon = next((m for m in mons if (m.get("id") == win.get("monitor") if win else m.get("focused"))), mons[0] if mons else {})
+        x, y, w, h = monitor_raw_area(mon) if mon else (0, 0, 1920, 1080)
+        usable, _raw = monitor_areas_for_point(mons, x + w / 2, y + h / 2, mon.get("id"))
+        return wl.compute_snap_rect(usable, "maximize")
 
     def _raise_focused(self, win: dict[str, Any], event_addr: str) -> None:
         """The window you type in is the one in front. Hyprland raises a floating window that is clicked, but not one that
@@ -1040,6 +1370,7 @@ class GestureController:
 
         if addr != self.active_addr or not is_float:
             self.cancel_drag()
+            self._resize_from = None
             self.active_addr = addr
             self.active_floating = is_float
             self.last_at = at
@@ -1085,7 +1416,40 @@ class GestureController:
         ])
         return (nx, ny), (pw, ph)
 
+    def _morph_drag(self, win: dict[str, Any], addr: str, at: tuple[int, int], size: tuple[int, int], now: float) -> None:
+        if self.morph is None or not self.morph_on or self.drag_start_at is None:
+            return
+        if self.shake_fired_in_drag:
+            self.morph.hide()
+            return
+        size0 = self.drag_start_size or size
+        if self._morph_ctx is None:
+            ws = _coerce_int((win.get("workspace") or {}).get("id"), 0, -(1 << 31), 1 << 31)
+            self._morph_ctx = (ws, self._morph_area(now, win))
+            self.morph.sync(*self._morph_ctx, (addr, self.drag_start_at, size0))
+        ws, area = self._morph_ctx
+        self.morph.drag(ws, addr, (self.drag_start_at, size0), (at, size), area)
+
+    def _morph_drop(self, addr: str, ctx: tuple[int, Rect], start: tuple[Any, Any]) -> None:
+        assert self.morph is not None and self.last_at is not None and self.last_size is not None
+        placed = self.morph.drop(ctx[0], addr, start, (self.last_at, self.last_size), ctx[1])
+        if placed is not None:
+            self.last_at, self.last_size = placed[:2], placed[2:]
+            self.post_snap_until = self.clock_fn() + POST_SNAP_GRACE_S
+
+    def _morph_resize(self, win: dict[str, Any], addr: str, at: tuple[int, int], size: tuple[int, int], now: float) -> None:
+        """A border was dragged and has come to rest: the windows sharing that edge follow."""
+        start, self._resize_from = self._resize_from, None
+        if start is None or self.morph is None or not self.morph_on or not self.morph.used:
+            return
+        ws = _coerce_int((win.get("workspace") or {}).get("id"), 0, -(1 << 31), 1 << 31)
+        placed = self.morph.resize(ws, addr, start, (at, size), self._morph_area(now, win))
+        if placed is not None:
+            self.last_at, self.last_size = placed[:2], placed[2:]
+            self.post_snap_until = now + POST_SNAP_GRACE_S
+
     def _finish_drag(self, addr: str) -> None:
+        ctx = self._morph_ctx
         zone = self.active_zone
         rect = self.active_snap_rect or self.active_rect
         pre_at = self.drag_start_at
@@ -1106,8 +1470,20 @@ class GestureController:
             self.last_at = (rx, ry)
             self.last_size = (rw, rh)
             self.post_snap_until = self.clock_fn() + POST_SNAP_GRACE_S
+            if ctx is not None:
+                self._morph_refresh()           # it left its group for the screen edge
+        elif ctx is not None and pre_at is not None and not shook:
+            self._morph_drop(addr, ctx, (pre_at, pre_size or self.last_size))
 
     def poll_once(self) -> float | None:
+        """Run one poll cycle, and look after held full-screen windows while there are any."""
+        wait = self._poll_gestures()
+        if self._held_full_screen:
+            self._release_full_screen()
+            return min(wait or HELD_POLL_S, HELD_POLL_S)
+        return wait
+
+    def _poll_gestures(self) -> float | None:
         """Run one poll cycle. Returns the recommended select() timeout in seconds (or None to sleep)."""
         now = self.clock_fn()
         self.reload_config()
@@ -1160,6 +1536,9 @@ class GestureController:
 
         # Detect active move (position changed while size stayed constant — ignores border resize)
         moved = (self.last_at is not None and at != self.last_at and self.last_size == size)
+        if moved and self._resize_from is not None:
+            self.last_at = at                   # the left or top border is being dragged: still the same resize
+            return IDLE_POLL_S
 
         if moved:
             if not self.dragging:
@@ -1198,6 +1577,8 @@ class GestureController:
                 # Evaluate Aero Shake
                 if self.config.get("shake_minimize") and self.shake.add_sample(at[0], at[1], now):
                     self.shake_fired_in_drag = True
+                    if self.morph is not None:
+                        self.morph.quiet_minimize()
                     if self.active_zone is not None:
                         self.active_zone = None
                         self.active_rect = None
@@ -1212,8 +1593,13 @@ class GestureController:
                         notify_fn=self.notify_fn,
                     )
 
+            self._morph_drag(win, addr, at, size, now)
+
             # Evaluate Aero Snap preview (suppressed right after a shake trigger in the same drag)
             if self.config.get("edge_snap") and not self.shake_fired_in_drag:
+                # A window about to fuse may hang over the screen edge without meaning to snap there:
+                # then only the mouse at the edge counts.
+                fusing = self.morph is not None and self.morph.ready
                 zone = detect_snap_zone(
                     cx,
                     cy,
@@ -1221,7 +1607,7 @@ class GestureController:
                     threshold_px=int(self.config.get("snap_threshold_px", DEFAULT_CONFIG["snap_threshold_px"])),
                     corner_band_px=int(self.config.get("corner_band_px", DEFAULT_CONFIG["corner_band_px"])),
                     raw_area=raw,
-                    win_rect=(at[0], at[1], size[0], size[1]),
+                    win_rect=None if fusing else (at[0], at[1], size[0], size[1]),
                 )
                 if zone is not None:
                     preview_rect = wl.compute_snap_rect(usable, zone)
@@ -1245,6 +1631,8 @@ class GestureController:
         if self.last_size != size:
             if self.dragging:
                 self.cancel_drag()
+            elif self._resize_from is None and self.last_at is not None and self.last_size is not None:
+                self._resize_from = (self.last_at, self.last_size)
             self.last_at = at
             self.last_size = size
             return IDLE_POLL_S
@@ -1266,6 +1654,9 @@ class GestureController:
 
         self.last_at = at
         self.last_size = size
+        if self._resize_from is not None:
+            self._morph_resize(win, addr, at, size, now)
+            return IDLE_POLL_S
         return self._idle(now)
 
 
@@ -1354,6 +1745,19 @@ def stop_daemon(timeout: float = 2.0) -> bool:
     return running_pid() is None
 
 
+def make_controller(hypr: Any, overlay: Any) -> GestureController:
+    """The gestures this session needs. osmund-wm does edge snapping and MorphGlass itself, so there
+    only the shake is left; Hyprland does none of them."""
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_"):
+        state = MorphOverlayClient()
+        if state.path.exists():                 # groups of an earlier Hyprland session
+            state.hide()
+        return GestureController(hypr, overlay=overlay, compositor_snaps=True)
+    morph = MorphGlass(hypr)
+    morph.hide()                                # whatever an earlier run left behind
+    return GestureController(hypr, overlay=overlay, morph=morph)
+
+
 def run_daemon() -> int:
     """Run the event-driven window gestures daemon until SIGTERM/SIGINT or Hyprland exit."""
     lock_fd = _acquire_singleton_lock()
@@ -1362,7 +1766,7 @@ def run_daemon() -> int:
 
     hypr = HyprSocket()
     overlay = SnapOverlayClient()
-    ctrl = GestureController(hypr, overlay=overlay)
+    ctrl = make_controller(hypr, overlay)
 
     stop_flag = False
     reload_flag = False
@@ -1440,6 +1844,8 @@ def run_daemon() -> int:
     finally:
         ctrl.cancel_drag()
         overlay.close()
+        if ctrl.morph is not None:
+            ctrl.morph.close()
         if ev_sock is not None:
             try:
                 ev_sock.close()
@@ -1454,119 +1860,6 @@ def run_daemon() -> int:
         except OSError:
             pass
         os.close(lock_fd)
-
-
-def morphglass_config_path() -> pathlib.Path:
-    return wl.config_home() / "osmund" / "morphglass.json"
-
-
-def morphglass_is_enabled() -> bool:
-    """Return True when MorphGlass magnetic fusion is active (MorphGlass or Freedom mode)."""
-    cur_layout = wl.current_layout()
-    if cur_layout == "morphglass":
-        return True
-    if cur_layout != "freedom":
-        return False
-    cfg = _read_json_dict(morphglass_config_path())
-    return _coerce_bool(cfg.get("enabled"), True)
-
-
-def morphglass_ipc(action: str, payload: str | None = None) -> bool:
-    """Send a MorphGlassOverlay IPC call (`setState` / `clear`) to Quickshell / osmund-shell."""
-    if os.environ.get("OBUNTU_TESTING") == "1":
-        return True
-    shell_bin = shutil.which("qs") or shutil.which("quickshell") or shutil.which("osmund-shell")
-    if not shell_bin:
-        return False
-    cmd = [shell_bin, "-p", SHELL_QML, "ipc", "call", "morphglass", action]
-    if payload is not None:
-        cmd.append(payload)
-    try:
-        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.5, check=False)
-        return r.returncode == 0
-    except Exception:
-        return False
-
-
-def _format_morphglass_windows(clients: list[dict[str, Any]]) -> str:
-    parts: list[str] = []
-    for c in clients:
-        addr = str(c.get("address") or "").strip()
-        at = c.get("at") or [0, 0]
-        sz = c.get("size") or [0, 0]
-        if addr and len(at) == 2 and len(sz) == 2 and int(sz[0]) > 0 and int(sz[1]) > 0:
-            parts.append(f"{addr}:{int(at[0])},{int(at[1])},{int(sz[0])},{int(sz[1])}")
-    return ";".join(parts)
-
-
-def morphglass_preview_drag(
-    dragged_addr: str,
-    candidate_rect: tuple[int, int, int, int],
-    safe_bounds: tuple[int, int, int, int],
-    clients: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    """Delegate live magnetic metaball bridge computation to canonical Rust `osmund-linux morphglass`."""
-    if not morphglass_is_enabled():
-        return None
-    bin_path = shutil.which("osmund-linux") or "/usr/local/bin/osmund-linux"
-    if not os.path.isfile(bin_path):
-        return None
-    x, y, w, h = candidate_rect
-    sx, sy, sw, sh = safe_bounds
-    try:
-        r = subprocess.run(
-            [
-                bin_path, "morphglass", "preview-drag",
-                "--id", dragged_addr,
-                "--rect", f"{x},{y},{w},{h}",
-                "--safe", f"{sx},{sy},{sw},{sh}",
-                "--windows", _format_morphglass_windows(clients),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=0.5,
-            check=False,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return json.loads(r.stdout)
-    except Exception:
-        pass
-    return None
-
-
-def morphglass_commit_drop(
-    dragged_addr: str,
-    dropped_rect: tuple[int, int, int, int],
-    safe_bounds: tuple[int, int, int, int],
-    clients: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    """Delegate MorphGlass drop fusion & Hyprland sync to canonical Rust `osmund-linux morphglass`."""
-    if not morphglass_is_enabled():
-        return None
-    bin_path = shutil.which("osmund-linux") or "/usr/local/bin/osmund-linux"
-    if not os.path.isfile(bin_path):
-        return None
-    x, y, w, h = dropped_rect
-    sx, sy, sw, sh = safe_bounds
-    try:
-        r = subprocess.run(
-            [
-                bin_path, "morphglass", "commit-drop",
-                "--id", dragged_addr,
-                "--rect", f"{x},{y},{w},{h}",
-                "--safe", f"{sx},{sy},{sw},{sh}",
-                "--windows", _format_morphglass_windows(clients),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=0.8,
-            check=False,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return json.loads(r.stdout)
-    except Exception:
-        pass
-    return None
 
 
 def main(argv: list[str] | None = None) -> int:

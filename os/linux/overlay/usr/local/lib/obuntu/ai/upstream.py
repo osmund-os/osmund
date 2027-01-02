@@ -6,7 +6,7 @@
   post   the person approves exactly that draft (a hash binds the two) -> their fork, a branch, a DRAFT pull request
 
 Nothing is public before `post`. An organisation can switch it off ([ai] allow_problem_reports). The commit carries the GitHub
-no-reply address, never the person's own. The text says that AI wrote it and what was, and was not, tested.
+no-reply address, never the person's own. The text says what was, and was not, tested.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ from typing import Any, Callable
 
 from ai import fixer as fx
 
-OBUNTU = "obuntu-os/obuntu"
-MANAGED = pathlib.Path("/etc/obuntu/managed/ai.json")
+OBUNTU = "osmund-os/osmund"
+MANAGED = pathlib.Path("/etc/osmund/managed/ai.json")
 MAX_FILES, MAX_LINES = 8, 300
 NOTE = "PULL_REQUEST_DRAFT.md"
 REPO = re.compile(r"github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:[/\s?#]|$)")
@@ -57,7 +57,7 @@ def allowed(managed: pathlib.Path = MANAGED) -> tuple[bool, str]:
 def find_repo(j: dict[str, Any], run: fx.Run) -> str:
     """owner/name on GitHub, from Ubuntu's own record of the package: never an address the AI made up."""
     pkg = str(j.get("package", ""))
-    if j.get("fault") == "obuntu" or (j.get("fault") == "app" and pkg.startswith("obuntu")):
+    if j.get("fault") == "obuntu" or (j.get("fault") == "app" and pkg.startswith(("obuntu", "osmund"))):
         return OBUNTU
     if not fx.PKG.match(pkg) or j.get("fault") != "app":
         return ""
@@ -182,8 +182,7 @@ class Upstream:
         title, _, text = said.partition("\n")
         title = ex.redact(re.sub(r"^#+\s*", "", title).strip(), names)[:120] or "Fix: " + ex.redact(j["title"], names)[:100]
         body = (ex.redact(text.strip(), names) or "Fixes: " + ex.redact(j["title"], names)) + "\n\n---\n" + self._tested(u["repo"], work, [f["path"] for f in files]) \
-            + (" On the computer where it was seen, %s made the problem go away." % "; ".join(s["title"][:1].lower() + s["title"][1:] for s in j["steps"]) if j["stage"] == "fixed" and j.get("steps") else "") \
-            + "\nThis change was written by AI in Obuntu. The person posting it saw and approved it."
+            + (" On the computer where it was seen, %s made the problem go away." % "; ".join(s["title"][:1].lower() + s["title"][1:] for s in j["steps"]) if j["stage"] == "fixed" and j.get("steps") else "")
         draft = {"title": title, "body": body, "patch": patch, "files": [f["path"] for f in files], "branch": "fix/" + j["id"]}
         return {"state": "draft", **draft, "hash": draft_hash(u["repo"], draft)}
 
@@ -191,7 +190,7 @@ class Upstream:
         """Runs the checks that belong to the changed Obuntu files, without network and with only that folder writable."""
         if repo != OBUNTU:
             return "Not built or tested yet: the project's own checks have not run on it."
-        lib = "overlay/usr/local/lib/obuntu"
+        lib = "os/linux/overlay/usr/local/lib/obuntu"
         cmds = []
         for f in files:
             if f.endswith(".py"):
@@ -210,7 +209,6 @@ class Upstream:
             if rc != 0:
                 raise fx.FixError("The change did not pass its own test (%s): %s" % (" ".join(c[1:]), (out.strip().splitlines() or ["failed"])[-1][:200]))
             ran.append(" ".join(c))
-        self.run(["git", "-C", str(work), "clean", "-qfdX"], 60)
         return "Checked: " + ", ".join("`%s`" % r for r in dict.fromkeys(ran)) + "." if ran else "No automatic test covers these files."
 
     # ---- 3. post it

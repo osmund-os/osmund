@@ -149,7 +149,7 @@ ShellRoot {
             if (root.cfg.stateFile)
                 stateFile.setText(JSON.stringify({ user: name, session: sess ? sess.id : "obuntu" }) + "\n")
             if (markerFile.path) markerFile.setText("1\n")
-            root.infoText = "Starting " + (sess ? sess.name : "Obuntu") + "…"
+            root.infoText = "Starting " + (sess ? sess.name : "OSmund") + "…"
             Greetd.launch(cmd, [], true)
         }
 

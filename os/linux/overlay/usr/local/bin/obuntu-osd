@@ -7,7 +7,7 @@
 #   obuntu-osd fine-steps [on|off|toggle|status]     1% brightness steps instead of 5%
 # Pop-ups replace each other and stay out of the notification history.
 set -euo pipefail
-_COMMON_SH="/usr/local/lib/obuntu/sh/common.sh"
+_COMMON_SH="/usr/local/lib/osmund/sh/common.sh"
 [[ -f "$_COMMON_SH" ]] || _COMMON_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/obuntu/sh/common.sh"
 # shellcheck source=/dev/null
 source "$_COMMON_SH"
@@ -92,7 +92,7 @@ osd_notify() {
     fi
   fi
   [[ "$tag" == mic && "$body" == *[Mm]uted* ]] && kind=micmute
-  if command -v qs >/dev/null 2>&1 && pgrep -u "$(id -u)" -f "quickshell.*shell.qml|qs .*shell.qml" >/dev/null 2>&1; then
+  if command -v qs >/dev/null 2>&1 && pgrep -u "$(id -u)" -f "(osmund-shell|quickshell|qs) .*shell.qml" >/dev/null 2>&1; then
     local p=-1; [[ "$pct" =~ ^[0-9]+$ ]] && p="$pct"
     timeout 2 qs -p "$cfg" ipc call osd pop "$kind" "$p" "$body" >/dev/null 2>&1 && return 0
   fi

@@ -29,6 +29,20 @@ EOF
   chmod +x "$MOCK_BIN/$tool"
 done
 
+# 0. About names the compositor that owns $WAYLAND_DISPLAY, not a nested one
+RT="$TMP/rt"; mkdir -p "$RT"
+ln -s "$(readlink -f "$(command -v python3)")" "$TMP/osmund-wm"
+ln -s "$(readlink -f "$(command -v python3)")" "$TMP/Hyprland"
+listen='import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(60)'
+"$TMP/Hyprland" -c "$listen" "$RT/wayland-a" & pid_a=$!
+"$TMP/osmund-wm" -c "$listen" "$RT/wayland-b" & pid_b=$!
+trap 'kill "$pid_a" "$pid_b" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+for _ in $(seq 50); do [[ -S "$RT/wayland-a" && -S "$RT/wayland-b" ]] && break; sleep 0.1; done
+about_on() { XDG_RUNTIME_DIR="$RT" WAYLAND_DISPLAY="$1" OSMUND_ABOUT_TEXT=1 "$MOCK_BIN/osmund" about; }
+grep -q '^Compositor: Hyprland' <<<"$(about_on wayland-a)" || { echo "FAIL: About on the Hyprland display"; exit 1; }
+grep -q '^Compositor: OSmund compositor' <<<"$(about_on wayland-b)" || { echo "FAIL: About on the osmund-wm display"; exit 1; }
+kill "$pid_a" "$pid_b" 2>/dev/null || true
+
 # 1. Every command declared in core/cli-spec/commands.json is documented in --help
 help_out="$("$MOCK_BIN/osmund" --help)"
 python3 - "$SPEC" "$help_out" <<'PY'

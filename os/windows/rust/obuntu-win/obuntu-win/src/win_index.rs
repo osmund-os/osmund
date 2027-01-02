@@ -1,4 +1,4 @@
-//! Native Windows NTFS MFT/USN Journal Instant File Indexer (`obuntu-win index` / `obuntu-win search`).
+//! Native Windows NTFS MFT/USN Journal Instant File Indexer (`osmund-win index` / `osmund-win search`).
 //!
 //! Replaces `WSearch` / `SearchIndexer.exe` / `Windows.edb` (150-400 MB RAM + 1-4 GB disk):
 //! - Elevated: enumerates NTFS Master File Table records directly via `DeviceIoControl`
@@ -443,7 +443,7 @@ pub fn index_cli(args: &[String], as_json: bool) -> Result<(), String> {
                 Ok(())
             }
             Err(_) => {
-                println!("[index] No cached index for {drive}: yet. Run `obuntu-win index build` (or `obuntu-win search <query>`).");
+                println!("[index] No cached index for {drive}: yet. Run `osmund-win index build` (or `osmund-win search <query>`).");
                 Ok(())
             }
         },
@@ -485,7 +485,7 @@ pub fn search_cli(args: &[String], as_json: bool) -> Result<(), String> {
     }
     let query = query_parts.join(" ");
     if query.trim().is_empty() {
-        return Err("usage: obuntu-win search <query> [--drive C] [--root <dir>] [--rebuild] [--limit N] [--json]".into());
+        return Err("usage: osmund-win search <query> [--drive C] [--root <dir>] [--rebuild] [--limit N] [--json]".into());
     }
 
     let idx = if rebuild || custom_root.is_some() {

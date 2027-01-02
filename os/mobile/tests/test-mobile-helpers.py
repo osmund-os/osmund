@@ -19,7 +19,6 @@ APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
 TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
-TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
 CAMERA = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/camera"
@@ -242,39 +241,6 @@ def test_ota_update_helper() -> None:
             server.shutdown()
 
 
-def test_telephony_helper() -> None:
-    assert TELEPHONY.is_file(), "missing telephony helper"
-    assert os.access(TELEPHONY, os.X_OK), "telephony helper must be executable"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ.copy()
-        env["OSMUND_TELEPHONY_STATE_DIR"] = tmp
-        env["OSMUND_TELEPHONY_DRY_RUN"] = "1"
-
-        st = json.loads(subprocess.check_output([str(TELEPHONY), "status"], text=True, env=env))
-        assert st["ok"] is True and st["esim_supported"] is True
-
-        # Reject invalid phone number fail-closed
-        bad = subprocess.run([str(TELEPHONY), "dial", "not-a-number!"], text=True, capture_output=True, env=env)
-        assert bad.returncode != 0
-
-        # Dial, inspect active call, and hang up
-        d = json.loads(subprocess.check_output([str(TELEPHONY), "dial", "+44 7700 900123"], text=True, env=env))
-        assert d["ok"] is True and d["call"]["number"] == "+447700900123"
-        calls = json.loads(subprocess.check_output([str(TELEPHONY), "calls"], text=True, env=env))
-        assert calls["active"] is not None
-        hu = json.loads(subprocess.check_output([str(TELEPHONY), "hangup"], text=True, env=env))
-        assert hu["ok"] is True and hu["ended"] == 1
-
-        # Send + receive SMS and verify threaded history
-        s1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-send", "+447700900123", "Hello", "from", "OSmund"], text=True, env=env))
-        assert s1["ok"] is True and s1["message"]["text"] == "Hello from OSmund"
-        r1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-receive", "+447700900123", "Loud", "and", "clear"], text=True, env=env))
-        assert r1["ok"] is True and r1["message"]["direction"] == "incoming"
-        lst = json.loads(subprocess.check_output([str(TELEPHONY), "sms-list"], text=True, env=env))
-        assert lst["ok"] is True and len(lst["threads"]) == 1 and lst["threads"][0]["count"] == 2
-
-
 def test_network_files_helper() -> None:
     assert NETFILES.is_file(), "missing network-files helper"
     assert os.access(NETFILES, os.X_OK), "network-files helper must be executable"
@@ -307,43 +273,30 @@ def test_privacy_switches_and_camera_helpers() -> None:
         env = os.environ.copy()
         env["OSMUND_PRIVACY_STATE_DIR"] = str(root / "priv")
         env["OSMUND_PRIVACY_DRY_RUN"] = "1"
-        env["OSMUND_CAMERA_DIR"] = str(root / "pics")
-        env["OSMUND_CAMERA_DRY_RUN"] = "1"
 
         # Privacy-first defaults: camera & mic on, location OFF by default
         st = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "status"], text=True, env=env))
         assert st["ok"] is True and st["camera"] is True and st["microphone"] is True and st["location"] is False
 
-        # Capture Pro RAW DNG photo with manual ISO/EV/timer & EXIF GPS stripped by default
-        cap = json.loads(
-            subprocess.check_output(
-                [str(CAMERA), "capture", "--mode", "pro_raw", "--lens", "4x", "--aspect", "16:9", "--timer", "3", "--iso", "400", "--ev", "-0.5"],
-                text=True, env=env,
-            )
-        )
-        assert cap["ok"] is True and cap["raw_dng"] is True and cap["exif_gps_stripped"] is True
-        assert cap["aspect"] == "16:9" and cap["timer_seconds"] == 3 and cap["iso"] == "400"
-        assert pathlib.Path(cap["path"]).is_file()
+        # Without its program the camera says so, and never claims to have recorded anything
+        env["OSMUND_CAMERA_BIN"] = str(root / "missing")
+        for args in (["list"], ["capture"], ["serve"]):
+            gone = subprocess.run([str(CAMERA), *args], text=True, capture_output=True, env=env)
+            answer = json.loads(gone.stdout)
+            assert gone.returncode != 0 and answer["ok"] is False and answer["lenses"] == [] and answer["stopped"] is True
+        # With it, everything is passed on
+        stand_in = root / "camera-bin"
+        stand_in.write_text('#!/bin/sh\nprintf "%s|" "$@"\n')
+        stand_in.chmod(0o755)
+        env["OSMUND_CAMERA_BIN"] = str(stand_in)
+        assert subprocess.check_output([str(CAMERA), "serve", "--lens", "0.7x"], text=True, env=env) == "serve|--lens|0.7x|"
 
-        # Built-in offline QR scanner classifies Wi-Fi, eSIM LPA, and URLs safely (auto_open=False)
-        qr_wifi = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "WIFI:T:WPA;S:OSmund;P:secret;;"], text=True, env=env))
-        assert qr_wifi["ok"] is True and qr_wifi["kind"] == "wifi" and qr_wifi["auto_open"] is False
-        qr_esim = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "LPA:1$smdp.uk$MATCHING-ID"], text=True, env=env))
-        assert qr_esim["ok"] is True and qr_esim["kind"] == "esim" and qr_esim["auto_open"] is False
-        qr_url = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "https://osmund.uk/mobile/"], text=True, env=env))
-        assert qr_url["ok"] is True and qr_url["kind"] == "url" and qr_url["auto_open"] is False
-
-        # Kill Microphone -> 4K60 video records silently (audio_recorded == False)
         mic_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "microphone", "off"], text=True, env=env))
         assert mic_off["ok"] is True and mic_off["microphone"] is False
-        rec = json.loads(subprocess.check_output([str(CAMERA), "record-start", "--lens", "1x", "--res", "4k60"], text=True, env=env))
-        assert rec["ok"] is True and rec["audio_recorded"] is False
-
-        # Kill Camera -> capture MUST fail closed!
+        # The switch osmund-camera reads (its own tests check that it obeys)
         cam_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "camera", "off"], text=True, env=env))
         assert cam_off["ok"] is True and cam_off["camera"] is False
-        blocked = subprocess.run([str(CAMERA), "capture", "--mode", "photo", "--lens", "1x"], text=True, capture_output=True, env=env)
-        assert blocked.returncode != 0 and "kill-switch" in blocked.stdout.lower()
+        assert json.loads((root / "priv/privacy-switches.json").read_text())["camera"] is False
 
         # Toggle Location on & back off cleanly
         loc_on = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "location", "on"], text=True, env=env))
@@ -378,11 +331,10 @@ def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_ota_update_helper()
-    test_telephony_helper()
     test_network_files_helper()
     test_privacy_switches_and_camera_helpers()
     test_ai_clis_helper()
-    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, telephony, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
+    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
     return 0
 
 
