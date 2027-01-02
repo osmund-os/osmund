@@ -128,6 +128,8 @@ run "test-greeter-exit-and-shutdown.sh" bash "$ROOT/tests/test-greeter-exit-and-
 run "test-apply-branding-idempotent.sh" bash "$ROOT/tests/test-apply-branding-idempotent.sh"
 run "test-needrestart-scans.sh" bash "$ROOT/tests/test-needrestart-scans.sh"
 run "test-security-backports.sh" bash "$ROOT/tests/test-security-backports.sh"
+run "test-gpu-mode.sh" bash "$ROOT/tests/test-gpu-mode.sh"
+run "test-pqc-and-ceplus-console.sh" bash "$ROOT/tests/test-pqc-and-ceplus-console.sh"
 
 echo
 if (( fail )); then

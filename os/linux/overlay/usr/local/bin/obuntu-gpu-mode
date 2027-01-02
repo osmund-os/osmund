@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# obuntu-gpu-mode: choose how a hybrid Intel/AMD + NVIDIA laptop uses its GPUs.
+# obuntu-gpu-mode: choose how a hybrid Intel/AMD + NVIDIA laptop uses its GPUs,
+# or report native integrated / ARM64 graphics cleanly on single-GPU hosts.
 #
 #   obuntu-gpu-mode                 GUI chooser
-#   obuntu-gpu-mode status          current mode (and whether a restart is pending)
+#   obuntu-gpu-mode status [--json] current mode (and whether a restart is pending)
+#   obuntu-gpu-mode auto [--dry-run]
+#                                   auto-select hybrid on Intel/AMD + NVIDIA laptops,
+#                                   or report integrated / native ARM64 without failing
 #   obuntu-gpu-mode hybrid|nvidia|intel [--dry-run]
 #
 #   hybrid  NVIDIA sleeps until an app asks for it (prime-select on-demand). Best battery.
@@ -12,33 +16,118 @@
 #           GPU and outputs wired to the NVIDIA GPU stop working.
 # Uses Ubuntu's nvidia-prime (prime-select). A restart is needed after switching.
 set -euo pipefail
-source /usr/local/lib/osmund/sh/common.sh
+source "${OSMUND_COMMON_SH:-/usr/local/lib/osmund/sh/common.sh}"
 
+SYS_ROOT="${OBUNTU_GPU_ROOT:-}"
+PRIME_SELECT="${OBUNTU_GPU_PRIME_BIN:-prime-select}"
 PENDING="${OBUNTU_USER_STATE}/gpu-mode-pending"
 gui() { [[ -n "${WAYLAND_DISPLAY:-}" && ( ! -t 0 || "$(readlink /proc/self/fd/0)" == /dev/tty[0-9]* ) ]]; }
 say() { if gui; then obuntu_info "$1" "$2" || true; else printf '%s\n\n%s\n' "$1" "$2"; fi; }
 
-have_prime() { command -v prime-select >/dev/null 2>&1; }
-has_nvidia() { grep -qE ' 03[0-9a-f]{2}: 10de:' <<<"$(lspci -n 2>/dev/null || true)"; }
+arch_name() { uname -m 2>/dev/null || echo unknown; }
+is_arm64() {
+  case "$(arch_name)" in
+    aarch64|arm64) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+have_prime() { command -v "$PRIME_SELECT" >/dev/null 2>&1; }
+pci_list() { lspci -n 2>/dev/null || true; }
+has_nvidia() { grep -qE ' 03[0-9a-f]{2}: 10de:' <<<"$(pci_list)"; }
+has_intel()  { grep -qE ' 03[0-9a-f]{2}: 8086:' <<<"$(pci_list)"; }
+has_amd()    { grep -qE ' 03[0-9a-f]{2}: 1002:' <<<"$(pci_list)"; }
+nvidia_loaded() { grep -q '^nvidia ' "${SYS_ROOT}/proc/modules" 2>/dev/null; }
+
+arm64_platform() {
+  local hint="" f
+  for f in \
+    "${SYS_ROOT}/proc/device-tree/compatible" \
+    "${SYS_ROOT}/sys/firmware/devicetree/base/compatible" \
+    "${SYS_ROOT}/sys/class/dmi/id/sys_vendor" \
+    "${SYS_ROOT}/sys/class/dmi/id/product_name"; do
+    if [[ -r "$f" ]]; then
+      hint+=$'\n'"$(tr '\0' '\n' < "$f" 2>/dev/null || true)"
+    fi
+  done
+  hint="$(printf '%s' "$hint" | tr '[:upper:]' '[:lower:]')"
+  if grep -qE 'apple' <<<"$hint"; then
+    echo "apple-silicon"
+  elif grep -qE 'qcom|qualcomm|snapdragon|sc8280|x1e80100|x1p' <<<"$hint"; then
+    echo "snapdragon"
+  else
+    echo "arm64"
+  fi
+}
+
+platform_label() {
+  case "$1" in
+    apple-silicon) echo "Apple Silicon" ;;
+    snapdragon)    echo "Qualcomm Snapdragon" ;;
+    arm64)         echo "ARM64" ;;
+    *)             echo "$1" ;;
+  esac
+}
+
+detect_platform() {
+  if is_arm64; then arm64_platform; else arch_name; fi
+}
+
+detect_topology() {
+  if is_arm64 && ! has_nvidia; then
+    echo "arm64-integrated"
+  elif has_nvidia && has_intel; then
+    echo "hybrid-intel-nvidia"
+  elif has_nvidia && has_amd; then
+    echo "hybrid-amd-nvidia"
+  elif has_nvidia; then
+    echo "discrete-nvidia"
+  else
+    echo "single-integrated"
+  fi
+}
+
+recommended_mode() {
+  case "$1" in
+    hybrid-intel-nvidia|hybrid-amd-nvidia) echo "hybrid" ;;
+    discrete-nvidia)                       echo "nvidia" ;;
+    *)                                     echo "integrated" ;;
+  esac
+}
 
 current() {  # prints on-demand|nvidia|intel|unknown
-  local m; m="$(prime-select query 2>/dev/null | tr -d '[:space:]' || true)"
+  local m; m="$("$PRIME_SELECT" query 2>/dev/null | tr -d '[:space:]' || true)"
   echo "${m:-unknown}"
 }
 to_name() { case "$1" in on-demand) echo hybrid ;; nvidia) echo nvidia ;; intel) echo intel ;; *) echo "$1" ;; esac; }
 to_prime() { case "$1" in hybrid|on-demand) echo on-demand ;; nvidia) echo nvidia ;; intel|integrated) echo intel ;; *) return 1 ;; esac; }
 label() {
   case "$1" in
-    hybrid) echo "Hybrid (NVIDIA on demand)" ;;
-    nvidia) echo "NVIDIA always on" ;;
-    intel)  echo "Integrated only (NVIDIA off)" ;;
-    *)      echo "$1" ;;
+    hybrid)     echo "Hybrid (NVIDIA on demand)" ;;
+    nvidia)     echo "NVIDIA always on" ;;
+    intel)      echo "Integrated only (NVIDIA off)" ;;
+    integrated) echo "Integrated only" ;;
+    *)          echo "$1" ;;
   esac
 }
-boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo none; }
+boot_id() { cat "${SYS_ROOT}/proc/sys/kernel/random/boot_id" 2>/dev/null || echo none; }
+
+pending_mode() {
+  if [[ -f "$PENDING" ]]; then
+    local pb="" pm=""
+    read -r pb pm < "$PENDING" || true
+    if [[ -n "$pm" && "$pb" == "$(boot_id)" ]]; then
+      echo "$pm"
+    else
+      rm -f "$PENDING"
+    fi
+  fi
+}
 
 unavailable_reason() {
-  if ! has_nvidia; then
+  if is_arm64 && ! has_nvidia; then
+    echo "Native ARM64 ($(platform_label "$(arm64_platform)")) uses its integrated GPU directly, so there is nothing to switch."
+  elif ! has_nvidia; then
     echo "This PC has no NVIDIA graphics card, so there is nothing to switch."
   elif ! have_prime; then
     echo "GPU switching uses Ubuntu's nvidia-prime tool, which isn't installed. It comes with Ubuntu's NVIDIA driver: install the driver from Setup > Hardware > GPU (ubuntu-drivers), restart, then try again."
@@ -46,15 +135,85 @@ unavailable_reason() {
 }
 
 status() {
-  local why; why="$(unavailable_reason)"
-  if [[ -n "$why" ]]; then echo "GPU mode: unavailable"; echo "$why"; return 0; fi
-  local m; m="$(to_name "$(current)")"
-  echo "GPU mode: ${m} ($(label "$m"))"
-  echo "NVIDIA driver loaded now: $(grep -q '^nvidia ' /proc/modules && echo yes || echo no)"
-  if [[ -f "$PENDING" ]]; then
-    local pb pm; read -r pb pm < "$PENDING" || true
-    if [[ "$pb" == "$(boot_id)" ]]; then echo "Restart required: switched to ${pm} this session."; else rm -f "$PENDING"; fi
+  local topo plat why m pm
+  topo="$(detect_topology)"
+  plat="$(detect_platform)"
+  if [[ "$topo" == "arm64-integrated" ]]; then
+    echo "GPU mode: integrated (Native ARM64 — $(platform_label "$plat"))"
+    echo "Architecture: $(arch_name)"
+    return 0
   fi
+  if [[ "$topo" == "single-integrated" ]]; then
+    echo "GPU mode: integrated (Integrated only — single GPU)"
+    echo "Architecture: $(arch_name)"
+    return 0
+  fi
+  why="$(unavailable_reason)"
+  if [[ -n "$why" ]]; then echo "GPU mode: unavailable"; echo "$why"; return 0; fi
+  m="$(to_name "$(current)")"
+  echo "GPU mode: ${m} ($(label "$m"))"
+  echo "NVIDIA driver loaded now: $(nvidia_loaded && echo yes || echo no)"
+  pm="$(pending_mode)"
+  if [[ -n "$pm" ]]; then
+    echo "Restart required: switched to ${pm} this session."
+  fi
+}
+
+status_json() {
+  local arch topo plat rec why mode lbl switchable pm=""
+  local v_nv=0 v_intel=0 v_amd=0 prime_ok=0 nv_loaded=0
+  arch="$(arch_name)"
+  topo="$(detect_topology)"
+  plat="$(detect_platform)"
+  rec="$(recommended_mode "$topo")"
+  has_nvidia && v_nv=1
+  has_intel && v_intel=1
+  has_amd && v_amd=1
+  have_prime && prime_ok=1
+  nvidia_loaded && nv_loaded=1
+  why="$(unavailable_reason)"
+  if [[ "$topo" == "arm64-integrated" ]]; then
+    mode="integrated"
+    lbl="Native ARM64 integrated GPU ($(platform_label "$plat"))"
+    switchable=0
+  elif [[ "$topo" == "single-integrated" ]]; then
+    mode="integrated"
+    lbl="Integrated only (single GPU)"
+    switchable=0
+  elif [[ -n "$why" ]]; then
+    mode="unavailable"
+    lbl="Unavailable"
+    switchable=0
+  else
+    mode="$(to_name "$(current)")"
+    lbl="$(label "$mode")"
+    switchable=1
+    pm="$(pending_mode)"
+  fi
+  python3 - "$mode" "$lbl" "$arch" "$plat" "$topo" "$switchable" "$rec" \
+            "$v_nv" "$v_intel" "$v_amd" "$prime_ok" "$nv_loaded" "$pm" "$why" <<'PY'
+import json, sys
+(mode, lbl, arch, plat, topo, sw, rec, v_nv, v_intel, v_amd, prime_ok, nv_loaded, pm, why) = sys.argv[1:]
+print(json.dumps({
+    "mode": mode,
+    "label": lbl,
+    "arch": arch,
+    "platform": plat,
+    "topology": topo,
+    "switchable": sw == "1",
+    "recommended": rec,
+    "vendors": {
+        "nvidia": v_nv == "1",
+        "intel": v_intel == "1",
+        "amd": v_amd == "1",
+    },
+    "prime_select_available": prime_ok == "1",
+    "nvidia_driver_loaded": nv_loaded == "1",
+    "restart_pending": bool(pm),
+    "pending_mode": pm or None,
+    "reason": why or None,
+}))
+PY
 }
 
 switch() {
@@ -89,6 +248,40 @@ The NVIDIA GPU will be switched off: GPU apps, CUDA/local AI on the GPU, and any
   fi
 }
 
+auto_mode() {
+  local dry="${1:-}" topo plat
+  topo="$(detect_topology)"
+  plat="$(detect_platform)"
+  case "$topo" in
+    hybrid-intel-nvidia|hybrid-amd-nvidia)
+      switch hybrid "$dry"
+      ;;
+    discrete-nvidia)
+      switch nvidia "$dry"
+      ;;
+    arm64-integrated)
+      if [[ "$dry" == --dry-run ]]; then
+        echo "Plan: GPU mode integrated (Native ARM64 — $(platform_label "$plat"))"
+        echo "  no discrete GPU switching required"
+        echo "(dry run: nothing changed)"
+      else
+        echo "GPU mode: integrated (Native ARM64 — $(platform_label "$plat"); no switching required)"
+      fi
+      return 0
+      ;;
+    single-integrated)
+      if [[ "$dry" == --dry-run ]]; then
+        echo "Plan: GPU mode integrated (single-GPU host)"
+        echo "  no discrete GPU switching required"
+        echo "(dry run: nothing changed)"
+      else
+        echo "GPU mode: integrated (single-GPU host; no switching required)"
+      fi
+      return 0
+      ;;
+  esac
+}
+
 chooser() {
   local why; why="$(unavailable_reason)"
   [[ -z "$why" ]] || { say "GPU mode" "$why"; exit 0; }
@@ -112,10 +305,22 @@ print(json.dumps({"title": "Graphics mode", "icon": "󰢮", "ok": "Switch",
 
 case "${1:-}" in
   "")                 if gui; then chooser; else status; fi ;;
-  status)             status ;;
+  status)
+    case "${2:-}" in
+      "")     status ;;
+      --json) status_json ;;
+      *)      echo "Usage: obuntu-gpu-mode status [--json]" >&2; exit 2 ;;
+    esac
+    ;;
+  auto)
+    case "${2:-}" in
+      ""|--dry-run) auto_mode "${2:-}" ;;
+      *)            echo "Usage: obuntu-gpu-mode auto [--dry-run]" >&2; exit 2 ;;
+    esac
+    ;;
   _mark)              mkdir -p "$(dirname "$PENDING")"; echo "$(boot_id) ${2:-}" > "$PENDING"
                       obuntu_notify "GPU mode: $(label "${2:-}")" "Restart the PC to finish switching." critical ;;
   hybrid|on-demand|nvidia|intel|integrated) switch "$1" "${2:-}" ;;
-  -h|--help|help)     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) echo "Usage: obuntu-gpu-mode [status|hybrid|nvidia|intel [--dry-run]]" >&2; exit 2 ;;
+  -h|--help|help)     sed -n '2,/^[^#]/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  *) echo "Usage: obuntu-gpu-mode [status [--json]|auto [--dry-run]|hybrid|nvidia|intel [--dry-run]]" >&2; exit 2 ;;
 esac
