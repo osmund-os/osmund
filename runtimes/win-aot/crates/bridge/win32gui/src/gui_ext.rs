@@ -2241,52 +2241,27 @@ fn host_path_to_windows_z(host_path: &str) -> String {
 }
 
 fn invoke_flea_file_dialog(save: bool, title: Option<&str>, initial_dir: Option<&str>) -> Option<String> {
-    if let Ok(fixed) = std::env::var("OSMUND_WIN_DIALOG_FILE") {
-        let t = fixed.trim();
-        if !t.is_empty() {
-            return Some(t.to_string());
-        }
-    }
-    let flea_bin = std::env::var("OSMUND_FLEA_BIN").unwrap_or_else(|_| "flea".to_string());
-    let mode_flag = if save { "--save" } else { "--open" };
-    let mut cmd = std::process::Command::new(&flea_bin);
-    cmd.arg("--chooser").arg(mode_flag);
-    if let Some(t) = title.filter(|s| !s.is_empty()) {
-        cmd.arg("--title").arg(t);
-    }
-    if let Some(dir) = initial_dir.filter(|s| !s.is_empty()) {
+    use obuntu_win_platform::osmund_abi_core::flea::FileDialogRequest;
+    let title_str = title
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(if save { "Save File" } else { "Open File" });
+    let mut req = if save {
+        FileDialogRequest::save_file(title_str, "untitled")
+    } else {
+        FileDialogRequest::open_file(title_str)
+    };
+    if let Some(dir) = initial_dir.filter(|s| !s.trim().is_empty()) {
         let host_dir = WinRuntime::global().vfs.resolve_to_host(dir);
         if host_dir.exists() {
-            cmd.arg("--dir").arg(host_dir);
+            req.initial_dir = Some(host_dir.to_string_lossy().into_owned());
         }
     }
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return Some(s);
-            }
-            return None;
-        }
+    let resp = obuntu_win_platform::abi_core_bridge::run_validated_flea_dialog(&req).ok()?;
+    if resp.cancelled {
+        None
+    } else {
+        resp.selected_paths.into_iter().next()
     }
-    // Fallback to zenity / kdialog if flea binary is not installed in PATH yet.
-    let mut z = std::process::Command::new("zenity");
-    z.arg("--file-selection");
-    if save {
-        z.arg("--save");
-    }
-    if let Some(t) = title.filter(|s| !s.is_empty()) {
-        z.arg("--title").arg(t);
-    }
-    if let Ok(out) = z.output() {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return Some(s);
-            }
-        }
-    }
-    None
 }
 
 fn compute_win_path_offsets(win_path: &str) -> (u16, u16) {
