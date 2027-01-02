@@ -13,6 +13,51 @@ Scope {
     id: ss
 
     property bool active: false
+    readonly property var validStyles: ["admiralty", "dover-chalk", "clock", "minimal", "starfield"]
+    property string style: "admiralty"
+    property bool _hasOsmundConfig: false
+
+    readonly property var palette: ss.style === "admiralty" ? Theme.admiralty
+        : ss.style === "dover-chalk" ? Theme.doverChalk
+        : ss.style === "starfield" ? Theme.admiralty
+        : Theme.c
+    readonly property bool showGlows: ss.style === "admiralty" || ss.style === "dover-chalk"
+    readonly property bool showStars: ss.style === "starfield"
+    readonly property bool minimalClock: ss.style === "minimal"
+
+    function applyStyle(name) {
+        if (typeof name === "string" && ss.validStyles.indexOf(name) >= 0) {
+            ss.style = name;
+        }
+    }
+
+    function applyConfigJson(raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && parsed.style) {
+                ss.applyStyle(String(parsed.style));
+            }
+        } catch (e) {}
+    }
+
+    FileView {
+        id: legacyScreensaverConfig
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/screensaver.json"
+        printErrors: false   // transitional read fallback
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: if (!ss._hasOsmundConfig) ss.applyConfigJson(text())
+    }
+
+    FileView {
+        id: osmundScreensaverConfig
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/screensaver.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { ss._hasOsmundConfig = true; ss.applyConfigJson(text()); }
+    }
+
     // A password prompt ends the screensaver so the prompt can be seen and typed into
     Connections {
         target: FocusGuard
@@ -26,6 +71,8 @@ Scope {
         function start(): void { if (!FocusGuard.locked) ss.active = true; }
         function stop(): void { ss.active = false; }
         function isActive(): bool { return ss.active; }
+        function setStyle(name: string): void { ss.applyStyle(name); }
+        function getStyle(): string { return ss.style; }
     }
 
     Variants {
@@ -62,14 +109,14 @@ Scope {
             Rectangle {
                 id: fade
                 anchors.fill: parent
-                color: Theme.c.bg
+                color: ss.palette.bg
                 opacity: ss.active ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: ss.active ? 1400 : 250; easing.type: Easing.InOutQuad } }
                 clip: true
 
-                // Three soft glows that wander to a new spot every few seconds
+                // Three soft glows that wander to a new spot every few seconds (admiralty / dover-chalk)
                 Repeater {
-                    model: [Theme.c.accent, Theme.c.accent2, Theme.c.cyan]
+                    model: ss.showGlows ? [ss.palette.accent, ss.palette.accent2, ss.palette.cyan] : []
                     delegate: Rectangle {
                         id: glow
                         required property var modelData
@@ -97,16 +144,41 @@ Scope {
                         Behavior on y { NumberAnimation { duration: 14000; easing.type: Easing.InOutSine } }
                         Timer {
                             interval: 13000 + glow.index * 1700
-                            running: ss.active
+                            running: ss.active && ss.showGlows
                             repeat: true
                             triggeredOnStart: true
                             onTriggered: glow.move()
                         }
                         SequentialAnimation on opacity {
-                            running: ss.active
+                            running: ss.active && ss.showGlows
                             loops: Animation.Infinite
                             NumberAnimation { to: 1.0; duration: 6000 + glow.index * 1500; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 0.45; duration: 6000 + glow.index * 1500; easing.type: Easing.InOutSine }
+                        }
+                    }
+                }
+
+                // Gentle twinkling starfield (starfield style; pure QML, no shaders or images)
+                Repeater {
+                    model: ss.showStars ? 36 : 0
+                    delegate: Rectangle {
+                        id: star
+                        required property int index
+                        readonly property real px: ((index * 37 + 13) % 97) / 97.0
+                        readonly property real py: ((index * 53 + 29) % 89) / 89.0
+                        readonly property real sz: (index % 3 === 0) ? 3 : 2
+                        x: Math.round(win.width * px)
+                        y: Math.round(win.height * py)
+                        width: sz
+                        height: sz
+                        radius: sz / 2
+                        color: (index % 4 === 0) ? ss.palette.cyan : ss.palette.fg
+                        opacity: 0.25
+                        SequentialAnimation on opacity {
+                            running: ss.active && ss.showStars
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0.85; duration: 2400 + (star.index % 7) * 550; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 0.15; duration: 2400 + (star.index % 5) * 650; easing.type: Easing.InOutSine }
                         }
                     }
                 }
@@ -129,15 +201,16 @@ Scope {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: Qt.formatTime(clock.now, "HH:mm")
-                        color: Theme.alpha(Theme.c.fg, 0.75)
+                        color: Theme.alpha(ss.palette.fg, ss.minimalClock ? 0.5 : 0.75)
                         font.family: Theme.font
-                        font.pixelSize: Math.round(Math.min(win.width, win.height) * 0.11)
+                        font.pixelSize: Math.round(Math.min(win.width, win.height) * (ss.minimalClock ? 0.08 : 0.11))
                         font.weight: Font.Light
                     }
                     Text {
+                        visible: !ss.minimalClock
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: Qt.formatDate(clock.now, "dddd d MMMM")
-                        color: Theme.alpha(Theme.c.muted, 0.8)
+                        color: Theme.alpha(ss.palette.muted, 0.8)
                         font.family: Theme.font
                         font.pixelSize: Math.round(Math.min(win.width, win.height) * 0.022)
                     }
