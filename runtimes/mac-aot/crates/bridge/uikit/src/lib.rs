@@ -10,8 +10,8 @@
 use obuntu_abi_foundation::strings::{nsstring_from_str, nsstring_to_string};
 use obuntu_abi_objc::dispatch::{msg_fp_args, msg_rect_arg, objc_msgSend, set_app_msg_fp_and_rect};
 use obuntu_abi_objc::runtime::{
-    class_addMethod, class_createInstance, object_getClass, objc_allocateClassPair, objc_getClass,
-    objc_registerClassPair, ObjcClass,
+    class_addMethod, class_createInstance, class_getName, class_getSuperclass, object_getClass,
+    objc_allocateClassPair, objc_getClass, objc_registerClassPair, ObjcClass,
 };
 use obuntu_abi_objc::selector::intern_sel;
 use obuntu_bridge_cg::{CGColor, CGContext, CGImage, CGPoint, CGRect, CGSize};
@@ -67,7 +67,23 @@ struct UIViewState {
     button_title_colors: HashMap<usize, usize>,
     targets: Vec<(usize, usize, usize)>, // (target, sel_ptr, events_mask)
     slider_value: f64,
+    slider_min: f64,
+    slider_max: f64,
     switch_on: bool,
+    // UITextField
+    placeholder: String,
+    border_style: isize,
+    // UIScrollView
+    content_size: CGSize,
+    content_offset: CGPoint,
+    scroll_enabled: bool,
+    // UIStackView
+    stack_axis: isize,
+    stack_spacing: f64,
+    stack_distribution: isize,
+    arranged_subviews: Vec<usize>,
+    // UIGestureRecognizer attachments
+    gesture_recognizers: Vec<usize>,
     // Backing NSWindow for UIWindow instances
     ns_window: usize,
     root_vc: usize,
@@ -100,11 +116,32 @@ impl Default for UIViewState {
             button_title_colors: HashMap::new(),
             targets: Vec::new(),
             slider_value: 0.0,
+            slider_min: 0.0,
+            slider_max: 1.0,
             switch_on: false,
+            placeholder: String::new(),
+            border_style: 3, // UITextBorderStyleRoundedRect
+            content_size: CGSize { width: 0.0, height: 0.0 },
+            content_offset: CGPoint { x: 0.0, y: 0.0 },
+            scroll_enabled: true,
+            stack_axis: 0, // UILayoutConstraintAxisHorizontal
+            stack_spacing: 0.0,
+            stack_distribution: 0,
+            arranged_subviews: Vec::new(),
+            gesture_recognizers: Vec::new(),
             ns_window: 0,
             root_vc: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+struct UIGestureState {
+    targets: Vec<(usize, usize)>, // (target, sel_ptr)
+    view: usize,
+    state: isize,
+    enabled: bool,
+    location: CGPoint,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -170,6 +207,7 @@ struct UIKitStore {
     images: HashMap<usize, UIImageState>,
     touches: HashMap<usize, UITouchState>,
     events: HashMap<usize, UIEventState>,
+    gestures: HashMap<usize, UIGestureState>,
     graphics_stack: Vec<usize>,
     image_ctx_stack: Vec<(usize, u32, u32, f64)>,
 }
@@ -831,19 +869,79 @@ extern "C-unwind" fn ui_window_set_root_vc(obj: Id, _sel: Sel, vc: Id) {
     }
 }
 
+fn is_kind_of(obj: Id, target_name: &str) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let mut cls = object_getClass(obj);
+    let mut depth = 0;
+    while !cls.is_null() && depth < 32 {
+        let name_ptr = class_getName(cls);
+        if !name_ptr.is_null() {
+            if let Ok(name) = unsafe { CStr::from_ptr(name_ptr) }.to_str() {
+                if name == target_name {
+                    return true;
+                }
+            }
+        }
+        cls = class_getSuperclass(cls);
+        depth += 1;
+    }
+    false
+}
+
+fn host_view_ui_window(ns_view: Id) -> usize {
+    let st = store().lock().unwrap();
+    st.views
+        .iter()
+        .find(|(_, v)| v.ns_window != 0 && send(v.ns_window as Id, "contentView", 0, 0, 0, 0) == ns_view)
+        .map(|(&k, _)| k)
+        .unwrap_or(st.key_window)
+}
+
 extern "C-unwind" fn uikit_host_view_is_flipped(_ns_view: Id, _sel: Sel) -> usize {
     1
 }
 
+extern "C-unwind" fn uikit_host_view_mouse_down(ns_view: Id, _sel: Sel, ns_event: Id) {
+    let ui_win = host_view_ui_window(ns_view);
+    if ui_win == 0 {
+        return;
+    }
+    let (x, y) = extract_ns_event_location(ns_view, ns_event);
+    let _ = dispatch_touch_point(ui_win as Id, x, y, 0);
+}
+
+extern "C-unwind" fn uikit_host_view_mouse_dragged(ns_view: Id, _sel: Sel, ns_event: Id) {
+    let ui_win = host_view_ui_window(ns_view);
+    if ui_win == 0 {
+        return;
+    }
+    let (x, y) = extract_ns_event_location(ns_view, ns_event);
+    let _ = dispatch_touch_point(ui_win as Id, x, y, 1);
+}
+
+extern "C-unwind" fn uikit_host_view_mouse_up(ns_view: Id, _sel: Sel, ns_event: Id) {
+    let ui_win = host_view_ui_window(ns_view);
+    if ui_win == 0 {
+        return;
+    }
+    let (x, y) = extract_ns_event_location(ns_view, ns_event);
+    let _ = dispatch_touch_point(ui_win as Id, x, y, 3);
+}
+
+fn extract_ns_event_location(_ns_view: Id, ns_event: Id) -> (f64, f64) {
+    if ns_event.is_null() {
+        return (0.0, 0.0);
+    }
+    let f: extern "C-unwind" fn(Id, Sel) -> CGPoint =
+        unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let pt = f(ns_event, intern_sel("locationInWindow"));
+    (pt.x, pt.y)
+}
+
 extern "C-unwind" fn uikit_host_view_draw_rect(ns_view: Id, _sel: Sel) {
-    let ui_win = {
-        let st = store().lock().unwrap();
-        st.views
-            .iter()
-            .find(|(_, v)| v.ns_window != 0 && send(v.ns_window as Id, "contentView", 0, 0, 0, 0) == ns_view)
-            .map(|(&k, _)| k)
-            .unwrap_or(st.key_window)
-    };
+    let ui_win = host_view_ui_window(ns_view);
     if ui_win == 0 {
         return;
     }
@@ -883,15 +981,39 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             font_family,
             font_size,
             v.text.clone(),
+            v.placeholder.clone(),
+            v.border_style,
             btn_title,
+            v.switch_on,
+            v.slider_value,
+            v.slider_min,
+            v.slider_max,
+            v.content_offset,
             v.subviews.clone(),
         )
     };
-    let (frame, alpha, bg, fg, font_family, font_size, text, btn_title, subviews) = snap;
+    let (
+        frame,
+        alpha,
+        bg,
+        fg,
+        font_family,
+        font_size,
+        text,
+        placeholder,
+        border_style,
+        btn_title,
+        switch_on,
+        slider_value,
+        slider_min,
+        slider_max,
+        content_offset,
+        subviews,
+    ) = snap;
     let x = origin_x + frame.origin.x;
     let y = origin_y + frame.origin.y;
-    // OsmundUIKitHostView overrides `isFlipped -> YES`, so CGContext is top-left (`y = 0` at top).
     let rect = CGRect::new(x, y, frame.size.width, frame.size.height);
+    let obj = view_ptr as Id;
 
     if let Some(c) = bg {
         if c.a > 0.0 {
@@ -901,17 +1023,69 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
         }
     }
 
+    // Native CoreGraphics rendering for UISwitch, UISlider, and UITextField
+    if is_kind_of(obj, "UISwitch") {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let w = frame.size.width.max(51.0);
+        let h = frame.size.height.max(31.0);
+        if switch_on {
+            ctx.set_rgb_fill_color(0.20, 0.78, 0.35, alpha as f32); // iOS systemGreen
+        } else {
+            ctx.set_rgb_fill_color(0.39, 0.39, 0.40, alpha as f32); // iOS inactive gray
+        }
+        ctx.fill_rect(CGRect::new(x, y, w, h));
+        let pad = 2.0;
+        let thumb_d = (h - pad * 2.0).max(8.0);
+        let thumb_x = if switch_on { x + w - thumb_d - pad } else { x + pad };
+        ctx.set_rgb_fill_color(1.0, 1.0, 1.0, alpha as f32);
+        ctx.fill_ellipse_in_rect(CGRect::new(thumb_x, y + pad, thumb_d, thumb_d));
+    } else if is_kind_of(obj, "UISlider") {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let w = frame.size.width.max(40.0);
+        let h = frame.size.height.max(24.0);
+        let span = (slider_max - slider_min).max(1e-6);
+        let norm = ((slider_value - slider_min) / span).clamp(0.0, 1.0);
+        let track_h = 4.0;
+        let track_y = y + (h - track_h) * 0.5;
+        ctx.set_rgb_fill_color(0.45, 0.45, 0.48, alpha as f32);
+        ctx.fill_rect(CGRect::new(x, track_y, w, track_h));
+        ctx.set_rgb_fill_color(0.04, 0.52, 1.0, alpha as f32); // iOS systemBlue
+        ctx.fill_rect(CGRect::new(x, track_y, w * norm, track_h));
+        let thumb_d = (h * 0.75).clamp(12.0, 26.0);
+        let thumb_x = (x + w * norm - thumb_d * 0.5).clamp(x, x + w - thumb_d);
+        let thumb_y = y + (h - thumb_d) * 0.5;
+        ctx.set_rgb_fill_color(1.0, 1.0, 1.0, alpha as f32);
+        ctx.fill_ellipse_in_rect(CGRect::new(thumb_x, thumb_y, thumb_d, thumb_d));
+    } else if is_kind_of(obj, "UITextField") && border_style != 0 {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        if bg.is_none() {
+            ctx.set_rgb_fill_color(0.14, 0.16, 0.21, alpha as f32);
+            ctx.fill_rect(rect);
+        }
+        ctx.set_rgb_stroke_color(0.45, 0.50, 0.60, alpha as f32);
+        ctx.set_line_width(1.5);
+        ctx.stroke_rect(rect);
+    }
+
     // Push CGContext onto the UIKit UIGraphics stack and invoke guest `drawRect:`!
     ui_graphics_push_context(cg_ctx);
     set_app_msg_fp_and_rect(
         [0.0, 0.0, frame.size.width, frame.size.height],
         [0.0, 0.0, frame.size.width, frame.size.height],
     );
-    send(view_ptr as Id, "drawRect:", 0, 0, 0, 0);
+    send(obj, "drawRect:", 0, 0, 0, 0);
     ui_graphics_pop_context();
 
-    // Render UILabel / UIButton text directly into CGContext with exact color, font & baseline
-    let display_text = if !text.is_empty() { &text } else { &btn_title };
+    // Render UILabel / UIButton / UITextField text (or dimmed placeholder)
+    let (display_text, text_rgba) = if !text.is_empty() {
+        (text.as_str(), [fg.r as f32, fg.g as f32, fg.b as f32, (fg.a * alpha) as f32])
+    } else if !btn_title.is_empty() {
+        (btn_title.as_str(), [fg.r as f32, fg.g as f32, fg.b as f32, (fg.a * alpha) as f32])
+    } else if !placeholder.is_empty() {
+        (placeholder.as_str(), [0.60, 0.64, 0.72, (0.85 * alpha) as f32])
+    } else {
+        ("", [0.0; 4])
+    };
     if !display_text.is_empty() {
         let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
         let baseline_y = y + ((frame.size.height + font_size) * 0.5).min(frame.size.height - 4.0);
@@ -920,14 +1094,16 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             display_text,
             &font_family,
             font_size,
-            [fg.r as f32, fg.g as f32, fg.b as f32, (fg.a * alpha) as f32],
+            text_rgba,
             x + 12.0,
             baseline_y,
         );
     }
 
+    let child_ox = x - content_offset.x;
+    let child_oy = y - content_offset.y;
     for sub in subviews {
-        render_uiview_tree(sub, cg_ctx, x, y);
+        render_uiview_tree(sub, cg_ctx, child_ox, child_oy);
     }
 }
 
@@ -1321,7 +1497,444 @@ extern "C-unwind" fn ui_slider_value(obj: Id, _sel: Sel) -> f32 {
 extern "C-unwind" fn ui_slider_set_value(obj: Id, _sel: Sel) {
     let (fp, _) = take_app_msg_fp_and_rect();
     let mut st = store().lock().unwrap();
-    ensure_view_state(&mut st, obj as usize).slider_value = fp[0];
+    let v = ensure_view_state(&mut st, obj as usize);
+    v.slider_value = fp[0].clamp(v.slider_min, v.slider_max);
+}
+
+extern "C-unwind" fn ui_slider_min_value(obj: Id, _sel: Sel) -> f32 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.slider_min as f32).unwrap_or(0.0)
+}
+
+extern "C-unwind" fn ui_slider_set_min_value(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).slider_min = fp[0];
+}
+
+extern "C-unwind" fn ui_slider_max_value(obj: Id, _sel: Sel) -> f32 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.slider_max as f32).unwrap_or(1.0)
+}
+
+extern "C-unwind" fn ui_slider_set_max_value(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).slider_max = fp[0];
+}
+
+// ---------------------------------------------------------------------------
+// UITextField, UIScrollView, UIStackView, UIGestureRecognizer & Hit-Testing
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_textfield_placeholder(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.placeholder.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_textfield_set_placeholder(obj: Id, _sel: Sel, txt: Id) {
+    let s = nsstring_to_string(txt).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).placeholder = s;
+}
+
+extern "C-unwind" fn ui_textfield_border_style(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.border_style).unwrap_or(3)
+}
+
+extern "C-unwind" fn ui_textfield_set_border_style(obj: Id, _sel: Sel, style: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).border_style = style;
+}
+
+extern "C-unwind" fn ui_scroll_content_size(obj: Id, _sel: Sel) -> CGSize {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.content_size)
+        .unwrap_or(CGSize { width: 0.0, height: 0.0 })
+}
+
+extern "C-unwind" fn ui_scroll_set_content_size(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).content_size = CGSize { width: fp[0], height: fp[1] };
+}
+
+extern "C-unwind" fn ui_scroll_content_offset(obj: Id, _sel: Sel) -> CGPoint {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.content_offset)
+        .unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+}
+
+extern "C-unwind" fn ui_scroll_set_content_offset(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).content_offset = CGPoint { x: fp[0], y: fp[1] };
+}
+
+extern "C-unwind" fn ui_scroll_is_enabled(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.scroll_enabled).unwrap_or(true))
+}
+
+extern "C-unwind" fn ui_scroll_set_enabled(obj: Id, _sel: Sel, enabled: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).scroll_enabled = enabled != 0;
+}
+
+fn layout_stack_view(stack_ptr: usize) {
+    let mut st = store().lock().unwrap();
+    let Some(sv) = st.views.get(&stack_ptr).cloned() else { return };
+    if sv.arranged_subviews.is_empty() {
+        return;
+    }
+    let count = sv.arranged_subviews.len() as f64;
+    let total_spacing = sv.stack_spacing * (count - 1.0).max(0.0);
+    if sv.stack_axis == 1 {
+        // Vertical stack
+        let item_h = ((sv.frame.size.height - total_spacing) / count).max(0.0);
+        let mut cur_y = 0.0;
+        for sub in sv.arranged_subviews {
+            let child = ensure_view_state(&mut st, sub);
+            child.frame = CGRect::new(0.0, cur_y, sv.frame.size.width, item_h);
+            child.bounds = CGRect::new(0.0, 0.0, sv.frame.size.width, item_h);
+            cur_y += item_h + sv.stack_spacing;
+        }
+    } else {
+        // Horizontal stack
+        let item_w = ((sv.frame.size.width - total_spacing) / count).max(0.0);
+        let mut cur_x = 0.0;
+        for sub in sv.arranged_subviews {
+            let child = ensure_view_state(&mut st, sub);
+            child.frame = CGRect::new(cur_x, 0.0, item_w, sv.frame.size.height);
+            child.bounds = CGRect::new(0.0, 0.0, item_w, sv.frame.size.height);
+            cur_x += item_w + sv.stack_spacing;
+        }
+    }
+}
+
+extern "C-unwind" fn ui_stack_add_arranged(obj: Id, _sel: Sel, sub: Id) {
+    if obj.is_null() || sub.is_null() {
+        return;
+    }
+    ui_view_add_subview(obj, _sel, sub);
+    {
+        let mut st = store().lock().unwrap();
+        let sv = ensure_view_state(&mut st, obj as usize);
+        if !sv.arranged_subviews.contains(&(sub as usize)) {
+            sv.arranged_subviews.push(sub as usize);
+        }
+    }
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_stack_remove_arranged(obj: Id, _sel: Sel, sub: Id) {
+    if obj.is_null() || sub.is_null() {
+        return;
+    }
+    {
+        let mut st = store().lock().unwrap();
+        if let Some(sv) = st.views.get_mut(&(obj as usize)) {
+            sv.arranged_subviews.retain(|&x| x != sub as usize);
+        }
+    }
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_stack_arranged_subviews(obj: Id, _sel: Sel) -> Id {
+    let subs = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.arranged_subviews.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for s in subs {
+        send(arr, "addObject:", s, 0, 0, 0);
+    }
+    arr
+}
+
+extern "C-unwind" fn ui_stack_axis(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.stack_axis).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_stack_set_axis(obj: Id, _sel: Sel, axis: isize) {
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).stack_axis = axis;
+    }
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_stack_spacing(obj: Id, _sel: Sel) -> f64 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.stack_spacing).unwrap_or(0.0)
+}
+
+extern "C-unwind" fn ui_stack_set_spacing(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).stack_spacing = fp[0];
+    }
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_stack_distribution(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.stack_distribution).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_stack_set_distribution(obj: Id, _sel: Sel, dist: isize) {
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).stack_distribution = dist;
+    }
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_stack_layout_subviews(obj: Id, _sel: Sel) {
+    layout_stack_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_gesture_init_with_target(obj: Id, _sel: Sel, target: Id, action: Sel) -> Id {
+    let mut st = store().lock().unwrap();
+    let g = st.gestures.entry(obj as usize).or_insert_with(|| UIGestureState {
+        enabled: true,
+        ..UIGestureState::default()
+    });
+    if !target.is_null() && !action.is_null() {
+        g.targets.push((target as usize, action as usize));
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_gesture_add_target(obj: Id, _sel: Sel, target: Id, action: Sel) {
+    let _ = ui_gesture_init_with_target(obj, _sel, target, action);
+}
+
+extern "C-unwind" fn ui_gesture_view(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .gestures
+        .get(&(obj as usize))
+        .map(|g| g.view as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_gesture_state(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().gestures.get(&(obj as usize)).map(|g| g.state).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_gesture_location(obj: Id, _sel: Sel, _view: Id) -> CGPoint {
+    store()
+        .lock()
+        .unwrap()
+        .gestures
+        .get(&(obj as usize))
+        .map(|g| g.location)
+        .unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+}
+
+extern "C-unwind" fn ui_gesture_is_enabled(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().gestures.get(&(obj as usize)).map(|g| g.enabled).unwrap_or(true))
+}
+
+extern "C-unwind" fn ui_gesture_set_enabled(obj: Id, _sel: Sel, enabled: usize) {
+    let mut st = store().lock().unwrap();
+    st.gestures.entry(obj as usize).or_default().enabled = enabled != 0;
+}
+
+extern "C-unwind" fn ui_view_add_gesture_recognizer(obj: Id, _sel: Sel, gr: Id) {
+    if obj.is_null() || gr.is_null() {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    let v = ensure_view_state(&mut st, obj as usize);
+    if !v.gesture_recognizers.contains(&(gr as usize)) {
+        v.gesture_recognizers.push(gr as usize);
+    }
+    let g = st.gestures.entry(gr as usize).or_insert_with(|| UIGestureState {
+        enabled: true,
+        ..UIGestureState::default()
+    });
+    g.view = obj as usize;
+}
+
+extern "C-unwind" fn ui_view_remove_gesture_recognizer(obj: Id, _sel: Sel, gr: Id) {
+    if obj.is_null() || gr.is_null() {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    if let Some(v) = st.views.get_mut(&(obj as usize)) {
+        v.gesture_recognizers.retain(|&x| x != gr as usize);
+    }
+    if let Some(g) = st.gestures.get_mut(&(gr as usize)) {
+        if g.view == obj as usize {
+            g.view = 0;
+        }
+    }
+}
+
+extern "C-unwind" fn ui_view_gesture_recognizers(obj: Id, _sel: Sel) -> Id {
+    let grs = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.gesture_recognizers.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for g in grs {
+        send(arr, "addObject:", g, 0, 0, 0);
+    }
+    arr
+}
+
+fn hit_test_recursive(st: &UIKitStore, view_ptr: usize, local_x: f64, local_y: f64) -> Option<(usize, f64, f64)> {
+    let v = st.views.get(&view_ptr)?;
+    if v.hidden || v.alpha <= 0.01 || !v.user_interaction_enabled {
+        return None;
+    }
+    if local_x < 0.0 || local_y < 0.0 || local_x > v.frame.size.width || local_y > v.frame.size.height {
+        return None;
+    }
+    // Check top-most subviews first (reverse insertion order), translating by UIScrollView contentOffset.
+    for &sub in v.subviews.iter().rev() {
+        if let Some(sv) = st.views.get(&sub) {
+            let sub_x = local_x + v.content_offset.x - sv.frame.origin.x;
+            let sub_y = local_y + v.content_offset.y - sv.frame.origin.y;
+            if let Some(hit) = hit_test_recursive(st, sub, sub_x, sub_y) {
+                return Some(hit);
+            }
+        }
+    }
+    Some((view_ptr, local_x, local_y))
+}
+
+/// Hit-tests the UIKit view hierarchy rooted at `root` at point `(x, y)` (in `root`'s local
+/// top-left coordinates), returning the deepest visible interactive `UIView` or null.
+pub fn hit_test_view(root: Id, x: f64, y: f64) -> Id {
+    if root.is_null() {
+        return std::ptr::null_mut();
+    }
+    let st = store().lock().unwrap();
+    hit_test_recursive(&st, root as usize, x, y)
+        .map(|(v, _, _)| v as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_view_hit_test(obj: Id, _sel: Sel, _event: Id) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    hit_test_view(obj, fp[0], fp[1])
+}
+
+/// Delivers a touch/pointer event at `(x, y)` in `window`'s top-left coordinates (`phase`:
+/// `0`=Began, `1`=Moved, `3`=Ended, `4`=Cancelled) into the UIKit responder chain,
+/// firing `UIControl` target-actions (`UIButton` TouchUpInside, `UISwitch` toggle + ValueChanged,
+/// `UISlider` scrub + ValueChanged) and `UITapGestureRecognizer` targets. Returns the hit view.
+pub fn dispatch_touch_point(window: Id, x: f64, y: f64, phase: isize) -> Id {
+    init_uikit_classes();
+    let hit_info = {
+        let st = store().lock().unwrap();
+        hit_test_recursive(&st, window as usize, x, y)
+    };
+    let Some((hit_ptr, local_x, local_y)) = hit_info else {
+        return std::ptr::null_mut();
+    };
+    let hit_view = hit_ptr as Id;
+    let touch = create_touch(local_x, local_y, phase, 1, hit_view, window);
+    let event = create_touch_event(&[touch], 0.0);
+    let touches_set = send(event, "allTouches", 0, 0, 0, 0);
+
+    let sel_name = match phase {
+        0 => "touchesBegan:withEvent:",
+        1 => "touchesMoved:withEvent:",
+        3 => "touchesEnded:withEvent:",
+        _ => "touchesCancelled:withEvent:",
+    };
+    send(hit_view, sel_name, touches_set as usize, event as usize, 0, 0);
+
+    // Interactive UISlider scrubbing on Began/Moved/Ended
+    if is_kind_of(hit_view, "UISlider") && (phase == 0 || phase == 1 || phase == 3) {
+        let changed = {
+            let mut st = store().lock().unwrap();
+            if let Some(v) = st.views.get_mut(&hit_ptr) {
+                let w = v.frame.size.width.max(1.0);
+                let norm = (local_x / w).clamp(0.0, 1.0);
+                v.slider_value = v.slider_min + norm * (v.slider_max - v.slider_min);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            send(hit_view, "sendActionsForControlEvents:", 1 << 12, 0, 0, 0); // UIControlEventValueChanged
+        }
+    }
+
+    if phase == 3 {
+        if is_kind_of(hit_view, "UISwitch") {
+            {
+                let mut st = store().lock().unwrap();
+                if let Some(v) = st.views.get_mut(&hit_ptr) {
+                    v.switch_on = !v.switch_on;
+                }
+            }
+            send(hit_view, "sendActionsForControlEvents:", 1 << 12, 0, 0, 0); // UIControlEventValueChanged
+        }
+        if is_kind_of(hit_view, "UIControl") {
+            send(hit_view, "sendActionsForControlEvents:", 1 << 6, 0, 0, 0); // UIControlEventTouchUpInside
+        }
+
+        // Fire UITapGestureRecognizer targets walking up the view ancestry
+        let mut cur = hit_ptr;
+        let mut to_fire: Vec<(usize, usize, usize)> = Vec::new();
+        {
+            let mut st = store().lock().unwrap();
+            let mut depth = 0;
+            while cur != 0 && depth < 64 {
+                let (grs, parent) = st
+                    .views
+                    .get(&cur)
+                    .map(|v| (v.gesture_recognizers.clone(), v.superview))
+                    .unwrap_or((Vec::new(), 0));
+                for gr in grs {
+                    if let Some(g) = st.gestures.get_mut(&gr) {
+                        if g.enabled {
+                            g.state = 3; // UIGestureRecognizerStateEnded
+                            g.location = CGPoint { x: local_x, y: local_y };
+                            for &(target, sel_ptr) in &g.targets {
+                                to_fire.push((gr, target, sel_ptr));
+                            }
+                        }
+                    }
+                }
+                cur = parent;
+                depth += 1;
+            }
+        }
+        for (gr, target, sel_ptr) in to_fire {
+            if target != 0 && sel_ptr != 0 {
+                objc_msgSend(target as Id, sel_ptr as Sel, gr, 0, 0, 0);
+            }
+        }
+    }
+
+    hit_view
 }
 
 // ---------------------------------------------------------------------------
@@ -1652,6 +2265,9 @@ pub fn init_uikit_classes() {
         let host_view_cls = register_class("OsmundUIKitHostView", "NSView");
         add_m(host_view_cls, "isFlipped", uikit_host_view_is_flipped as Imp);
         add_m(host_view_cls, "drawRect:", uikit_host_view_draw_rect as Imp);
+        add_m(host_view_cls, "mouseDown:", uikit_host_view_mouse_down as Imp);
+        add_m(host_view_cls, "mouseDragged:", uikit_host_view_mouse_dragged as Imp);
+        add_m(host_view_cls, "mouseUp:", uikit_host_view_mouse_up as Imp);
 
         let app = register_class("UIApplication", "UIResponder");
         add_cm(app, "sharedApplication", ui_app_shared as Imp);
@@ -1716,6 +2332,10 @@ pub fn init_uikit_classes() {
         add_m(view, "setNeedsLayout", ui_view_set_needs_layout as Imp);
         add_m(view, "layoutSubviews", ui_view_layout_subviews as Imp);
         add_m(view, "drawRect:", ui_view_draw_rect as Imp);
+        add_m(view, "addGestureRecognizer:", ui_view_add_gesture_recognizer as Imp);
+        add_m(view, "removeGestureRecognizer:", ui_view_remove_gesture_recognizer as Imp);
+        add_m(view, "gestureRecognizers", ui_view_gesture_recognizers as Imp);
+        add_m(view, "hitTest:withEvent:", ui_view_hit_test as Imp);
 
         let win = register_class("UIWindow", "UIView");
         add_m(win, "initWithWindowScene:", ui_view_init as Imp);
@@ -1783,10 +2403,40 @@ pub fn init_uikit_classes() {
         add_m(imgv, "image", ui_imageview_image as Imp);
         add_m(imgv, "setImage:", ui_imageview_set_image as Imp);
 
-        let _scroll = register_class("UIScrollView", "UIView");
+        let scroll = register_class("UIScrollView", "UIView");
+        add_m(scroll, "contentSize", ui_scroll_content_size as Imp);
+        add_m(scroll, "setContentSize:", ui_scroll_set_content_size as Imp);
+        add_m(scroll, "contentOffset", ui_scroll_content_offset as Imp);
+        add_m(scroll, "setContentOffset:", ui_scroll_set_content_offset as Imp);
+        add_m(scroll, "setContentOffset:animated:", ui_scroll_set_content_offset as Imp);
+        add_m(scroll, "isScrollEnabled", ui_scroll_is_enabled as Imp);
+        add_m(scroll, "setScrollEnabled:", ui_scroll_set_enabled as Imp);
+
         let _table = register_class("UITableView", "UIScrollView");
-        let _tf = register_class("UITextField", "UIControl");
-        let _stack = register_class("UIStackView", "UIView");
+
+        let tf = register_class("UITextField", "UIControl");
+        add_m(tf, "text", ui_label_text as Imp);
+        add_m(tf, "setText:", ui_label_set_text as Imp);
+        add_m(tf, "placeholder", ui_textfield_placeholder as Imp);
+        add_m(tf, "setPlaceholder:", ui_textfield_set_placeholder as Imp);
+        add_m(tf, "font", ui_label_font as Imp);
+        add_m(tf, "setFont:", ui_label_set_font as Imp);
+        add_m(tf, "textColor", ui_label_text_color as Imp);
+        add_m(tf, "setTextColor:", ui_label_set_text_color as Imp);
+        add_m(tf, "borderStyle", ui_textfield_border_style as Imp);
+        add_m(tf, "setBorderStyle:", ui_textfield_set_border_style as Imp);
+
+        let stack = register_class("UIStackView", "UIView");
+        add_m(stack, "addArrangedSubview:", ui_stack_add_arranged as Imp);
+        add_m(stack, "removeArrangedSubview:", ui_stack_remove_arranged as Imp);
+        add_m(stack, "arrangedSubviews", ui_stack_arranged_subviews as Imp);
+        add_m(stack, "axis", ui_stack_axis as Imp);
+        add_m(stack, "setAxis:", ui_stack_set_axis as Imp);
+        add_m(stack, "spacing", ui_stack_spacing as Imp);
+        add_m(stack, "setSpacing:", ui_stack_set_spacing as Imp);
+        add_m(stack, "distribution", ui_stack_distribution as Imp);
+        add_m(stack, "setDistribution:", ui_stack_set_distribution as Imp);
+        add_m(stack, "layoutSubviews", ui_stack_layout_subviews as Imp);
 
         let sw = register_class("UISwitch", "UIControl");
         add_m(sw, "isOn", ui_switch_is_on as Imp);
@@ -1795,6 +2445,10 @@ pub fn init_uikit_classes() {
         let slider = register_class("UISlider", "UIControl");
         add_m(slider, "value", ui_slider_value as Imp);
         add_m(slider, "setValue:", ui_slider_set_value as Imp);
+        add_m(slider, "minimumValue", ui_slider_min_value as Imp);
+        add_m(slider, "setMinimumValue:", ui_slider_set_min_value as Imp);
+        add_m(slider, "maximumValue", ui_slider_max_value as Imp);
+        add_m(slider, "setMaximumValue:", ui_slider_set_max_value as Imp);
 
         let color = register_class("UIColor", "NSObject");
         add_cm(color, "colorWithRed:green:blue:alpha:", ui_color_rgba as Imp);
@@ -1839,7 +2493,14 @@ pub fn init_uikit_classes() {
         add_m(ev, "allTouches", ui_event_all_touches as Imp);
         add_m(ev, "timestamp", ui_event_timestamp as Imp);
 
-        let _gr = register_class("UIGestureRecognizer", "NSObject");
+        let gr = register_class("UIGestureRecognizer", "NSObject");
+        add_m(gr, "initWithTarget:action:", ui_gesture_init_with_target as Imp);
+        add_m(gr, "addTarget:action:", ui_gesture_add_target as Imp);
+        add_m(gr, "view", ui_gesture_view as Imp);
+        add_m(gr, "state", ui_gesture_state as Imp);
+        add_m(gr, "locationInView:", ui_gesture_location as Imp);
+        add_m(gr, "isEnabled", ui_gesture_is_enabled as Imp);
+        add_m(gr, "setEnabled:", ui_gesture_set_enabled as Imp);
         let _tap = register_class("UITapGestureRecognizer", "UIGestureRecognizer");
         let _pan = register_class("UIPanGestureRecognizer", "UIGestureRecognizer");
         let _pinch = register_class("UIPinchGestureRecognizer", "UIGestureRecognizer");
@@ -2120,5 +2781,105 @@ mod tests {
         let bot_idx = (175 * 200 + 20) * 4;
         assert!(px[top_idx + 3] > 200, "expected flipped-Y UIKit view to paint in top half");
         assert_eq!(px[bot_idx + 3], 0, "expected bottom half outside UIKit rect to stay unpainted");
+    }
+
+    #[test]
+    fn uikit_interactive_controls_stack_scroll_gestures_and_rendering() {
+        static BTN_CLICKS: AtomicUsize = AtomicUsize::new(0);
+        static SW_CHANGES: AtomicUsize = AtomicUsize::new(0);
+        static SLIDER_CHANGES: AtomicUsize = AtomicUsize::new(0);
+        static TAP_GESTURES: AtomicUsize = AtomicUsize::new(0);
+
+        extern "C-unwind" fn on_btn(_self: Id, _sel: Sel, _sender: Id) {
+            BTN_CLICKS.fetch_add(1, Ordering::SeqCst);
+        }
+        extern "C-unwind" fn on_sw(_self: Id, _sel: Sel, _sender: Id) {
+            SW_CHANGES.fetch_add(1, Ordering::SeqCst);
+        }
+        extern "C-unwind" fn on_slider(_self: Id, _sel: Sel, _sender: Id) {
+            SLIDER_CHANGES.fetch_add(1, Ordering::SeqCst);
+        }
+        extern "C-unwind" fn on_tap_gr(_self: Id, _sel: Sel, _gr: Id) {
+            TAP_GESTURES.fetch_add(1, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let target_cls = register_class("OsmundInteractiveTestTarget", "NSObject");
+        add_m(target_cls, "onBtn:", on_btn as Imp);
+        add_m(target_cls, "onSw:", on_sw as Imp);
+        add_m(target_cls, "onSlider:", on_slider as Imp);
+        add_m(target_cls, "onTapGr:", on_tap_gr as Imp);
+        let target = new_instance("OsmundInteractiveTestTarget");
+
+        let win = new_instance("UIWindow");
+        set_app_msg_fp_and_rect([0.0, 0.0, 390.0, 400.0], [0.0, 0.0, 390.0, 400.0]);
+        send(win, "initWithFrame:", 0, 0, 0, 0);
+
+        // Vertical UIStackView with 3 controls: UIButton, UISwitch, UISlider
+        let stack = new_instance("UIStackView");
+        set_app_msg_fp_and_rect([20.0, 20.0, 300.0, 170.0], [20.0, 20.0, 300.0, 170.0]);
+        send(stack, "initWithFrame:", 0, 0, 0, 0);
+        send(stack, "setAxis:", 1, 0, 0, 0); // Vertical
+        set_app_msg_fp_and_rect([10.0, 0.0, 0.0, 0.0], [0.0; 4]);
+        send(stack, "setSpacing:", 0, 0, 0, 0);
+        send(win, "addSubview:", stack as usize, 0, 0, 0);
+
+        let btn = send(cls_by_name("UIButton") as Id, "buttonWithType:", 1, 0, 0, 0);
+        send(btn, "setTitle:forState:", nsstring_from_str("Go") as usize, 0, 0, 0);
+        send(btn, "addTarget:action:forControlEvents:", target as usize, intern_sel("onBtn:") as usize, 1 << 6, 0);
+        send(stack, "addArrangedSubview:", btn as usize, 0, 0, 0);
+
+        let sw = new_instance("UISwitch");
+        send(sw, "addTarget:action:forControlEvents:", target as usize, intern_sel("onSw:") as usize, 1 << 12, 0);
+        send(stack, "addArrangedSubview:", sw as usize, 0, 0, 0);
+
+        let slider = new_instance("UISlider");
+        send(slider, "addTarget:action:forControlEvents:", target as usize, intern_sel("onSlider:") as usize, 1 << 12, 0);
+        send(stack, "addArrangedSubview:", slider as usize, 0, 0, 0);
+
+        // UITextField with placeholder + UITapGestureRecognizer
+        let tf = new_instance("UITextField");
+        set_app_msg_fp_and_rect([20.0, 210.0, 300.0, 40.0], [20.0, 210.0, 300.0, 40.0]);
+        send(tf, "initWithFrame:", 0, 0, 0, 0);
+        send(tf, "setPlaceholder:", nsstring_from_str("Enter name") as usize, 0, 0, 0);
+        let tap_gr = send(
+            new_instance("UITapGestureRecognizer"),
+            "initWithTarget:action:",
+            target as usize,
+            intern_sel("onTapGr:") as usize,
+            0,
+            0,
+        );
+        send(tf, "addGestureRecognizer:", tap_gr as usize, 0, 0, 0);
+        send(win, "addSubview:", tf as usize, 0, 0, 0);
+
+        // Stack items are each (170 - 20) / 3 = 50px tall:
+        //   btn: y=20..70, sw: y=80..130, slider: y=140..190
+        assert_eq!(dispatch_touch_point(win, 50.0, 45.0, 3), btn);
+        assert_eq!(BTN_CLICKS.load(Ordering::SeqCst), 1);
+
+        assert_eq!(send(sw, "isOn", 0, 0, 0, 0) as usize, 0);
+        assert_eq!(dispatch_touch_point(win, 50.0, 105.0, 3), sw);
+        assert_eq!(send(sw, "isOn", 0, 0, 0, 0) as usize, 1);
+        assert_eq!(SW_CHANGES.load(Ordering::SeqCst), 1);
+
+        // Tap slider at midpoint (x = 20 + 150 = 170) -> value ~= 0.5
+        assert_eq!(dispatch_touch_point(win, 170.0, 165.0, 3), slider);
+        assert_eq!(SLIDER_CHANGES.load(Ordering::SeqCst), 1);
+        let slider_val = store().lock().unwrap().views.get(&(slider as usize)).unwrap().slider_value;
+        assert!((slider_val - 0.5).abs() < 0.05, "expected slider_val ~0.5, got {slider_val}");
+
+        // Tap UITextField -> triggers UITapGestureRecognizer
+        assert_eq!(dispatch_touch_point(win, 60.0, 230.0, 3), tf);
+        assert_eq!(TAP_GESTURES.load(Ordering::SeqCst), 1);
+
+        // Render full interactive tree into CGContext and verify non-zero switch/slider/textfield pixels
+        let mut ctx = CGContext::new(390, 400);
+        render_uiview_tree(win as usize, &mut ctx as *mut CGContext as Id, 0.0, 0.0);
+        let px = ctx.pixels();
+        let sw_idx = (95 * 390 + 30) * 4; // inside UISwitch (20..71, 80..111)
+        assert!(px[sw_idx + 3] > 200, "expected UISwitch to render visible pixels");
+        let tf_idx = (225 * 390 + 30) * 4; // inside UITextField (20..320, 210..250)
+        assert!(px[tf_idx + 3] > 200, "expected UITextField to render visible pixels");
     }
 }
