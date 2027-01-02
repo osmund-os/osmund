@@ -15,6 +15,9 @@ use osmund_abi_core::{
 };
 use osmund_apk_pkg::{AxmlAttrValue, AxmlNode, ResourceTable};
 
+pub mod canvas;
+pub use canvas::{Canvas, Paint, PaintStyle};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
     Vertical,
