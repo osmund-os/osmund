@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "obuntu-win-abi-macro"
+version = "0.1.0"
+
+[[package]]
 name = "obuntu-win-aot"
 version = "0.1.0"
 dependencies = [
@@ -30,6 +34,7 @@ dependencies = [
 name = "obuntu-win-audio"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-gui",
  "obuntu-win-platform",
  "obuntu-win-runtime",
@@ -39,6 +44,7 @@ dependencies = [
 name = "obuntu-win-directx"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-aot-compiler",
  "obuntu-win-gui",
  "obuntu-win-platform",
@@ -49,6 +55,7 @@ dependencies = [
 name = "obuntu-win-gui"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-ntdll",
  "obuntu-win-pe",
  "obuntu-win-platform",
@@ -59,6 +66,7 @@ dependencies = [
 name = "obuntu-win-kernel32"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-ntdll",
  "obuntu-win-platform",
  "obuntu-win-runtime",
@@ -68,6 +76,7 @@ dependencies = [
 name = "obuntu-win-media"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-platform",
  "obuntu-win-runtime",
 ]
@@ -76,6 +85,7 @@ dependencies = [
 name = "obuntu-win-ntdll"
 version = "0.1.0"
 dependencies = [
+ "obuntu-win-abi-macro",
  "obuntu-win-pe",
  "obuntu-win-platform",
  "obuntu-win-runtime",

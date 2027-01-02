@@ -406,6 +406,72 @@ fn eval_agent_tuning(state: &SystemState, out: &mut Vec<DoctorFinding>) {
     }
 }
 
+/// Diagnostic probe verifying console-level Post-Quantum Cryptography (ML-KEM & ML-DSA).
+pub struct PqcPostureProbe {
+    state: SystemState,
+}
+
+impl PqcPostureProbe {
+    pub fn new(state: SystemState) -> Self {
+        Self { state }
+    }
+}
+
+impl DoctorProbe for PqcPostureProbe {
+    fn probe_name(&self) -> &'static str {
+        "headless-pqc-posture"
+    }
+
+    fn run(&self) -> Vec<DoctorFinding> {
+        let mut out = Vec::new();
+        eval_pqc_posture(&self.state, &mut out);
+        out
+    }
+}
+
+fn eval_pqc_posture(state: &SystemState, out: &mut Vec<DoctorFinding>) {
+    if state.tls_pqc_kem.is_none() {
+        out.push(DoctorFinding {
+            code: "headless-pqc-tls-missing".into(),
+            severity: Severity::Warn,
+            summary:
+                "OpenSSL TLS 1.3 ML-KEM hybrid group (X25519MLKEM768) is not enforced in /etc/ssl/osmund-pqc.cnf"
+                    .into(),
+            auto_fixable: true,
+        });
+    }
+    if state.ssh_pqc_kem.is_none() {
+        out.push(DoctorFinding {
+            code: "headless-pqc-ssh-missing".into(),
+            severity: Severity::Critical,
+            summary:
+                "OpenSSH KexAlgorithms does not prioritize mlkem768x25519-sha256 in /etc/ssh/sshd_config.d/99-osmund-headless.conf"
+                    .into(),
+            auto_fixable: true,
+        });
+    }
+    if state.update_pqc_sig.is_none() {
+        out.push(DoctorFinding {
+            code: "headless-pqc-mldsa-unverified".into(),
+            severity: Severity::Warn,
+            summary:
+                "No verified FIPS-204/205 (ML-DSA-65/87 or SLH-DSA) signed update manifest found"
+                    .into(),
+            auto_fixable: false,
+        });
+    }
+    if !state.console_hardening_active {
+        out.push(DoctorFinding {
+            code: "headless-pqc-console-hardening-missing".into(),
+            severity: Severity::Warn,
+            summary:
+                "Console hardening profile /etc/profile.d/99-osmund-console-hardening.sh (umask 027 + PQC TLS env) is missing or incomplete"
+                    .into(),
+            auto_fixable: true,
+        });
+    }
+}
+
 impl DoctorProbe for HeadlessStaticProbe {
     fn probe_name(&self) -> &'static str {
         "headless-complete-suite"
@@ -423,6 +489,7 @@ impl DoctorProbe for HeadlessStaticProbe {
         );
         eval_system_health(&self.state, self.now_unix, &mut all);
         eval_agent_tuning(&self.state, &mut all);
+        eval_pqc_posture(&self.state, &mut all);
 
         // Invoke shared core `HeadlessDaemonProbe` only when daemons, OOM kills, or stale
         // runtime files are present (avoiding Redactor initialization on the clean fast path).
@@ -796,5 +863,32 @@ mod tests {
         let md = render_headless_doctor_markdown(&[finding], None);
         assert!(!md.contains("alice@osmund.uk"));
         assert!(!md.contains("ghp_secret999"));
+    }
+
+    #[test]
+    fn pqc_posture_probe_catches_missing_tls_ssh_mldsa_and_console_hardening() {
+        let compliant = SystemState::compliant_default("agent-pqc-ok", 260);
+        assert!(PqcPostureProbe::new(compliant).run().is_empty());
+
+        let mut degraded = SystemState::compliant_default("agent-pqc-bad", 260);
+        degraded.tls_pqc_kem = None;
+        degraded.ssh_pqc_kem = None;
+        degraded.update_pqc_sig = None;
+        degraded.console_hardening_active = false;
+
+        let findings = PqcPostureProbe::new(degraded).run();
+        assert_eq!(findings.len(), 4);
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "headless-pqc-tls-missing"));
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "headless-pqc-ssh-missing" && f.severity == Severity::Critical));
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "headless-pqc-mldsa-unverified"));
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "headless-pqc-console-hardening-missing"));
     }
 }

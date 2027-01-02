@@ -176,6 +176,20 @@ Rectangle {
                         id: details
                         width: parent.width
                         spacing: Theme.space2
+                        // What the page would send along, first: on a low screen the rest scrolls, and this must be seen
+                        Text {
+                            objectName: "assistant-card-there"
+                            readonly property string said: !sheet.card || !sheet.card.there || sheet.card.there.length === 0 ? "" : DisplaySafeArea.low ? sheet.card.there_short : sheet.card.there.join("\n")
+                            visible: said !== ""
+                            width: details.width
+                            text: said
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Theme.c.fg
+                            font.family: Theme.font
+                            font.pixelSize: Theme.text
+                            font.weight: Font.DemiBold
+                        }
                         // What is meant, with a ring around it
                         Image { visible: !!sheet.card && !!sheet.card.picture; width: parent.width; height: !visible ? 0 : DisplaySafeArea.low ? 64 : 100; fillMode: Image.PreserveAspectFit; source: visible ? "file://" + sheet.card.picture : "" }
                         Repeater {

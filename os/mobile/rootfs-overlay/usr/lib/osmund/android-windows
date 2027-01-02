@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Waits for Android's apps and gives each a window. Android's own "system" user is 1000 in its container, whose
+# users start at 1900000000, and only that user may open the door.
+bridge=/usr/local/bin/osmund-android-bridge
+door=/run/osmund-android/window
+[ -x "$bridge" ] && [ -d /run/osmund-android ] || exit 0
+exec "$bridge" serve "$door" 1900001000

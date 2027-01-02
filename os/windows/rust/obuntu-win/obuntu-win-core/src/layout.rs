@@ -1,7 +1,7 @@
 //! Hyprland-parity Tiling Layout Engine (Dwindle + Master + Floating + 9 Workspaces)
 //!
 //! Pure geometry solver compiled & verified on Linux and driven live by Win32 HWNDs
-//! in `obuntu-win-wm.exe`.
+//! in `osmund-win-wm.exe`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};

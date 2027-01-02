@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs one program with OSmund's Mesa for the phone's graphics chip. Everything else keeps the system's Mesa.
+#   with-gpu PROGRAM [ARGUMENTS]
+# SPDX-License-Identifier: MIT
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+export LD_LIBRARY_PATH="$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBGL_DRIVERS_PATH="$here/lib/dri" GBM_BACKENDS_PATH="$here/lib/gbm"
+export __EGL_VENDOR_LIBRARY_FILENAMES="$here/share/glvnd/egl_vendor.d/50_mesa.json"
+unset LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER
+exec "$@"

@@ -640,9 +640,9 @@ fn buffering_type() -> (u64, u64) {
     static T: OnceLock<(u64, u64)> = OnceLock::new();
     *T.get_or_init(|| plain_enum("7Combine10PublishersO17BufferingStrategyO", "BufferingStrategy", &[l_closure()], 2))
 }
-extern "sysv64" fn buffering_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn buffering_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: buffering_type().1 as *const c_void, state: 0 }
-}
+} }
 
 struct BufferPub {
     up: AnyPub,

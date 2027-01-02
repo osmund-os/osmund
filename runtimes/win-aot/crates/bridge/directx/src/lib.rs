@@ -11,6 +11,9 @@ pub mod d3d12;
 pub mod raster;
 pub mod shader;
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
+use crate::{d3d12, raster, shader};
 pub use d3d12::{
     D3D12CreateDevice, D3D12GetDebugInterface, D3D12SerializeRootSignature,
     D3D12SerializeVersionedRootSignature,
@@ -189,10 +192,10 @@ static ADAPTER_VTBL: DxgiAdapterVtbl = DxgiAdapterVtbl {
 };
 
 #[repr(C)]
-struct DxgiFactoryVtbl {
+pub(crate) struct DxgiFactoryVtbl {
     query_interface: extern "win64" fn(*mut DxgiFactoryObj, *const c_void, *mut *mut c_void) -> i32,
     add_ref: extern "win64" fn(*mut DxgiFactoryObj) -> u32,
-    release: extern "win64" fn(*mut DxgiFactoryObj) -> u32,
+    pub(crate) release: extern "win64" fn(*mut DxgiFactoryObj) -> u32,
     set_private_data: extern "win64" fn(*mut DxgiFactoryObj) -> i32,
     set_private_data_iface: extern "win64" fn(*mut DxgiFactoryObj) -> i32,
     get_private_data: extern "win64" fn(*mut DxgiFactoryObj) -> i32,
@@ -205,7 +208,7 @@ struct DxgiFactoryVtbl {
     enum_adapters1: extern "win64" fn(*mut DxgiFactoryObj, u32, *mut *mut c_void) -> i32,
     is_current: extern "win64" fn(*mut DxgiFactoryObj) -> i32,
     is_windowed_stereo_enabled: extern "win64" fn(*mut DxgiFactoryObj) -> i32,
-    create_swap_chain_for_hwnd: extern "win64" fn(
+    pub(crate) create_swap_chain_for_hwnd: extern "win64" fn(
         *mut DxgiFactoryObj,
         *mut c_void,
         usize,
@@ -233,8 +236,8 @@ pub struct DxgiSwapChainDesc1 {
 }
 
 #[repr(C)]
-struct DxgiFactoryObj {
-    vtbl: *const DxgiFactoryVtbl,
+pub(crate) struct DxgiFactoryObj {
+    pub(crate) vtbl: *const DxgiFactoryVtbl,
     refs: AtomicU32,
 }
 
@@ -290,13 +293,13 @@ pub struct DxgiSwapChainDesc {
 }
 
 #[repr(C)]
-struct SwapChainVtbl {
-    slots: [usize; 40],
+pub(crate) struct SwapChainVtbl {
+    pub(crate) slots: [usize; 40],
 }
 
 #[repr(C)]
 pub struct SwapChainObj {
-    vtbl: *const SwapChainVtbl,
+    pub(crate) vtbl: *const SwapChainVtbl,
     refs: AtomicU32,
     pub hwnd: usize,
     pub width: u32,
@@ -1514,3 +1517,8 @@ mod tests {
         }
     }
 }
+
+}
+pub use __win_abi_impl::*;
+#[allow(unused_imports)]
+pub(crate) use __win_abi_impl::DxgiFactoryObj;

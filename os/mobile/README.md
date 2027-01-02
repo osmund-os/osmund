@@ -30,9 +30,14 @@
 | [`docs/NATIVE-LINUX-ANDROID-SANDBOX.md`](./docs/NATIVE-LINUX-ANDROID-SANDBOX.md) | **Inverted Sandbox Blueprint:** Native Linux host + Waydroid LXC (`cgroup v2` freezer) / KVM microVM / Bubblewrap PWA, `nftables` netns isolation, `osmund-nfcd` experimental NCI passthrough & honest UK payment boundaries |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
+| [`docs/ANDROID-SANDBOX.md`](./docs/ANDROID-SANDBOX.md) | Decision on running Android apps without Waydroid: what must be AOSP, what is ours, which apps will refuse, and what the first container tests prove |
+| [`docs/ANDROID-DRIVERS.md`](./docs/ANDROID-DRIVERS.md) | Running a phone maker's own hardware services in a closed box: what is generic, what each phone needs, and which kernel to use |
 | [`docs/MODEM.md`](./docs/MODEM.md) | How calls, texts, mobile data and sound work on the Pixel 6 Pro: our own Rust services, how the modem's memory is kept safe, and how to move a phone over |
+| [`docs/BLUETOOTH.md`](./docs/BLUETOOTH.md) | Pairing, headphones and keyboards, what the kernel lacks, and how calls could go to a headset |
 | [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
+| [`docs/GPU.md`](./docs/GPU.md) | The Pixel 6 Pro's graphics chip: what Mesa and the kernel need, the tests from harmless to heavy, and what comes after |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
+| [`docs/FINGERPRINT-RAVEN.md`](./docs/FINGERPRINT-RAVEN.md) | Pixel 6 Pro under-screen fingerprint sensor: what it needs, what it would write to the phone, and the staged plan. Not run on a phone yet |
 | [`docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md`](./docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md) | Cryptographic reality of Play Integrity, Titan M2 `avb_custom_key`, UK banks, Curve Pay, Garmin Pay, Fidesmo, Linux `neard`/`libnfc`, and sandboxed NFC limits |
 
 ---
@@ -99,6 +104,8 @@ Apps pick text their own way. Firefox and web apps have handles and a menu, whic
 
 `crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md). The OSmund AI app, with threads on the phone and on your computer, is in the same program: [`docs/AI-APP.md`](./docs/AI-APP.md).
 
+`crates/osmund-notify` takes notifications from apps and from the phone itself, and says what the shell may show where: [`docs/NOTIFICATIONS.md`](./docs/NOTIFICATIONS.md).
+
 `crates/osmund-speech` turns speech into words on the phone, with our own engine and nothing sent. The model, its licence, how many mistakes it makes, and voice typing: [`docs/SPEECH.md`](./docs/SPEECH.md).
 
 ```bash
@@ -110,9 +117,27 @@ os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
 
 It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
 
+## Battery
+
+`crates/osmund-battery` counts what uses the processor, app by app, and slows the larger cores while the screen is dark. `phone-apps` freezes apps that are out of sight. What was found, what it saves, the settings, and how to try real sleep: [`docs/BATTERY.md`](./docs/BATTERY.md).
+
+```bash
+RUSTFLAGS="-C linker=rust-lld" \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-battery --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-battery
+python3 os/mobile/tests/test-phone-freeze.py
+node os/mobile/tests/test-phone-dark.mjs <osmund-shell>
+```
+
+It goes to `/usr/local/bin/osmund-battery` (`build-osmund-mobile-os.sh --battery-bin`). `osmund-battery-use.service` runs it, and `/usr/lib/osmund/battery-use` answers Settings.
+
 ## Files
 
 `crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).
+
+## The everyday apps
+
+`crates/osmund-everyday` is behind Calculator, Notes, Calendar and Weather; Photos uses `osmund-files`. What each keeps and where, what they don't do, and why a new page of ours is made only when it is opened: [`docs/EVERYDAY.md`](./docs/EVERYDAY.md). Where weather may come from: [`docs/WEATHER.md`](./docs/WEATHER.md).
 
 ## Quick Verification
 

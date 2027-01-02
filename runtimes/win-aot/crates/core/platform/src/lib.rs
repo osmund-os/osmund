@@ -1,36 +1,85 @@
-//! Universal OS Platform Adapter traits + aggressive Obuntu Linux implementation
-//! (arch_prctl GS TEB, strict W^X mmap/mprotect, Wayland wire client, FreeType/Fontconfig,
-//! Vulkan 1.3, PipeWire, NVDEC/VA-API, OpenSSL 3, libsecret, D-Bus). Zero third-party crates.
+//! Universal OS Platform Adapter traits + aggressive cross-platform implementations:
+//! - OSmund Linux (x86_64 & Mobile ARM64): `arch_prctl` GS TEB / `x18` TEB slot, strict W^X `mmap`/`mprotect`,
+//!   `osmund-wm` / Hyprland Wayland wire client + `wp_viewporter`, FreeType/Fontconfig, Vulkan 1.3,
+//!   PipeWire, NVDEC/VA-API, OpenSSL 3, libsecret, D-Bus.
+//! - OSmund Windows: native `VirtualAlloc`/`VirtualProtect`, `LoadLibraryA`/`GetProcAddress`,
+//!   `QueryPerformanceCounter`, direct Win32/DXGI host pass-through.
+//! Zero third-party crates, zero `dyn` dispatch.
 
 pub mod abi_core_bridge;
+#[cfg(target_os = "linux")]
 pub mod linux_audio;
+#[cfg(target_os = "linux")]
 pub mod linux_exec;
+#[cfg(target_os = "linux")]
 pub mod linux_media;
+#[cfg(target_os = "linux")]
 pub mod linux_security;
 pub mod linux_vulkan;
+#[cfg(target_os = "linux")]
 pub mod linux_wayland;
+#[cfg(target_os = "windows")]
+pub mod win_host;
 
 pub use osmund_abi_core;
 
+#[cfg(target_os = "linux")]
+pub use linux_audio as host_audio;
+#[cfg(target_os = "windows")]
+pub use win_host::win_audio as host_audio;
+
+#[cfg(target_os = "linux")]
+pub use linux_security as host_security;
+#[cfg(target_os = "windows")]
+pub use win_host::win_security as host_security;
+
+#[cfg(target_os = "linux")]
+pub use linux_wayland as host_window;
+#[cfg(target_os = "windows")]
+pub use win_host::win_window as host_window;
+
+pub use linux_vulkan as host_vulkan;
+
+#[cfg(target_os = "windows")]
+pub use win_host::DynLib;
+
+#[cfg(target_os = "linux")]
+pub type HostPlatform = linux_exec::LinuxPlatform;
+#[cfg(target_os = "linux")]
+pub const HOST_PLATFORM: HostPlatform = linux_exec::LinuxPlatform;
+
+#[cfg(target_os = "windows")]
+pub type HostPlatform = win_host::WindowsHostPlatform;
+#[cfg(target_os = "windows")]
+pub const HOST_PLATFORM: HostPlatform = win_host::WindowsHostPlatform;
+
+#[cfg(unix)]
 use std::ffi::{c_char, c_void, CString};
 
 /// Shared dynamic library loader handle (zero external crates).
+#[cfg(unix)]
 pub struct DynLib {
     handle: *mut c_void,
 }
 
+#[cfg(unix)]
 unsafe impl Send for DynLib {}
+#[cfg(unix)]
 unsafe impl Sync for DynLib {}
 
+#[cfg(unix)]
 extern "C" {
     fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlclose(handle: *mut c_void) -> i32;
 }
 
+#[cfg(unix)]
 const RTLD_NOW: i32 = 2;
+#[cfg(unix)]
 const RTLD_LOCAL: i32 = 0;
 
+#[cfg(unix)]
 impl DynLib {
     pub fn open(names: &[&str]) -> Option<Self> {
         for name in names {
@@ -50,6 +99,7 @@ impl DynLib {
     }
 }
 
+#[cfg(unix)]
 impl Drop for DynLib {
     fn drop(&mut self) {
         if !self.handle.is_null() {
@@ -110,33 +160,61 @@ pub struct HostCapabilities {
 }
 
 pub fn probe_host() -> HostCapabilities {
-    let gs_ok = linux_exec::probe_arch_prctl_gs();
-    let wl = linux_wayland::probe_wayland();
-    let vk = linux_vulkan::probe_vulkan();
-    let pw = linux_audio::probe_pipewire();
-    let med = linux_media::probe_media();
-    let sec = linux_security::probe_security();
-    HostCapabilities {
-        os_name: "OSmund Linux".to_string(),
-        arch: std::env::consts::ARCH.to_string(),
-        cpu_count: linux_exec::LinuxPlatform.cpu_count(),
-        gs_teb_supported: gs_ok,
-        wayland_display: wl.display_name,
-        has_wayland_socket: wl.socket_reachable,
-        has_freetype: wl.has_freetype,
-        has_fontconfig: wl.has_fontconfig,
-        has_vulkan: vk.available,
-        vulkan_devices: vk.device_names,
-        has_pipewire: pw.available,
-        has_nvdec: med.has_nvdec,
-        has_vaapi: med.has_vaapi,
-        has_openssl3: sec.has_openssl3,
-        has_libsecret: sec.has_libsecret,
-        has_dbus: sec.has_dbus,
+    #[cfg(target_os = "linux")]
+    {
+        let gs_ok = linux_exec::probe_arch_prctl_gs();
+        let wl = linux_wayland::probe_wayland();
+        let vk = linux_vulkan::probe_vulkan();
+        let pw = linux_audio::probe_pipewire();
+        let med = linux_media::probe_media();
+        let sec = linux_security::probe_security();
+        HostCapabilities {
+            os_name: if cfg!(target_arch = "aarch64") {
+                "OSmund Mobile Linux (ARM64)".to_string()
+            } else {
+                "OSmund Linux".to_string()
+            },
+            arch: std::env::consts::ARCH.to_string(),
+            cpu_count: linux_exec::LinuxPlatform.cpu_count(),
+            gs_teb_supported: gs_ok,
+            wayland_display: wl.display_name,
+            has_wayland_socket: wl.socket_reachable,
+            has_freetype: wl.has_freetype,
+            has_fontconfig: wl.has_fontconfig,
+            has_vulkan: vk.available,
+            vulkan_devices: vk.device_names,
+            has_pipewire: pw.available,
+            has_nvdec: med.has_nvdec,
+            has_vaapi: med.has_vaapi,
+            has_openssl3: sec.has_openssl3,
+            has_libsecret: sec.has_libsecret,
+            has_dbus: sec.has_dbus,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        HostCapabilities {
+            os_name: "OSmund Windows".to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+            cpu_count: win_host::WindowsHostPlatform.cpu_count(),
+            gs_teb_supported: true,
+            wayland_display: None,
+            has_wayland_socket: false,
+            has_freetype: false,
+            has_fontconfig: false,
+            has_vulkan: DynLib::open(&["vulkan-1.dll"]).is_some(),
+            vulkan_devices: Vec::new(),
+            has_pipewire: false,
+            has_nvdec: false,
+            has_vaapi: false,
+            has_openssl3: false,
+            has_libsecret: false,
+            has_dbus: false,
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod tests {
     use super::*;
 

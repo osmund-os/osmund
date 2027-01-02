@@ -16,9 +16,13 @@ fonts-inter
 fonts-noto-color-emoji
 tailscale
 firefox
+libavcodec-extra
 dbus-daemon
 pipewire
 pipewire-pulse
+libspa-0.2-bluetooth
+bluez
+rfkill
 wireplumber
 alsa-utils
 alsa-ucm-conf

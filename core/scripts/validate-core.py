@@ -310,8 +310,15 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
     ce = json.loads((CORE_ROOT / "security" / "ce-plus" / "controls-v3.3.1.json").read_text(encoding="utf-8"))
     if ce.get("standard") != "Cyber Essentials Plus v3.3.1":
         errors.append("controls-v3.3.1.json standard mismatch")
-    if len(ce.get("controls", [])) != 5:
-        errors.append("controls-v3.3.1.json must define 5 controls")
+    ce_controls = ce.get("controls", [])
+    expected_ce_ids = ("ce-firewall", "ce-encryption", "ce-updates", "ce-telemetry", "ce-isolation", "ce-pqc")
+    actual_ce_ids = tuple(c.get("id") for c in ce_controls)
+    if actual_ce_ids != expected_ce_ids:
+        errors.append(f"controls-v3.3.1.json controls mismatch: expected {expected_ce_ids}, got {actual_ce_ids}")
+    for ctrl in ce_controls:
+        for plat in ("linux", "windows", "mobile", "headless"):
+            if not isinstance(ctrl.get(plat), str) or not ctrl[plat].strip():
+                errors.append(f"controls-v3.3.1.json control '{ctrl.get('id')}' missing '{plat}' mapping")
 
     cli = json.loads((CORE_ROOT / "cli-spec" / "commands.json").read_text(encoding="utf-8"))
     if cli.get("cli") != "osmund":
@@ -348,9 +355,17 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
             errors.append(f"core/layouts/{lid}.json invalid window_layout: {spec.get('window_layout')!r}")
         if spec.get("titlebar_buttons") not in valid_tb:
             errors.append(f"core/layouts/{lid}.json invalid titlebar_buttons: {spec.get('titlebar_buttons')!r}")
-        if "flea_layout" in spec and spec["flea_layout"] is not None:
-            if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
-                errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
+        expected_flea = {
+            "osmund": "osmund",
+            "windows-11": "explorer",
+            "macos": "finder",
+            "omarchy": "commander",
+            "ubuntu": "files",
+        }[lid]
+        if spec.get("flea_layout") != expected_flea:
+            errors.append(
+                f"core/layouts/{lid}.json flea_layout mismatch: expected {expected_flea!r}, got {spec.get('flea_layout')!r}"
+            )
         expected_pkg = {
             "osmund": None,
             "windows-11": "osmund-layout-windows",

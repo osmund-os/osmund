@@ -34,7 +34,7 @@ Item {
 
     objectName: "home-" + tile.item.kind + "-" + (tile.item.id || tile.item.key)
     Accessible.role: Accessible.Button
-    Accessible.name: tile.title + (tile.badge > 0 ? ", " + tile.badge + " new" : "")
+    Accessible.name: tile.title + (tile.badge > 0 ? ", " + tile.badge + " new" : tile.badge < 0 ? ", new" : "")
     Accessible.description: tile.moving ? "Moving. Arrow keys move it, Enter puts it down" : tile.item.kind === "folder" ? "Folder with " + tile.item.apps.length + " apps" : ""
     Accessible.focusable: true
     Accessible.onPressAction: tile.home.open(tile.item)
@@ -89,6 +89,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             text: tile.title
+            textFormat: Text.PlainText
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.textSm

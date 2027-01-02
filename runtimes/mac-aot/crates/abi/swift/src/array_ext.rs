@@ -510,13 +510,13 @@ pub fn contiguous_array_desc() -> *const c_void {
     }) as *const c_void
 }
 
-extern "sysv64" fn ma_contiguous_array(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_contiguous_array(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return ma_array(req, elem);
     }
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), contiguous_array_desc())
-}
+} }
 
 pub fn array_slice_desc() -> *const c_void {
     static D: OnceLock<usize> = OnceLock::new();
@@ -527,13 +527,13 @@ pub fn array_slice_desc() -> *const c_void {
     }) as *const c_void
 }
 
-extern "sysv64" fn ma_array_slice(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_array_slice(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return ma_array(req, elem);
     }
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), array_slice_desc())
-}
+} }
 
 extern "C" fn body_slice_start_index(f: &mut SwiftFrame) {
     f.ret1(f.arg(2));

@@ -162,12 +162,12 @@ pub fn proto_stdlib_types() -> &'static ProtoStdlibTypes {
     })
 }
 
-pub extern "sysv64" fn ma_default_interp(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_default_interp(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: proto_stdlib_types().t_default_interp.meta,
         state: 0,
     }
-}
+} }
 
 
 // --- Protocol Dispatch Thunks (*Tj) ---
@@ -176,7 +176,7 @@ pub extern "sysv64" fn ma_default_interp(_req: usize) -> MetadataResponse {
 // r13 = self, rdi = type_meta, rsi = witness_table
 extern "C" fn body_csc_desc_thunk(f: &mut SwiftFrame) {
     let (ty, wt) = (f.arg(0), f.arg(1));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_csc_desc_thunk);
         if let Some(imp) = witness_slot(wt, 8, self_entry) {
@@ -194,7 +194,7 @@ extern "C" fn body_csc_desc_thunk(f: &mut SwiftFrame) {
 // CustomDebugStringConvertible.debugDescription (`_$ss28CustomDebugStringConvertibleP16debugDescriptionSSvgTj`)
 extern "C" fn body_cdsc_desc_thunk(f: &mut SwiftFrame) {
     let (ty, wt) = (f.arg(0), f.arg(1));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_cdsc_desc_thunk);
         if let Some(imp) = witness_slot(wt, 8, self_entry) {
@@ -219,7 +219,7 @@ extern "C" fn body_cdsc_desc_thunk(f: &mut SwiftFrame) {
 // Error protocol thunks (`_domain`, `_code`, `_userInfo`, `_getEmbeddedNSError`, `localizedDescription`)
 extern "C" fn body_error_domain(f: &mut SwiftFrame) {
     let (ty, wt) = (f.arg(0), f.arg(1));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_err_domain_thunk);
         if let Some(imp) = witness_slot(wt, 8, self_entry) {
@@ -243,7 +243,7 @@ extern "C" fn body_error_domain(f: &mut SwiftFrame) {
 
 extern "C" fn body_error_code(f: &mut SwiftFrame) {
     let (ty, wt) = (f.arg(0), f.arg(1));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_err_code_thunk);
         if let Some(imp) = witness_slot(wt, 16, self_entry) {
@@ -324,7 +324,7 @@ extern "C" fn body_error_nil_obj(f: &mut SwiftFrame) {
 
 extern "C" fn body_localized_error_desc(f: &mut SwiftFrame) {
     let (ty, wt) = (f.arg(0), f.arg(1));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_loc_err_desc_thunk);
         if let Some(imp) = witness_slot(wt, 16, self_entry) {
@@ -369,7 +369,7 @@ extern "C" fn body_interp_append_any(f: &mut SwiftFrame) {
     let csc_wt = f.arg(2);
     let mut cur = unsafe { *(f.self_ as *const SwiftString) }.to_utf8_string();
     let piece = {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             if let Some(imp) = witness_slot(csc_wt, 8, crate::swift_entry_addr!(obuntu_aot_csc_desc_thunk)) {
                 let (r0, r1, _) = crate::swiftcc::call_swift_thunk(imp, val_ptr, 0, ty, csc_wt, 0, 0);
@@ -378,7 +378,7 @@ extern "C" fn body_interp_append_any(f: &mut SwiftFrame) {
                 describe_value(val_ptr, ty, false)
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             let _ = csc_wt;
             describe_value(val_ptr, ty, false)
@@ -480,7 +480,7 @@ extern "C" fn body_coll_desc(f: &mut SwiftFrame) {
 
 extern "C" fn body_lossless_init_thunk(f: &mut SwiftFrame) {
     let (w0, w1, ty, wt) = (f.arg(0), f.arg(1), f.arg(2), f.arg(3));
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let self_entry = crate::swift_entry_addr!(obuntu_aot_lossless_init_thunk);
         if let Some(imp) = witness_slot(wt, 16, self_entry) {
@@ -498,53 +498,53 @@ extern "C" fn body_assertion_failure(_f: &mut SwiftFrame) {
 
 // --- x86_64 `swiftcc` Assembly Entries ---
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_csc_desc_thunk, body_csc_desc_thunk);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cdsc_desc_thunk, body_cdsc_desc_thunk);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_err_domain_thunk, body_error_domain);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_err_code_thunk, body_error_code);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_err_default_domain, body_error_default_domain);
 crate::swift_entry!(obuntu_aot_err_default_code, body_error_default_code);
 crate::swift_entry!(obuntu_aot_err_nil_obj, body_error_nil_obj);
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_loc_err_desc_thunk, body_localized_error_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_interp_init, body_interp_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_interp_append_str, body_interp_append_str);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_interp_append_any, body_interp_append_any);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_from_interp, body_string_from_interp);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_describing, body_string_describing);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_reflecting, body_string_reflecting);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_guts_grow, body_string_guts_grow);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_guts_copy_utf8, body_string_guts_copy_utf8);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_cmp_internal, body_string_compare_internal);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_double_desc, body_double_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_float_desc, body_float_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_static_str_desc, body_static_string_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coll_desc, body_coll_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_lossless_init_thunk, body_lossless_init_thunk);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_assertion_failure, body_assertion_failure);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn shared_witness_tables() -> &'static [usize; 4] {
     static WTS: OnceLock<[usize; 4]> = OnceLock::new();
     WTS.get_or_init(|| {
@@ -563,11 +563,11 @@ fn shared_witness_tables() -> &'static [usize; 4] {
 
 /// Witness table for `any Error: Swift.Error` self-conformance (and standard `Error` boxes).
 pub fn error_existential_witness_table() -> usize {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         shared_witness_tables()[3]
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {
         0
     }
@@ -585,7 +585,7 @@ pub fn register_protocol_thunk_symbols(syms: &mut HashMap<&'static str, usize>) 
 
     // Witness tables of conformances whose witnesses work for any type: they read the type
     // they are passed, or are the same function for each.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let &[text_output, description, lossless, error] = shared_witness_tables();
         syms.insert("_$ss26DefaultStringInterpolationVs16TextOutputStreamsWP", text_output);
@@ -718,7 +718,7 @@ pub fn register_protocol_thunk_symbols(syms: &mut HashMap<&'static str, usize>) 
         syms.insert(sym, addr);
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         static CONFORMANCES_REGISTERED: OnceLock<()> = OnceLock::new();
         CONFORMANCES_REGISTERED.get_or_init(|| {
@@ -726,7 +726,7 @@ pub fn register_protocol_thunk_symbols(syms: &mut HashMap<&'static str, usize>) 
         });
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let entries: &[(&'static str, usize)] = &[
         // CustomStringConvertible & CustomDebugStringConvertible
         ("_$ss23CustomStringConvertibleP11descriptionSSvgTj", crate::swift_entry_addr!(obuntu_aot_csc_desc_thunk)),
@@ -773,7 +773,7 @@ pub fn register_protocol_thunk_symbols(syms: &mut HashMap<&'static str, usize>) 
         ("_$ss17_assertionFailure__5flagss5NeverOs12StaticStringV_SSs6UInt32VtF", crate::swift_entry_addr!(obuntu_aot_assertion_failure)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let entries: &[(&'static str, usize)] = &[];
 
     for &(k, v) in entries {
@@ -781,7 +781,7 @@ pub fn register_protocol_thunk_symbols(syms: &mut HashMap<&'static str, usize>) 
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn shared_protocol_conformance_lookup(ty: usize, proto: usize) -> Option<usize> {
     let &[_, description, lossless, error] = shared_witness_tables();
     let ty_ptr = ty as *const c_void;

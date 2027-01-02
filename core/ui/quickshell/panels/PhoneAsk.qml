@@ -7,6 +7,7 @@ Item {
     id: line
     property string helper: ""
     property var queue: []
+    property int patience: 0           // after so many seconds without an answer it counts as none. 0 waits
     readonly property bool busy: line.queue.length > 0
 
     // `done` gets the reply: { ok: true, ... } or { ok: false, error: "words to show" }, and the request again.
@@ -26,6 +27,7 @@ Item {
         proc.running = false;
     }
 
+    Timer { interval: line.patience * 1000; running: line.patience > 0 && proc.running; onTriggered: proc.running = false }
     Process {
         id: proc
         property string stdinText: ""

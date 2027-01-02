@@ -68,6 +68,7 @@ pub struct Service {
     shown: Mutex<Shown>,
     changed: Condvar,
     finish: AtomicBool,
+    aloud: crate::aloud::Aloud,
     pub(crate) ai: crate::threads::Hub,
 }
 
@@ -132,6 +133,7 @@ impl Service {
             shown: Mutex::new(shown),
             changed: Condvar::new(),
             finish: AtomicBool::new(false),
+            aloud: crate::aloud::Aloud::default(),
         })
     }
 
@@ -148,7 +150,7 @@ impl Service {
             "phase": s.phase, "words": s.words, "answer": s.answer, "sign": s.sign, "problem": s.problem,
             "working": s.working, "away": s.away, "level": (s.level * 100.0).round() / 100.0,
             "card": s.card.as_ref().map(|(id, c, _)| { let mut v = c.picture(); v["id"] = json!(id); v }),
-            "settings": s.settings, "engines": ears::engines(&self.p),
+            "settings": s.settings, "engines": ears::engines(&self.p), "voices": crate::aloud::voices(&self.p),
             "key": store::key(&self.p).is_some(), "claude": mind::claude(&self.p).is_some(),
             "thread": s.thread, "ai": self.ai.brief(),
             "models": MODELS.iter().map(|m| json!({"id": m.0, "name": m.1})).collect::<Vec<_>>(),
@@ -184,6 +186,7 @@ impl Service {
     /// Ends whatever is going on: the microphone, an AI's answer, a card, a program.
     fn stop(&self, words: &str) {
         self.stops.stop();
+        self.aloud.hush();
         let mut s = self.lock();
         let was = s.phase;
         s.card = None;
@@ -208,6 +211,7 @@ impl Service {
 
     fn begin_as(&self, phase: &'static str, words: &str, thread: bool) -> Work {
         self.stops.stop();
+        self.aloud.hush();
         let mut s = self.lock();
         let work = self.stops.begin();
         *s = Shown {
@@ -229,6 +233,8 @@ impl Service {
             Ok(e) => (e.words, e.away, false),
             Err(Problem(p)) => (p, false, true),
         };
+        let at = self.aloud.now();
+        let said = (!work.stopped() && !self.lock().thread).then(|| words.clone());
         if !work.stopped() {
             note(&self.p, if problem { "problem" } else { "said" }, &words);
         }
@@ -242,6 +248,10 @@ impl Service {
             s.sign.clear();
             s.level = 0.0;
         });
+        // The request is over, and this thread has nothing else to do
+        if let Some(words) = said {
+            self.aloud.say(&self.p, &self.settings(), &words, at);
+        }
     }
 
     // ---- Asking
@@ -633,6 +643,8 @@ impl Service {
             "listen" => self.listen()?,
             "listen-end" => self.finish.store(true, Ordering::SeqCst),
             "stop" => self.stop(STOPPED),
+            // A button, or the keyboard is about to listen
+            "hush" => self.aloud.hush(),
             "confirm" => self.confirm(q["id"].as_u64().unwrap_or(0), q["yes"] == true)?,
             // The sheet was put away: nothing of the last request stays on show
             "close" => {

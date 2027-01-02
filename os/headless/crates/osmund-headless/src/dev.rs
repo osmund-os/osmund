@@ -33,6 +33,7 @@ const INSIDE_SOCKET: &str = "/run/osmund/proxy.sock";
 /// A second way out, for one thing only: what [`ThreadBox::relay`] does with it.
 pub const INSIDE_RELAY_PORT: u16 = 3129;
 const INSIDE_RELAY: &str = "/run/osmund/relay.sock";
+const INSIDE_DESKTOP_MCP_SOCK: &str = "/run/osmund/osmund-desktop-mcp.sock";
 const INSIDE_SELF: &str = "/run/osmund/osmund-headless";
 const INSIDE_HOME: &str = "/home/dev";
 const INSIDE_PATH: &str = "/run/osmund/tools:/usr/local/bin:/usr/bin:/bin:/home/dev/.local/bin";
@@ -79,22 +80,24 @@ pub struct DevOptions {
     pub folder: PathBuf,
     pub sites: Vec<String>,
     pub offline: bool,
+    pub desktop: bool,
     pub memory_mb: u64,
     pub command: Vec<String>,
 }
 
-pub const USAGE: &str = "usage: osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [--memory-mb <n>] [-- <command>...]
+pub const USAGE: &str = "usage: osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [--desktop] [--memory-mb <n>] [-- <command>...]
   Opens a shell, or runs the command, with the folder as the only place it can change.
   --allow   one more site (docs.rs or *.example.com) besides the usual code, package and AI sites
   --only    only these sites
   --offline no sites at all
+  --desktop isolated headless agent desktop (virtual Wayland + zero-display GPUI, zero host display access)
 A folder called share, shared, unshare, join or serve is written ./share.
 From another device: dev share, shared, unshare, join";
 
 /// Reads the words after `dev`.
 pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
-    let (mut folder, mut allow, mut only, mut offline, mut memory_mb, mut command) =
-        (None, Vec::new(), Vec::new(), false, 8192, Vec::new());
+    let (mut folder, mut allow, mut only, mut offline, mut desktop, mut memory_mb, mut command) =
+        (None, Vec::new(), Vec::new(), false, false, 8192, Vec::new());
     let mut it = words.iter();
     while let Some(w) = it.next() {
         let mut value = || {
@@ -106,6 +109,7 @@ pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
             "--allow" => allow.push(site(&value()?)?),
             "--only" => only.push(site(&value()?)?),
             "--offline" => offline = true,
+            "--desktop" => desktop = true,
             "--memory-mb" => {
                 memory_mb = value()?
                     .parse()
@@ -144,6 +148,7 @@ pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
         folder: folder.ok_or(USAGE)?,
         sites,
         offline,
+        desktop,
         memory_mb,
         command,
     })
@@ -466,7 +471,39 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
         ("LANG", "C.UTF-8".into()),
         ("TERM", "xterm-256color".into()),
         ("OSMUND_SANDBOX", "dev".into()),
+        ("OS_TELEMETRY", "0".into()),
+        (
+            "OSMUND_PQC_TLS_GROUPS",
+            format!(
+                "{}:SecP256r1MLKEM768:X25519:P-256",
+                osmund_core::PqcKemAlgorithm::MlKem768X25519.tls_group_name()
+            ),
+        ),
+        ("OSMUND_PQC_TLS_MIN", "TLSv1.3".into()),
+        (
+            "OSMUND_PQC_SSH_KEX",
+            format!(
+                "{},sntrup761x25519-sha512@openssh.com",
+                osmund_core::PqcKemAlgorithm::MlKem768X25519.ssh_kex_name()
+            ),
+        ),
     ]);
+    if Path::new("/etc/ssl/osmund-pqc.cnf").exists() {
+        set.push(("OPENSSL_CONF", "/etc/ssl/osmund-pqc.cnf".into()));
+    }
+    if o.desktop {
+        set.extend([
+            ("OSMUND_AGENT_DESKTOP", "1".into()),
+            ("OSMUND_DOCKER_FREE", "1".into()),
+            ("WLR_BACKENDS", "headless".into()),
+            ("WLR_LIBINPUT_NO_DEVICES", "1".into()),
+            ("WAYLAND_DISPLAY", "wayland-osmund-dev".into()),
+            ("XDG_RUNTIME_DIR", "/run/osmund".into()),
+            ("OSMUND_DESKTOP_MCP_SOCK", INSIDE_DESKTOP_MCP_SOCK.into()),
+            ("OSMUND_GPUI_HEADLESS", "1".into()),
+            ("OSMUND_GPUI_BACKEND", "zero-display".into()),
+        ]);
+    }
     if !o.offline {
         add(&[&"--ro-bind", &p.run.join("proxy.sock"), &INSIDE_SOCKET]);
         let proxy = format!("http://127.0.0.1:{INSIDE_PORT}");
@@ -494,6 +531,9 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     add(&[&"--", &INSIDE_SELF, &"dev-inside"]);
     if o.offline {
         add(&[&"--offline"]);
+    }
+    if o.desktop {
+        add(&[&"--desktop"]);
     }
     add(&[&"--"]);
     a.extend(o.command.iter().map(OsString::from));
@@ -529,11 +569,59 @@ pub fn run_inside(words: &[String]) -> Result<ExitCode, String> {
     if Path::new(INSIDE_RELAY).exists() {
         carry(INSIDE_RELAY_PORT, INSIDE_RELAY)?;
     }
+    if words[..split].iter().any(|w| w == "--desktop") {
+        spawn_desktop_semantic_mcp(Path::new(INSIDE_DESKTOP_MCP_SOCK))?;
+    }
     let done = Command::new(first)
         .args(&command[1..])
         .status()
         .map_err(|e| format!("{first}: {e}"))?;
     Ok(code_of(done))
+}
+
+/// Spawns a live, zero-vision `osmund-ui` Semantic MCP JSON-RPC 2.0 server inside the
+/// Bubblewrap agent desktop at `/run/osmund/osmund-desktop-mcp.sock` (mode `0600`).
+/// Binds synchronously before returning so the socket is ready before the child command starts.
+fn spawn_desktop_semantic_mcp(socket_path: &Path) -> Result<(), String> {
+    use std::io::BufReader;
+    use std::os::unix::net::UnixListener;
+
+    if let Some(parent) = socket_path.parent() {
+        private_dir(parent)?;
+    }
+    if socket_path.exists() {
+        let _ = fs::remove_file(socket_path);
+    }
+
+    let policy = osmund_mcp::SafetyPolicy::default()
+        .with_grace_ms(0)
+        .with_idle_rearm_secs(3600);
+    let provider = crate::semantic::new_system_semantic_provider("dev-desktop", policy)?;
+    provider.arm_at(osmund_mcp::semantic::system_unix_secs());
+    let server =
+        osmund_mcp::McpJsonRpcServer::new(provider).with_server_version(env!("CARGO_PKG_VERSION"));
+
+    let listener = UnixListener::bind(socket_path).map_err(|e| {
+        format!(
+            "failed to bind desktop MCP socket {}: {e}",
+            socket_path.display()
+        )
+    })?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+        format!(
+            "failed to chmod 0600 on desktop MCP socket {}: {e}",
+            socket_path.display()
+        )
+    })?;
+
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Ok(reader_stream) = stream.try_clone() {
+                let _ = server.serve_stdio(BufReader::new(reader_stream), stream);
+            }
+        }
+    });
+    Ok(())
 }
 
 fn code_of(s: std::process::ExitStatus) -> ExitCode {
@@ -669,6 +757,7 @@ pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
         folder: project.clone(),
         sites: t.sites,
         offline: t.offline,
+        desktop: false,
         memory_mb: 8192,
         command: t.command,
     };
@@ -946,6 +1035,7 @@ mod tests {
             folder: project.clone(),
             sites: Vec::new(),
             offline: true,
+            desktop: false,
             memory_mb: 1024,
             command: vec!["claude".into()],
         };
@@ -1041,6 +1131,7 @@ mod tests {
             folder: project.clone(),
             sites: Vec::new(),
             offline: true,
+            desktop: false,
             memory_mb: 1024,
             command: vec!["true".into()],
         };
@@ -1075,5 +1166,17 @@ mod tests {
         );
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parse_options_supports_desktop_flag_for_agent_desktop() {
+        let args: Vec<String> = vec!["./proj", "--desktop", "--offline", "--", "bash"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let opts = parse_options(&args).unwrap();
+        assert!(opts.desktop);
+        assert!(opts.offline);
+        assert_eq!(opts.command, vec!["bash"]);
     }
 }

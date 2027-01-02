@@ -20,6 +20,7 @@ struct World {
     panel: String,
     page: String,
     busy: String,
+    listens: bool,
     nodes: Vec<Value>,
     /// What the shell was asked to do
     did: Vec<String>,
@@ -46,7 +47,7 @@ fn shell(world: &Arc<Mutex<World>>, line: &str) -> String {
     let part: Vec<&str> = line.trim_end().split('\t').collect();
     match part[..] {
         ["CALL", "assistant", "whereabouts"] => {
-            json!({"locked": w.locked, "panel": w.panel, "page": w.page, "app": 0, "app_name": "", "busy": w.busy, "sheet": false}).to_string()
+            json!({"locked": w.locked, "panel": w.panel, "page": w.page, "app": 0, "app_name": "", "busy": w.busy, "listens": w.listens, "sheet": false}).to_string()
         }
         ["CALL", "assistant", "apps"] => json!([{"id": "camera", "name": "Camera"}, {"id": "zen", "name": "Zen Browser"}]).to_string(),
         ["AI_STATUS"] => r#"{"enabled":false}"#.into(),
@@ -221,6 +222,7 @@ impl Phone {
             .env("HOME", root.join("home"))
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("OSMUND_HELPERS", root.join("lib"))
+            .env("OSMUND_TOUCHED", root.join("touched"))
             .env("OSMUND_LEDS", root.join("leds"))
             .env("OSMUND_PRIVACY_STATE_DIR", root.join("privacy"))
             .env("OSMUND_ASSISTANT_API", format!("http://127.0.0.1:{port}"));
@@ -791,4 +793,103 @@ fn listening_from_the_press_to_the_words() {
     .unwrap();
     p.ask(&json!({"cmd": "listen"}));
     assert!(p.done().contains("switched off"));
+}
+
+#[test]
+fn answers_are_said_only_when_nobody_is_disturbed() {
+    let p = Phone::new("aloud");
+    // A voice that writes down what it is given and then talks for a long time
+    let (said, voice) = (p.root.join("said"), p.root.join("lib/voice/osmund"));
+    tool(
+        &voice,
+        &format!("echo \"$* $(cat)\" >> {}; sleep 20", said.display()),
+    );
+    let words = || fs::read_to_string(&said).unwrap_or_default();
+    let talks = || {
+        !Command::new("pgrep")
+            .args(["-f", voice.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    };
+    let soon = |want: bool, why: &str| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while talks() != want {
+            assert!(Instant::now() < end, "{why}");
+            sleep(Duration::from_millis(20));
+        }
+    };
+    let never = |why: &str| {
+        p.say("set a timer for ten minutes");
+        sleep(Duration::from_millis(500));
+        assert!(!talks() && words().is_empty(), "{why}: {}", words());
+    };
+    assert_eq!(p.state()["voices"], json!([]));
+    never("no voice was chosen, and it is off");
+    fs::write(p.root.join("lib/voice/voices"), "maeve\nalfie\n").unwrap();
+    never("it is off until its owner turns it on");
+    p.set("aloud", true);
+    p.set("voice", "alfie");
+    assert_eq!(p.state()["voices"], json!(["maeve", "alfie"]));
+    let begin = |why: &str| {
+        let _ = fs::remove_file(&said);
+        p.say("set a timer for ten minutes");
+        soon(true, why);
+    };
+    begin("it says the answer");
+    let end = Instant::now() + Duration::from_secs(5);
+    while words().is_empty() && Instant::now() < end {
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!(words(), "alfie Timer set for 10 minutes\n");
+
+    // Each of these ends it at once, and while they last it says nothing
+    let silent = p.root.join("home/.config/osmund/volume/silent");
+    fs::create_dir_all(silent.parent().unwrap()).unwrap();
+    fs::write(&silent, "").unwrap();
+    soon(false, "Silent");
+    let _ = fs::remove_file(&said);
+    never("Silent");
+    fs::remove_file(&silent).unwrap();
+    for busy in ["ringing", "call", "ring"] {
+        begin(busy);
+        p.world.lock().unwrap().busy = busy.into();
+        soon(false, busy);
+        let _ = fs::remove_file(&said);
+        never(busy);
+        p.world.lock().unwrap().busy.clear();
+    }
+    begin("the keyboard");
+    p.world.lock().unwrap().listens = true;
+    soon(false, "the keyboard listens");
+    let _ = fs::remove_file(&said);
+    never("the keyboard listens");
+    p.world.lock().unwrap().listens = false;
+    begin("a finger");
+    let began = Instant::now();
+    fs::write(p.root.join("touched"), "2\n").unwrap();
+    soon(false, "a finger");
+    assert!(
+        began.elapsed() < Duration::from_millis(600),
+        "{:?}",
+        began.elapsed()
+    );
+    for cmd in ["stop", "hush", "close"] {
+        begin(cmd);
+        p.ask(&json!({"cmd": cmd}));
+        soon(false, cmd);
+    }
+    // A new request ends the last answer before anything else, the microphone included
+    tool(&p.root.join("bin/pw-record"), "exec sleep 30");
+    p.set("speech", "test-engine");
+    begin("listening");
+    p.ask(&json!({"cmd": "listen"}));
+    soon(false, "it talks while it listens");
+    p.ask(&json!({"cmd": "stop"}));
+    // And nothing of it is in the log but the answer itself
+    assert!(!p
+        .ask(&json!({"cmd": "log"}))
+        .to_string()
+        .contains("voice/osmund"));
 }

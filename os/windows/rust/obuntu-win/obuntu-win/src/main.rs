@@ -13,6 +13,8 @@ mod win_index;
 #[cfg(windows)]
 mod win_linux;
 #[cfg(windows)]
+mod win_migrate;
+#[cfg(windows)]
 mod win_native;
 #[cfg(windows)]
 mod win_ops;
@@ -46,54 +48,54 @@ fn resolve_theme_arg(raw: &str) -> &str {
 
 fn print_help() {
     println!(
-        "osmund-win {} (osmund / obuntu-win compat) — OSmund for Windows Native Rust Orchestrator (Zero ISO Redistribution)
+        "osmund-win {} (osmund / osmund-win compat) — OSmund for Windows Native Rust Orchestrator (Zero ISO Redistribution)
 
 USAGE:
   osmund-win status [--json]
   osmund-win setup [--gui | --tui]   (launch Native Rust GUI Setup App or interactive PowerShell TUI)
   osmund-win audit [--ce-plus] [--json]
-  obuntu-win debloat [--profile minimal|workstation|enterprise] [--keep-xbox] [--keep-onedrive] [--dry-run]
-  obuntu-win slim [--max] [--compact-os] [--winsxs] [--no-reserved-storage] [--prune-drivers] [--no-hiberfil] [--cap-pagefile [MB]] [--no-capabilities] [--no-autologgers] [--no-defender-tune] [--dry-run] [--json]
-  obuntu-win index build|status|clear [--drive C] [--root <dir>] [--json]
-  obuntu-win search <query> [--drive C] [--root <dir>] [--rebuild] [--limit N] [--json]
-  obuntu-win procs [--top N] [--group-svchost] [--json]
-  obuntu-win print on|off|status [--dry-run]
-  obuntu-win notify <title> [body] [--urgency normal|warn|critical]
-  obuntu-win clip list|redact <idx>|wipe [--json]
-  obuntu-win security-status [--write-state] [--json]
-  obuntu-win update|patch [--check|--apply|--live-only|--stage-only|--obuntu-only|--apply-staged|--watch-staged|--restart-apps|--bar-chip|--install-task|--uninstall-task] [--hotswap-dir <root> <ver>] [--reload-drivers <class>] [--restart-service <svc>] [--active-hours START-END] [--dry-run] [--json]
-  obuntu-win sys status|audio|power|network [args...] [--json]
-  obuntu-win bloat-audit [--json]
+  osmund-win debloat [--profile minimal|workstation|enterprise] [--keep-xbox] [--keep-onedrive] [--dry-run]
+  osmund-win slim [--max] [--compact-os] [--winsxs] [--no-reserved-storage] [--prune-drivers] [--no-hiberfil] [--cap-pagefile [MB]] [--no-capabilities] [--no-autologgers] [--no-defender-tune] [--dry-run] [--json]
+  osmund-win index build|status|clear [--drive C] [--root <dir>] [--json]
+  osmund-win search <query> [--drive C] [--root <dir>] [--rebuild] [--limit N] [--json]
+  osmund-win procs [--top N] [--group-svchost] [--json]
+  osmund-win print on|off|status [--dry-run]
+  osmund-win notify <title> [body] [--urgency normal|warn|critical]
+  osmund-win clip list|redact <idx>|wipe [--json]
+  osmund-win security-status [--write-state] [--json]
+  osmund-win update|patch [--check|--apply|--live-only|--stage-only|--obuntu-only|--apply-staged|--watch-staged|--restart-apps|--bar-chip|--install-task|--uninstall-task] [--hotswap-dir <root> <ver>] [--reload-drivers <class>] [--restart-service <svc>] [--active-hours START-END] [--dry-run] [--json]
+  osmund-win sys status|audio|power|network [args...] [--json]
+  osmund-win bloat-audit [--json]
   osmund-win boot-audit [--json]
   osmund-win boot-optimize [--no-fast-startup] [--dry-run] [--json]
   osmund-win login setup|status|optimize|preview|lock|enable-provider|disable-provider [--theme <dark|light|id>] [--with-credential-provider] [--dry-run] [--json]
   osmund-win lock
   osmund-win lockscreen status|apply [--theme <dark|light|id>] [--dry-run] [--json]
   osmund-win greeter status|apply|preview|enable|install|uninstall [--dry-run] [--json]
-  obuntu-win startup list|disable <name>|enable <name>|prune-bloat [--dry-run] [--json]
-  obuntu-win logs [errors|system|application|security] [--limit N] [--json]
+  osmund-win startup list|disable <name>|enable <name>|prune-bloat [--dry-run] [--json]
+  osmund-win logs [errors|system|application|security] [--limit N] [--json]
   osmund-win display list|brightness [0..100]|night-light [on|off|deep|<K>]|safe-area show|set --left N [--right N --top N --bottom N --monitor NAME]|reset|calibrate [--json]
-  obuntu-win netstat [--listening] [--established] [--json]
-  obuntu-win storage scan|clean|dupes [dir] [--min-mb N] [--dry-run] [--json]
-  obuntu-win service list|start|stop|disable|demand <name> [--dry-run] [--json]
-  obuntu-win hw [--json]
-  obuntu-win devices list|usb|bluetooth|problem|eject <drive> [--json]
-  obuntu-win env list|get <K>|set <K> <V>|unset <K>|path-add <dir>|path-remove <dir> [--system] [--dry-run] [--json]
-  obuntu-win tasks list|bloat|disable <path>|enable <path> [--dry-run] [--json]
-  obuntu-win firewall status|rules [--inbound|--outbound] [--allow-only] [--json]
-  obuntu-win apps list [--bloat] [--json]
+  osmund-win netstat [--listening] [--established] [--json]
+  osmund-win storage scan|clean|dupes [dir] [--min-mb N] [--dry-run] [--json]
+  osmund-win service list|start|stop|disable|demand <name> [--dry-run] [--json]
+  osmund-win hw [--json]
+  osmund-win devices list|usb|bluetooth|problem|eject <drive> [--json]
+  osmund-win env list|get <K>|set <K> <V>|unset <K>|path-add <dir>|path-remove <dir> [--system] [--dry-run] [--json]
+  osmund-win tasks list|bloat|disable <path>|enable <path> [--dry-run] [--json]
+  osmund-win firewall status|rules [--inbound|--outbound] [--allow-only] [--json]
+  osmund-win apps list [--bloat] [--json]
   osmund-win apps-index [--refresh] [--json]  (fast async Windows app index: Start Menu, MSIX/Store AUMID, App Paths, LocalAppData\\Programs, Desktop, PATH)
   osmund-win launch-app <path-or-aumid>       (zero-flash native Windows app & AUMID launcher + frecency)
   osmund-win dialog-picker on|off|status [--save-dialogs] [--json]  (zero-injection global Flea file upload/open picker redirector)
   osmund-win pick-file [--title <t>] [--dir <d>]                    (invoke Flea file picker directly)
-  obuntu-win harden [--dry-run]
-  obuntu-win apply [--profile workstation] [--shell replace|overlay] [--theme obuntu-obsidian] [--browser auto|zen|...] [--slim] [--compact-os] [--winsxs] [--no-hiberfil] [--cap-pagefile] [--with-linux | --without-linux] [--purge-wsl] [--keep-xbox] [--keep-onedrive] [--dry-run]
-  obuntu-win deb|dpkg -l|-I <file.deb>|-i <file.deb>|-r <pkg>   (optional native zero-WSL Obuntu .deb engine)
-  obuntu-win apt update|search [q]|list|install <pkg|file.deb>|remove <pkg>
-  obuntu-win linux status|enable|undo|disable|install-shims|remove-shims|purge-wsl|cmd <name> [--keep-packages] [--dry-run] [--json]
-  obuntu-win browser list|auto|pick|set <id>|purge-edge [--force] [--no-install] [--dry-run]
-  obuntu-win terminal status|set <auto|ghostty|noctty|ghostwin|wt|pwsh>|install ghostty|uninstall ghostty [--json]
-  obuntu-win install <app|winget-id|owner/repo|--bootstrap-winget>  (native Windows installer: winget + direct fallback)
+  osmund-win harden [--dry-run]
+  osmund-win apply [--profile workstation] [--shell replace|overlay] [--theme obuntu-obsidian] [--browser auto|zen|...] [--slim] [--compact-os] [--winsxs] [--no-hiberfil] [--cap-pagefile] [--with-linux | --without-linux] [--purge-wsl] [--keep-xbox] [--keep-onedrive] [--dry-run]
+  osmund-win deb|dpkg -l|-I <file.deb>|-i <file.deb>|-r <pkg>   (optional native zero-WSL Obuntu .deb engine)
+  osmund-win apt update|search [q]|list|install <pkg|file.deb>|remove <pkg>
+  osmund-win linux status|enable|undo|disable|install-shims|remove-shims|purge-wsl|cmd <name> [--keep-packages] [--dry-run] [--json]
+  osmund-win browser list|auto|pick|set <id>|purge-edge [--force] [--no-install] [--dry-run]
+  osmund-win terminal status|set <auto|ghostty|noctty|ghostwin|wt|pwsh>|install ghostty|uninstall ghostty [--json]
+  osmund-win install <app|winget-id|owner/repo|--bootstrap-winget>  (native Windows installer: winget + direct fallback)
   osmund-win doctor [--fix] [--crash-report <log>] [--json]
   osmund-win open <path-or-url>
   osmund-win shell status|replace|overlay|restart|restore [--kill-waste] [--dry-run]
@@ -102,19 +104,19 @@ USAGE:
   osmund-win dock set style <obuntu|spacedock|toggle> | size <small|medium|large> | autohide <off|on|smart>
   osmund-win spacedock status|install|start|stop|toggle|restart|settings
   osmund-win window shake|layout|gestures ...  (1:1 Linux window controls: Aero Shake, gestures, tiling layout)
-  obuntu-win snapshot create [label]|restore <latest|path> [--dry-run]
-  obuntu-win kill-waste [--dry-run]
-  obuntu-win trim-ram [--dry-run]
-  obuntu-win capture [--region | --window] [--save <path.bmp> | --save-default]
-  obuntu-win clean-disk [--dry-run]
-  obuntu-win purge-replaced [--include-capabilities] [--dry-run]
-  obuntu-win ai status|models|enable [--mcp]|disable|pause|resume|stop|purge-windows-ai|diagnose [--ask] [--dry-run] [--json]
-  obuntu-win computer observe|click|hover|drag|type|key|scroll|focus|open-app|open-url|screenshot|stop [--json]
+  osmund-win snapshot create [label]|restore <latest|path> [--dry-run]
+  osmund-win kill-waste [--dry-run]
+  osmund-win trim-ram [--dry-run]
+  osmund-win capture [--region | --window] [--save <path.bmp> | --save-default]
+  osmund-win clean-disk [--dry-run]
+  osmund-win purge-replaced [--include-capabilities] [--dry-run]
+  osmund-win ai status|models|enable [--mcp]|disable|pause|resume|stop|purge-windows-ai|diagnose [--ask] [--dry-run] [--json]
+  osmund-win computer observe|click|hover|drag|type|key|scroll|focus|open-app|open-url|screenshot|stop [--json]
   osmund-win mcp [--ui | --computer] [--print-config] [--self-test] | register [--enable-control] [--dry-run] [--json]  (zero-vision semantic UI + deterministic JSON-RPC 2.0 MCP stdio server)
-  obuntu-win plugin list|new <name>|enable <id>|disable <id>|test <id>|dir [--json]
-  obuntu-win elevate [args...]   (triggers official Windows UAC consent prompt for admin apply/shell)
-  obuntu-win replacements [--json]
-  obuntu-win vm-verify [--json]",
+  osmund-win plugin list|new <name>|enable <id>|disable <id>|test <id>|dir [--json]
+  osmund-win elevate [args...]   (triggers official Windows UAC consent prompt for admin apply/shell)
+  osmund-win replacements [--json]
+  osmund-win vm-verify [--json]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -164,7 +166,7 @@ fn main() {
         return;
     }
     if has_flag(&args, "-V") || has_flag(&args, "--version") {
-        println!("osmund-win {} (obuntu-win compat)", env!("CARGO_PKG_VERSION"));
+        println!("osmund-win {} (osmund-win compat)", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -243,17 +245,17 @@ fn main() {
                             .status();
                     } else {
                         println!("[setup] PowerShell TUI script not found beside binary; launching native GUI Setup App...");
-                        let shell = cur_dir.join("obuntu-win-shell.exe");
+                        let shell = cur_dir.join("osmund-win-shell.exe");
                         let _ = std::process::Command::new(shell).arg("--setup").spawn();
                     }
                 } else {
                     let bin_dir = obuntu_win_core::theme::default_state_root().join("bin");
-                    let shell = if cur_dir.join("obuntu-win-shell.exe").is_file() {
-                        cur_dir.join("obuntu-win-shell.exe")
-                    } else if bin_dir.join("obuntu-win-shell.exe").is_file() {
-                        bin_dir.join("obuntu-win-shell.exe")
+                    let shell = if cur_dir.join("osmund-win-shell.exe").is_file() {
+                        cur_dir.join("osmund-win-shell.exe")
+                    } else if bin_dir.join("osmund-win-shell.exe").is_file() {
+                        bin_dir.join("osmund-win-shell.exe")
                     } else {
-                        std::path::PathBuf::from("obuntu-win-shell.exe")
+                        std::path::PathBuf::from("osmund-win-shell.exe")
                     };
                     match std::process::Command::new(&shell).arg("--setup").spawn() {
                         Ok(_) => println!("[setup] Launched native OSmund for Windows GUI Setup App ({}).", shell.display()),
@@ -482,7 +484,67 @@ fn main() {
                 }
             }
         }
+        "pqc" => {
+            use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+            use osmund_core::audit_pqc_posture;
+            let adapter = WindowsOsAdapter::for_live_system();
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+            let posture = match sub {
+                "apply" | "enable" | "enforce" => adapter.apply_pqc_policy().unwrap_or_else(|e| {
+                    eprintln!("pqc apply error: {e}");
+                    std::process::exit(1);
+                }),
+                _ => audit_pqc_posture(&adapter).unwrap_or_else(|e| {
+                    eprintln!("pqc status error: {e}");
+                    std::process::exit(1);
+                }),
+            };
+            if as_json {
+                println!("{}", posture.to_json());
+            } else {
+                println!(
+                    "OSmund Windows PQC Console Posture — ready={} (KEM={}, SIG={})",
+                    posture.is_pqc_ready(),
+                    posture.kem_algorithm,
+                    posture.sig_algorithm
+                );
+                println!("  TLS ML-KEM:    {}", posture.tls_ml_kem_active);
+                println!("  SSH ML-KEM:    {}", posture.ssh_ml_kem_active);
+                println!("  Console KEX:   {}", posture.console_kex_enforced);
+                println!("  ML-DSA Update: {}", posture.update_ml_dsa_verified);
+            }
+            if !posture.is_pqc_ready() {
+                std::process::exit(2);
+            }
+        }
         "audit" => {
+            if has_flag(&args, "--pqc") {
+                use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+                use osmund_core::audit_pqc_posture;
+                let adapter = WindowsOsAdapter::for_live_system();
+                let posture = audit_pqc_posture(&adapter).unwrap_or_else(|e| {
+                    eprintln!("pqc audit error: {e}");
+                    std::process::exit(1);
+                });
+                if as_json {
+                    println!("{}", posture.to_json());
+                } else {
+                    println!(
+                        "OSmund Windows PQC Console Posture — ready={} (KEM={}, SIG={})",
+                        posture.is_pqc_ready(),
+                        posture.kem_algorithm,
+                        posture.sig_algorithm
+                    );
+                    println!("  TLS ML-KEM:    {}", posture.tls_ml_kem_active);
+                    println!("  SSH ML-KEM:    {}", posture.ssh_ml_kem_active);
+                    println!("  Console KEX:   {}", posture.console_kex_enforced);
+                    println!("  ML-DSA Update: {}", posture.update_ml_dsa_verified);
+                }
+                if !posture.is_pqc_ready() {
+                    std::process::exit(2);
+                }
+                return;
+            }
             if has_flag(&args, "--ce-plus") {
                 use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
                 use osmund_core::SecurityAuditor;
@@ -572,7 +634,7 @@ fn main() {
                 let priv_m = PrivacyManifest::shared().unwrap();
                 let ce = CePlusManifest::shared().unwrap();
                 println!(
-                    "obuntu-win audit (Linux host check): {} protected AppX guards, {} protected service guards, {} privacy policies, {} CE+ rules",
+                    "osmund-win audit (Linux host check): {} protected AppX guards, {} protected service guards, {} privacy policies, {} CE+ rules",
                     appx.protected_never_remove.len(),
                     svcs.protected_never_touch.len(),
                     priv_m.registry_policies.len(),
@@ -680,7 +742,7 @@ fn main() {
                             if let Some(pf) = r.pagefile_capped_mb {
                                 println!("  Pagefile Cap:   C:\\pagefile.sys capped to max {pf} MB (takes effect on reboot)");
                             }
-                            println!("  Rollback:       obuntu-win snapshot restore latest");
+                            println!("  Rollback:       osmund-win snapshot restore latest");
                         }
                     }
                     Err(e) => {
@@ -822,14 +884,14 @@ fn main() {
             {
                 let shell = std::env::current_exe()
                     .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("obuntu-win-shell.exe")))
+                    .and_then(|p| p.parent().map(|d| d.join("osmund-win-shell.exe")))
                     .filter(|p| p.is_file())
-                    .unwrap_or_else(|| std::path::PathBuf::from("obuntu-win-shell.exe"));
+                    .unwrap_or_else(|| std::path::PathBuf::from("osmund-win-shell.exe"));
                 let _ = std::process::Command::new(shell).arg("--security").spawn();
             }
             #[cfg(not(windows))]
             {
-                println!("[linux] security center popup launches obuntu-win-shell.exe --security on Windows");
+                println!("[linux] security center popup launches osmund-win-shell.exe --security on Windows");
             }
         }
         "clip" => {
@@ -948,7 +1010,7 @@ fn main() {
             {
                 let _ = active_hours;
                 println!(
-                    "[linux] obuntu-win update (check={check_only}, apply={apply_flag}, live_only={live_only}, watch_staged={watch_staged}, bar_chip={bar_chip_only}, restart_apps={restart_apps}, dry_run={dry_run}) runs on Windows"
+                    "[linux] osmund-win update (check={check_only}, apply={apply_flag}, live_only={live_only}, watch_staged={watch_staged}, bar_chip={bar_chip_only}, restart_apps={restart_apps}, dry_run={dry_run}) runs on Windows"
                 );
             }
         }
@@ -1294,6 +1356,24 @@ fn main() {
                 println!("[linux] bar controls run on Windows");
             }
         }
+        "migrate-names" => {
+            #[cfg(windows)]
+            {
+                let r = if args.iter().any(|a| a == "--undo") {
+                    win_migrate::undo_names()
+                } else {
+                    win_migrate::migrate_names(args.iter().any(|a| a == "--dry-run"))
+                };
+                if let Err(e) = r {
+                    eprintln!("migrate-names error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] migrate-names runs on Windows");
+            }
+        }
         "morphglass" => {
             #[cfg(windows)]
             {
@@ -1464,8 +1544,8 @@ fn main() {
             #[cfg(windows)]
             {
                 let files_exe = obuntu_win_core::theme::resolve_sibling_exe(
-                    "obuntu-win-files.exe",
-                    "obuntu-win-files.exe",
+                    "osmund-win-files.exe",
+                    "osmund-win-files.exe",
                 );
                 let mut cmd = std::process::Command::new(files_exe);
                 cmd.arg("--pick");
@@ -1541,10 +1621,10 @@ fn main() {
                         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
                         .unwrap_or_else(|| std::path::PathBuf::from("."));
                     let bin_dir = obuntu_win_core::theme::default_state_root().join("bin");
-                    let shell = if cur_dir.join("obuntu-win-shell.exe").is_file() {
-                        cur_dir.join("obuntu-win-shell.exe")
+                    let shell = if cur_dir.join("osmund-win-shell.exe").is_file() {
+                        cur_dir.join("osmund-win-shell.exe")
                     } else {
-                        bin_dir.join("obuntu-win-shell.exe")
+                        bin_dir.join("osmund-win-shell.exe")
                     };
                     let _ = std::process::Command::new(shell).arg("--snip").spawn();
                     return;
@@ -1636,7 +1716,7 @@ fn main() {
             #[cfg(not(windows))]
             {
                 let _ = pause;
-                println!("[linux-dry-run] obuntu-win install '{item}' (native winget + direct HTTPS/GitHub fallback)");
+                println!("[linux-dry-run] osmund-win install '{item}' (native winget + direct HTTPS/GitHub fallback)");
             }
         }
         "terminal" => {
@@ -1650,7 +1730,7 @@ fn main() {
             #[cfg(not(windows))]
             {
                 let sub = args.get(1).map(String::as_str).unwrap_or("status");
-                println!("[linux-dry-run] obuntu-win terminal {sub} (optional Ghostty/Noctty/GhostWin + Windows Terminal)");
+                println!("[linux-dry-run] osmund-win terminal {sub} (optional Ghostty/Noctty/GhostWin + Windows Terminal)");
             }
         }
         "browser" => {
@@ -1840,7 +1920,7 @@ fn main() {
         }
         "open" => {
             let Some(target) = args.get(1) else {
-                eprintln!("usage: obuntu-win open <path-or-url>");
+                eprintln!("usage: osmund-win open <path-or-url>");
                 std::process::exit(2);
             };
             #[cfg(windows)]
@@ -2073,9 +2153,9 @@ fn main() {
                             println!("[dry-run] Would signal OSmund shell hot-swap reload or start supervisor.");
                         } else {
                             win_update::signal_shell_hotswap_event();
-                            if win_native::count_processes_by_exe("obuntu-win-shell.exe") == 0 {
+                            if win_native::count_shell_processes() == 0 {
                                 let bin_dir = obuntu_win_core::theme::default_bin_dir();
-                                let shell_exe = bin_dir.join("obuntu-win-shell.exe");
+                                let shell_exe = bin_dir.join("osmund-win-shell.exe");
                                 if shell_exe.is_file() {
                                     let _ = std::process::Command::new(&shell_exe)
                                         .arg("--supervisor")
@@ -2207,8 +2287,8 @@ fn main() {
                     delta.ram_freed_mb, delta.explorer_ram_freed_mb, delta.waste_ram_freed_mb
                 );
                 println!("  Processes reduced:   {}", delta.processes_reduced);
-                println!("  Restore shell:       obuntu-win shell restore");
-                println!("  Full rollback:       obuntu-win snapshot restore latest");
+                println!("  Restore shell:       osmund-win shell restore");
+                println!("  Full rollback:       osmund-win snapshot restore latest");
             }
             #[cfg(not(windows))]
             {

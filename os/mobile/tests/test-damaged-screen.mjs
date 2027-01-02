@@ -18,7 +18,7 @@ const AREAS = {
 };
 const file = (zones, more = {}) => JSON.stringify({ schema_version: "1.0.0", displays: [{ output: "DSI-1", enabled: true, insets: {}, dead_zones: zones.map(([x, y, width, height]) => ({ x, y, width, height })), ...more }] });
 const inside = (r, [x, y, w, h]) => r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h;
-const LISTS = ["menu", "settings", "apps", "assistant", "about", "clock", "files", "tailscale"];
+const LISTS = ["menu", "settings", "apps", "assistant", "about", "clock", "files", "tailscale", "notes", "calendar", "photos", "weather"];
 const STYLES = ["osmund", "ios", "android"];
 
 // Every window, and every button on it
@@ -70,7 +70,7 @@ async function places(shell, sway, style, name) {
   try {
     p.tools();
     await look("home");
-    for (const panel of ["menu", "shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
+    for (const panel of ["menu", "shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera", "calculator", "notes", "calendar", "photos", "weather"]) { p.call("go", panel); await look(panel); }
     p.call("go", "");
     for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); if (["volume", "hud"].includes(l)) covered(l); p.call("look", "none"); }
     // The assistant using an app: Stop and the way to take over are as tall as the bar they are in
@@ -319,6 +319,9 @@ async function cut(shell, sway) {
     // Off and on again: the file keeps talking about the whole panel
     p.call("flip"); p.call("flip");
     await settled(() => { assert.equal(saved().displays[0].enabled, true); assert.deepEqual([saved().monitors["HEADLESS-1"].top, saved().displays[0].marked_on.height], [520, 1040]); });
+    // Switched off with the blind shortcut: osmund-wm gives the whole panel, and the shell may not cut it again
+    fs.appendFileSync(p.dir + "/cut", JSON.stringify({ "HEADLESS-1": { goodPart: { x: 0, y: 0, width: 480, height: 1040 }, panel: { width: 480, height: 1040 } } }) + "\n");
+    await settled(() => assert.equal(p.call("good"), "0,0,480,1040", "the compositor says all of it"));
     p.call("mark");
     await settled(() => assert.ok(fs.readFileSync(p.dir + "/wm-asked", "utf8").includes("safe-area whole HEADLESS-1"), "marking asks for the whole panel"));
   } finally { p.stop(); }
@@ -413,7 +416,7 @@ async function marking(shell, sway) {
     await sleep(13000 - (Date.now() - from));
     assert.equal(good(), "0,520,480,520", "still there after 13 seconds");
     await p.until(() => p.call("asking") === "false", "it ends", 5000);
-    assert.ok(Date.now() - from < 17000);
+    assert.ok(Date.now() - from < 17000, "it took " + (Date.now() - from) + " ms");
     await settled(() => assert.equal(good(), "0,0,480,1040"));
     assert.equal(kept().dead_zones[0].y, 635, "the file never knew");
     // ---- One press, even while locked, with the side button; and the area is remembered

@@ -30,7 +30,7 @@ REPO = "https://github.com/osmund-os/osmund"
 # Allow-list of desktop shell, compositor, audio and portal process names.
 # User apps (browsers, editors, chat) are never read or named.
 DESKTOP_EXACT = {
-    "Hyprland", "quickshell", "mako", "hypridle", "hyprlock", "wlsunset",
+    "Hyprland", "osmund-wm", "osmund-shell", "quickshell", "mako", "hypridle", "hyprlock", "wlsunset",
     "pipewire", "pipewire-pulse", "wireplumber", "waybar", "sway", "dunst",
     "swaync", "gnome-shell", "kwin_wayland", "kwin_x11", "plasmashell",
     "xfwm4", "xfce4-panel", "cinnamon", "mate-panel", "hyprpaper",

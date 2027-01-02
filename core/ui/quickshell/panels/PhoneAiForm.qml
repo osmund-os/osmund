@@ -44,6 +44,7 @@ Item {
             border.color: Theme.focusRing
             EditLine {
                 id: one
+                shown: form.ask !== null
                 x: Theme.space3
                 width: parent.width - 2 * Theme.space3
                 height: parent.height

@@ -612,7 +612,7 @@ def cmd_route(role: str | None, target: str | None, cfg: dict, as_json: bool = F
             return
     if not role:
         items = ap.inspect_all_providers(cfg)
-        print("=== Obuntu AI Task Routes ('Best Model for the Job') ===")
+        print("=== OSmund AI Task Routes ('Best Model for the Job') ===")
         for r in ap.TASK_ROLES:
             chain = ap.build_candidate_chain(cfg, role=r, require_vision=(r in ("vision", "grounder")), providers_status=items)
             active = f"{chain[0][0]}:{chain[0][1] or 'auto'}" if chain else "offline"
@@ -777,7 +777,7 @@ def cmd_voice(as_json: bool = False):
         print(json.dumps(st, indent=1))
         return
     ow = st["openwhispr"]
-    print("Dictation engine (Alt+Space):", {"voice": "Obuntu Voice", "openwhispr": "OpenWhispr",
+    print("Dictation engine (Alt+Space):", {"voice": "OSmund Voice", "openwhispr": "OpenWhispr",
                                            "builtin": "classic built-in Whisper"}.get(st.get("engine"), st.get("engine")))
     print("OpenWhispr:", "not installed" if not ow["installed"] else
           ("running" if ow["running"] else "installed") + (", set up" if ow["set_up"] else ", setup not finished") +
@@ -785,7 +785,7 @@ def cmd_voice(as_json: bool = False):
     for m in ow["models"]:
         print(f"  {m['name'][:36]:36s} {m['role']:10s} {'downloaded' if m['downloaded'] else 'missing':10s} {'in use' if m['in_use'] else ''}")
     ob = st.get("obuntu") or {}
-    print("Obuntu voice models:", "not available" if not ob else "")
+    print("OSmund voice models:", "not available" if not ob else "")
     for role, r in (ob.get("roles") or {}).items():
         print(f"  {role:10s} {(r.get('name') or r.get('id') or 'none')}  (recommended: {r.get('recommended') or '-'})")
 
@@ -793,7 +793,7 @@ def cmd_voice(as_json: bool = False):
 def cmd_policy(mode: str | None):
     full = ap.load_full_policy()
     if not mode or mode == "status":
-        print(f"=== Obuntu AI Policy ({POLICY_PATH}) ===")
+        print(f"=== OSmund AI Policy ({POLICY_PATH}) ===")
         print(json.dumps(full, indent=2))
         return
 
@@ -881,7 +881,7 @@ def cmd_agents(args):
         return None
 
     if sub == "status":
-        print("=== Obuntu AI Coding Agents & Subscription Harnesses ===")
+        print("=== OSmund AI Coding Agents & Subscription Harnesses ===")
         for bin_name, item, desc in known:
             path = find_agent_path(bin_name)
             st = f"[OK] {path}" if path else f"[--] install: obuntu-install-item {item}"
@@ -1054,7 +1054,7 @@ def cmd_usage(cfg: dict, as_json: bool = False):
     if as_json:
         print(json.dumps(u, indent=2))
         return
-    print("=== Obuntu AI Usage & Activity (Local Audit Trail) ===")
+    print("=== OSmund AI Usage & Activity (Local Audit Trail) ===")
     print(f"Last 24h:  {u['requests_24h']} AI requests (~{u['est_tokens_24h']:,} est. tokens) | {u['computer_actions_24h']} computer actions")
     print(f"Last 7d:   {u['requests_7d']} AI requests (~{u['est_tokens_7d']:,} est. tokens) | {u['computer_actions_7d']} computer actions")
     if u["loaded_local_models"]:
@@ -1471,7 +1471,7 @@ def cmd_scratchpad(cfg: dict):
             m = ap.resolve_ollama_model(cfg)
             if m and shutil.which("ollama"):
                 agent_cmd = f"ollama run {m}"
-        subprocess.Popen(["hyprctl", "dispatch", "exec", f"[workspace special:ai] obuntu-launch terminal --class dev.obuntu.ai --title 'Obuntu AI Workspace' -- bash -lc '{agent_cmd}; exec bash'"])
+        subprocess.Popen(["hyprctl", "dispatch", "exec", f"[workspace special:ai] obuntu-launch terminal --class dev.obuntu.ai --title 'OSmund AI Workspace' -- bash -lc '{agent_cmd}; exec bash'"])
     else:
         subprocess.run(["hyprctl", "dispatch", "togglespecialworkspace", "ai"], check=False)
 
@@ -1491,7 +1491,7 @@ def cmd_triage(cfg: dict):
         "You are Obuntu's Linux SRE & security triage assistant.",
         cfg, task="triage", role="smart",
     )
-    out = f"=== Obuntu AI System Triage ({backend}) ===\n\n{ans}\n"
+    out = f"=== OSmund AI System Triage ({backend}) ===\n\n{ans}\n"
     if os.environ.get("WAYLAND_DISPLAY") and sys.stdout.isatty() is False:
         _show_text("AI system check-up", f"{ans}\n\n(Answered by {backend}.)\n", markdown=True)
     else:
@@ -1529,7 +1529,7 @@ def cmd_status(cfg: dict, as_json: bool = False):
         print(json.dumps(data, indent=2))
         return
 
-    print("=== Obuntu Universal AI Hub & Telemetry ===")
+    print("=== OSmund Universal AI Hub & Telemetry ===")
     print(f"Policy:         mode={cfg['mode']} | cloud={cfg.get('allow_cloud_providers')} | subs={cfg.get('allow_subscriptions')} | redact_pii={cfg['redact_pii']}")
     print(f"Active Default: {active_model or 'none (run: obuntu-ai discover or obuntu-ai connect)'}")
     print(f"Computer Pilot: {computer_model or 'none (run: obuntu-ai setup-local or obuntu-ai connect)'}")
@@ -1572,7 +1572,7 @@ def cmd_panel(cfg: dict, force_tui: bool = False):
         "esac; echo; read -rp 'Press Enter...'"
     )
     if os.environ.get("WAYLAND_DISPLAY"):
-        subprocess.Popen(["obuntu-launch", "terminal", "--float", "--title", "Obuntu AI Hub", "--", "bash", "-lc", script])
+        subprocess.Popen(["obuntu-launch", "terminal", "--float", "--title", "OSmund AI Hub", "--", "bash", "-lc", script])
     else:
         cmd_providers(cfg)
         print()
@@ -1714,14 +1714,14 @@ def main():
     p_models.add_argument("--json", action="store_true")
     p_models.add_argument("--no-voice", action="store_true", help="Skip voice models (OpenWhispr, obuntu-voice-models)")
 
-    p_voice = sub.add_parser("voice", help="Voice engines: OpenWhispr app + Obuntu voice models (read-only)")
+    p_voice = sub.add_parser("voice", help="Voice engines: OpenWhispr app + OSmund voice models (read-only)")
     p_voice.add_argument("--json", action="store_true")
     p_set = sub.add_parser("set-model", help="Set default local/hybrid model")
     p_set.add_argument("model")
 
     p_st = sub.add_parser("status", help="Show AI status and telemetry")
     p_st.add_argument("--json", action="store_true")
-    sub.add_parser("threads", help="Obuntu AI threads: several AI coding threads at once, routed and sandboxed (obuntu-ai threads --help)")
+    sub.add_parser("threads", help="OSmund AI threads: several AI coding threads at once, routed and sandboxed (obuntu-ai threads --help)")
     sub.add_parser("accounts", help="AI accounts per provider (--json)")
     p_ex = sub.add_parser("explain", help="Ask AI about a problem: shows exactly what will be shared first (nothing is sent before Send)")
     p_ex.add_argument("--from", dest="source", choices=("notification", "task", "check"))

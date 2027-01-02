@@ -39,6 +39,87 @@ pub struct Raw {
     pub data: Vec<u16>,
 }
 
+/// A part of a frame, in the sensor's own pixels. Every number is even, so the colour pattern stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Part {
+    /// The middle of a `width` by `height` frame in the shape `across` to `down` (upright, as it is looked at),
+    /// `zoom` times as near.
+    pub fn middle(
+        (width, height): (usize, usize),
+        turns: u8,
+        (across, down): (usize, usize),
+        zoom: f32,
+    ) -> Self {
+        let (a, d) = if turns % 2 == 1 {
+            (down, across)
+        } else {
+            (across, down)
+        };
+        let (w, h) = if width * d > height * a {
+            (height as f32 * a as f32 / d as f32, height as f32)
+        } else {
+            (width as f32, width as f32 * d as f32 / a as f32)
+        };
+        // Whole steps of four, so that no row is left with a rest
+        let even = |v: f32, most: usize| {
+            ((v / zoom.max(1.0) / 4.0).round() as usize * 4).clamp(16.min(most), most)
+        };
+        let (w, h) = (even(w, width), even(h, height));
+        Self {
+            x: (width - w) / 4 * 2,
+            y: (height - h) / 4 * 2,
+            width: w,
+            height: h,
+        }
+    }
+}
+
+impl Raw {
+    /// Cuts a part out, into memory nobody needs any more.
+    pub fn part(&self, p: Part, mut data: Vec<u16>) -> Self {
+        data.clear();
+        data.reserve(p.width * p.height);
+        for row in self.data.chunks_exact(self.width).skip(p.y).take(p.height) {
+            data.extend_from_slice(&row[p.x..p.x + p.width]);
+        }
+        Self {
+            width: p.width,
+            height: p.height,
+            bayer: self.bayer,
+            data,
+        }
+    }
+
+    /// Half as wide and high with the same colour pattern, each sample the average of four: what the sensor itself
+    /// gives for its smaller picture.
+    pub fn half(&self) -> Self {
+        let (w, h) = (self.width / 8 * 4, self.height / 4 * 2);
+        let at = |x: usize, y: usize| u32::from(self.data[y * self.width + x]);
+        let mut data = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let sy = y / 2 * 4 + y % 2;
+            for x in 0..w {
+                let sx = x / 2 * 4 + x % 2;
+                let sum = at(sx, sy) + at(sx + 2, sy) + at(sx, sy + 2) + at(sx + 2, sy + 2);
+                data.push(((sum + 2) / 4) as u16);
+            }
+        }
+        Self {
+            width: w,
+            height: h,
+            bayer: self.bayer,
+            data,
+        }
+    }
+}
+
 /// How a driver lays samples out in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Packing {

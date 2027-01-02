@@ -9,22 +9,26 @@ use obuntu_win_aot_compiler::{arm64_aot::Arm64WinContext, x86_aot::X86GuestConte
 use obuntu_win_pe::{
     ImportSymbol, PeArch, PeFile, REL_BASED_DIR64, REL_BASED_HIGH, REL_BASED_HIGHLOW, REL_BASED_LOW,
 };
-use obuntu_win_platform::linux_exec::LinuxPlatform;
-use obuntu_win_platform::{ExecPlatform, MemProt};
+use obuntu_win_platform::{ExecPlatform, MemProt, HOST_PLATFORM};
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(unix)]
 struct MmapPeFile {
     _file: std::fs::File,
     ptr: *mut u8,
     len: usize,
 }
 
+#[cfg(unix)]
 unsafe impl Send for MmapPeFile {}
+#[cfg(unix)]
 unsafe impl Sync for MmapPeFile {}
 
+#[cfg(unix)]
 impl MmapPeFile {
     fn open(path: &Path) -> Result<Self, String> {
         extern "C" {
@@ -66,6 +70,7 @@ impl MmapPeFile {
     }
 }
 
+#[cfg(unix)]
 impl Drop for MmapPeFile {
     fn drop(&mut self) {
         extern "C" {
@@ -75,22 +80,56 @@ impl Drop for MmapPeFile {
     }
 }
 
+#[cfg(not(unix))]
+struct MmapPeFile {
+    _file: std::fs::File,
+    bytes: Vec<u8>,
+}
+
+#[cfg(not(unix))]
+impl MmapPeFile {
+    fn open(path: &Path) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if bytes.is_empty() {
+            return Err(format!("empty PE file: {}", path.display()));
+        }
+        Ok(Self { _file: file, bytes })
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[inline]
+    fn raw_fd(&self) -> std::ffi::c_int {
+        -1
+    }
+
+    fn into_file(self) -> std::fs::File {
+        self._file
+    }
+}
+
 static MISSING_IMPORT_NAMES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static MISSING_LOGGED: OnceLock<Mutex<std::collections::HashSet<usize>>> = OnceLock::new();
 
-extern "win64" fn report_missing_import(idx: usize) -> usize {
-    let logged = MISSING_LOGGED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
-    if logged.lock().unwrap().insert(idx) {
-        let names = MISSING_IMPORT_NAMES.get_or_init(|| Mutex::new(Vec::new()));
-        let name = names
-            .lock()
-            .unwrap()
-            .get(idx)
-            .cloned()
-            .unwrap_or_else(|| format!("unknown#{idx}"));
-        eprintln!("[osmund-win-aot] MISSING IMPORT CALLED: {name}");
+crate::win_abi_fn! {
+    fn report_missing_import(idx: usize) -> usize {
+        let logged = MISSING_LOGGED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+        if logged.lock().unwrap().insert(idx) {
+            let names = MISSING_IMPORT_NAMES.get_or_init(|| Mutex::new(Vec::new()));
+            let name = names
+                .lock()
+                .unwrap()
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| format!("unknown#{idx}"));
+            eprintln!("[osmund-win-aot] MISSING IMPORT CALLED: {name}");
+        }
+        0
     }
-    0
 }
 
 fn alloc_missing_import_thunks_batch(pool: &mut WxThunkPool, labels: Vec<String>) -> Vec<usize> {
@@ -253,7 +292,7 @@ impl ModuleLoader {
         } else {
             image_size
         };
-        let base_ptr = LinuxPlatform.map_memory(hint, alloc_size, MemProt::ReadWrite)?;
+        let base_ptr = HOST_PLATFORM.map_memory(hint, alloc_size, MemProt::ReadWrite)?;
         let base = base_ptr as usize;
         let delta = (base as i64).wrapping_sub(preferred_image_base as i64);
 
@@ -558,7 +597,7 @@ impl ModuleLoader {
         };
 
         // 8. Apply strict W^X protections per section (never RWX!), arming lazy 16 KiB demand tails PROT_NONE
-        let _ = LinuxPlatform.protect_memory(base_ptr, align_up(hdr_len.max(1), page_size), MemProt::Read);
+        let _ = HOST_PLATFORM.protect_memory(base_ptr, align_up(hdr_len.max(1), page_size), MemProt::Read);
         for (sec_idx, sec) in pe.sections.iter().enumerate() {
             let start = align_down(sec.virtual_address as usize, page_size);
             let span = align_up(sec.mapped_size() as usize, page_size);
@@ -574,18 +613,18 @@ impl ModuleLoader {
             };
             if let Some(eager_end) = lazy_sec_eager_end[sec_idx] {
                 if eager_end > 0 {
-                    let _ = LinuxPlatform.protect_memory(unsafe { base_ptr.add(start) }, eager_end, prot);
+                    let _ = HOST_PLATFORM.protect_memory(unsafe { base_ptr.add(start) }, eager_end, prot);
                 }
                 let tail_len = span.saturating_sub(eager_end);
                 if tail_len > 0 {
-                    let _ = LinuxPlatform.protect_memory(
+                    let _ = HOST_PLATFORM.protect_memory(
                         unsafe { base_ptr.add(start + eager_end) },
                         tail_len,
                         MemProt::None,
                     );
                 }
             } else {
-                let _ = LinuxPlatform.protect_memory(unsafe { base_ptr.add(start) }, span, prot);
+                let _ = HOST_PLATFORM.protect_memory(unsafe { base_ptr.add(start) }, span, prot);
             }
         }
 
@@ -597,7 +636,10 @@ impl ModuleLoader {
         drop(pe);
         if !lazy_ranges.is_empty() {
             let backing_file = mapped_file.into_file();
+            #[cfg(unix)]
             let backing_fd = backing_file.as_raw_fd();
+            #[cfg(not(unix))]
+            let backing_fd: std::ffi::c_int = -1;
             self._backing_files.push(backing_file);
             for (va_s, va_e, foff, flen, fprot) in lazy_ranges {
                 seh::register_lazy_pe_section(va_s, va_e, backing_fd, foff, flen, fprot);
@@ -653,8 +695,8 @@ impl ModuleLoader {
                 for cb_va in tls.callbacks_va {
                     let relocated = (cb_va as i64).wrapping_add(delta) as usize;
                     if relocated >= base && relocated < base + image_size {
-                        let cb: extern "win64" fn(usize, u32, usize) =
-                            unsafe { std::mem::transmute(relocated) };
+                        crate::win_fn_alias!(type TlsCb = fn(usize, u32, usize););
+                        let cb: TlsCb = unsafe { std::mem::transmute(relocated) };
                         cb(base, 1 /* DLL_PROCESS_ATTACH */, 0);
                     }
                 }
@@ -663,8 +705,8 @@ impl ModuleLoader {
 
         // 11. Invoke DllMain(DLL_PROCESS_ATTACH) if this is a loaded native x64 DLL
         if module.is_dll && module.arch == PeArch::X86_64 && module.entry_va != 0 {
-            let dll_main: extern "win64" fn(usize, u32, usize) -> i32 =
-                unsafe { std::mem::transmute(module.entry_va) };
+            crate::win_fn_alias!(type DllMainFn = fn(usize, u32, usize) -> i32;);
+            let dll_main: DllMainFn = unsafe { std::mem::transmute(module.entry_va) };
             let _ = dll_main(module.base, 1 /* DLL_PROCESS_ATTACH */, 0);
         }
 
@@ -814,7 +856,8 @@ pub fn execute_loaded_module(module: &LoadedModule) -> Result<i32, String> {
             if module.entry_va == 0 {
                 return Err("PE32+ image has zero EntryPoint".into());
             }
-            let entry: extern "win64" fn() -> i32 = unsafe { std::mem::transmute(module.entry_va) };
+            crate::win_fn_alias!(type PeEntryFn = fn() -> i32;);
+            let entry: PeEntryFn = unsafe { std::mem::transmute(module.entry_va) };
             Ok(entry())
         }
         PeArch::X86 => {
@@ -886,16 +929,25 @@ extern "C" fn wow64_import_dispatch(ctx: *mut X86GuestContext) {
     let bare = raw_name.split('@').next().unwrap_or(raw_name);
     let addr = imp.win64_addr;
 
+    crate::win_fn_alias!(type FnVoidU32 = fn(u32););
+    crate::win_fn_alias!(type FnI32Usize = fn(i32) -> usize;);
+    crate::win_fn_alias!(type FnRw = fn(usize, usize, u32, usize, usize) -> i32;);
+    crate::win_fn_alias!(type FnUsizeUsize = fn(usize) -> usize;);
+    crate::win_fn_alias!(type FnVoidUsize = fn() -> usize;);
+    crate::win_fn_alias!(type FnMsgBox = fn(usize, usize, usize, u32) -> i32;);
+    crate::win_fn_alias!(type FnShowWin = fn(usize, i32) -> i32;);
+    crate::win_fn_alias!(type FnUsizeI32 = fn(usize) -> i32;);
+
     let (ret, pop_bytes): (u32, u32) = match bare {
         "ExitProcess" => {
             let code = read_arg(0);
-            let f: extern "win64" fn(u32) = unsafe { std::mem::transmute(addr) };
+            let f: FnVoidU32 = unsafe { std::mem::transmute(addr) };
             f(code);
             (0, 4)
         }
         "GetStdHandle" => {
             let kind = read_arg(0) as i32;
-            let f: extern "win64" fn(i32) -> usize = unsafe { std::mem::transmute(addr) };
+            let f: FnI32Usize = unsafe { std::mem::transmute(addr) };
             (f(kind) as u32, 4)
         }
         "WriteFile" | "ReadFile" => {
@@ -904,24 +956,23 @@ extern "C" fn wow64_import_dispatch(ctx: *mut X86GuestContext) {
             let len = read_arg(2);
             let out_n = guest_ptr(read_arg(3));
             let ov = guest_ptr(read_arg(4));
-            let f: extern "win64" fn(usize, usize, u32, usize, usize) -> i32 =
-                unsafe { std::mem::transmute(addr) };
+            let f: FnRw = unsafe { std::mem::transmute(addr) };
             (f(h, buf, len, out_n, ov) as u32, 20)
         }
         "CloseHandle" | "Sleep" | "SetLastError" => {
             let a0 = read_arg(0) as usize;
-            let f: extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(addr) };
+            let f: FnUsizeUsize = unsafe { std::mem::transmute(addr) };
             (f(a0) as u32, 4)
         }
         "GetTickCount" | "GetCurrentProcessId" | "GetCurrentThreadId" | "GetLastError"
         | "GetProcessHeap" => {
-            let f: extern "win64" fn() -> usize = unsafe { std::mem::transmute(addr) };
+            let f: FnVoidUsize = unsafe { std::mem::transmute(addr) };
             (f() as u32, 0)
         }
         "GetModuleHandleA" | "GetModuleHandleW" | "DeleteFileA" | "DeleteFileW"
         | "OutputDebugStringA" | "lstrlenA" => {
             let p0 = guest_ptr(read_arg(0));
-            let f: extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(addr) };
+            let f: FnUsizeUsize = unsafe { std::mem::transmute(addr) };
             (f(p0) as u32, 4)
         }
         "MessageBoxA" | "MessageBoxW" => {
@@ -929,19 +980,18 @@ extern "C" fn wow64_import_dispatch(ctx: *mut X86GuestContext) {
             let text = guest_ptr(read_arg(1));
             let cap = guest_ptr(read_arg(2));
             let ty = read_arg(3);
-            let f: extern "win64" fn(usize, usize, usize, u32) -> i32 =
-                unsafe { std::mem::transmute(addr) };
+            let f: FnMsgBox = unsafe { std::mem::transmute(addr) };
             (f(hwnd, text, cap, ty) as u32, 16)
         }
         "ShowWindow" => {
             let hwnd = read_arg(0) as usize;
             let cmd = read_arg(1) as i32;
-            let f: extern "win64" fn(usize, i32) -> i32 = unsafe { std::mem::transmute(addr) };
+            let f: FnShowWin = unsafe { std::mem::transmute(addr) };
             (f(hwnd, cmd) as u32, 8)
         }
         "DestroyWindow" | "PostQuitMessage" => {
             let a0 = read_arg(0) as usize;
-            let f: extern "win64" fn(usize) -> i32 = unsafe { std::mem::transmute(addr) };
+            let f: FnUsizeI32 = unsafe { std::mem::transmute(addr) };
             (f(a0) as u32, 4)
         }
         _ => {
@@ -954,8 +1004,10 @@ extern "C" fn wow64_import_dispatch(ctx: *mut X86GuestContext) {
     c.regs[4] = esp.wrapping_add(pop_bytes);
 }
 
-extern "win64" fn unresolved_stub() -> usize {
-    0
+crate::win_abi_fn! {
+    fn unresolved_stub() -> usize {
+        0
+    }
 }
 
 fn normalize_mod_key(name: &str) -> String {
@@ -970,4 +1022,83 @@ fn align_up(v: usize, align: usize) -> usize {
 
 fn align_down(v: usize, align: usize) -> usize {
     v & !(align - 1)
+}
+
+/// Zero-`dyn` `osmund_abi_core::loader::BinaryLoaderBackend` implementation for Windows PE32+/PE32/ARM64.
+pub struct WinPeBinaryLoader;
+
+impl obuntu_win_platform::osmund_abi_core::loader::BinaryLoaderBackend for WinPeBinaryLoader {
+    #[inline(always)]
+    fn supported_packages(&self) -> &'static [obuntu_win_platform::osmund_abi_core::loader::AppPackageKind] {
+        use obuntu_win_platform::osmund_abi_core::loader::AppPackageKind;
+        const PKGS: &[AppPackageKind] = &[AppPackageKind::WindowsPe];
+        PKGS
+    }
+
+    fn probe_image(
+        &self,
+        bytes: &[u8],
+    ) -> Result<obuntu_win_platform::osmund_abi_core::loader::LoadedImageSummary, String> {
+        use obuntu_win_platform::osmund_abi_core::loader::{GuestArch, LoadedImageSummary};
+        use obuntu_win_platform::osmund_abi_core::GuestBinaryFormat;
+
+        let pe = PeFile::parse(bytes).map_err(|e| format!("invalid PE image: {e}"))?;
+        let arch = match pe.arch() {
+            PeArch::X86_64 | PeArch::X86 => GuestArch::X86_64,
+            PeArch::Arm64 => GuestArch::Aarch64,
+            other => return Err(format!("unsupported PE machine arch: {other:?}")),
+        };
+        Ok(LoadedImageSummary {
+            format: GuestBinaryFormat::Pe32Plus,
+            arch,
+            entry_point: pe.optional.image_base.wrapping_add(pe.optional.entry_point_rva as u64),
+            segment_count: pe.sections.len(),
+            total_mapped_bytes: pe.optional.size_of_image as u64,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obuntu_win_platform::osmund_abi_core::loader::{AppPackageKind, BinaryLoaderBackend, GuestArch};
+
+    #[test]
+    fn win_pe_binary_loader_probes_real_pe64_and_rejects_invalid_bytes() {
+        let loader = WinPeBinaryLoader;
+        assert_eq!(loader.supported_packages(), &[AppPackageKind::WindowsPe]);
+        assert!(loader.probe_image(b"not a pe file").is_err());
+
+        // Minimal valid PE32+ image (DOS + PE\0\0 + COFF + Optional64 + 1 .text section)
+        let mut img = vec![0u8; 0x400];
+        img[0] = b'M';
+        img[1] = b'Z';
+        img[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        img[0x80..0x84].copy_from_slice(b"PE\0\0");
+        // COFF: Machine=AMD64 (0x8664), NumberOfSections=1, SizeOfOptionalHeader=0xF0
+        img[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        img[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+        img[0x94..0x96].copy_from_slice(&0x00F0u16.to_le_bytes());
+        // Optional header (PE32+ magic 0x020B)
+        let opt = 0x98usize;
+        img[opt..opt + 2].copy_from_slice(&0x020Bu16.to_le_bytes());
+        img[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // EntryPoint RVA
+        img[opt + 24..opt + 32].copy_from_slice(&0x0001_4000_0000u64.to_le_bytes()); // ImageBase
+        img[opt + 56..opt + 60].copy_from_slice(&0x4000u32.to_le_bytes()); // SizeOfImage
+        img[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfHeaders
+        // Section header .text
+        let sec = opt + 0xF0;
+        img[sec..sec + 5].copy_from_slice(b".text");
+        img[sec + 8..sec + 12].copy_from_slice(&0x100u32.to_le_bytes()); // VirtualSize
+        img[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // VirtualAddress
+        img[sec + 16..sec + 20].copy_from_slice(&0x100u32.to_le_bytes()); // SizeOfRawData
+        img[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
+        img[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes()); // RX code
+
+        let summary = loader.probe_image(&img).expect("probe valid PE32+");
+        assert_eq!(summary.arch, GuestArch::X86_64);
+        assert_eq!(summary.entry_point, 0x0001_4000_1000);
+        assert_eq!(summary.segment_count, 1);
+        assert_eq!(summary.total_mapped_bytes, 0x4000);
+    }
 }

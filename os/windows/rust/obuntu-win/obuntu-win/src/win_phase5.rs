@@ -46,7 +46,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 // ============================================================================
-// 1. Hardware & System Profiler (`obuntu-win hw [--json]`)
+// 1. Hardware & System Profiler (`osmund-win hw [--json]`)
 // ============================================================================
 
 pub fn collect_hardware_summary() -> HardwareSummary {
@@ -157,7 +157,7 @@ pub fn hw_cli(as_json: bool) {
 }
 
 // ============================================================================
-// 2. Native PnP Device Inspector & Direct Win32 Safe USB Eject (`obuntu-win devices`)
+// 2. Native PnP Device Inspector & Direct Win32 Safe USB Eject (`osmund-win devices`)
 // ============================================================================
 
 pub fn safe_eject_volume(drive_letter: char) -> Result<(), String> {
@@ -250,7 +250,7 @@ pub fn devices_cli(args: &[String], as_json: bool) -> Result<(), String> {
         let drv = args
             .get(2)
             .and_then(|s| s.chars().next())
-            .ok_or("usage: obuntu-win devices eject <DriveLetter>")?;
+            .ok_or("usage: osmund-win devices eject <DriveLetter>")?;
         safe_eject_volume(drv)?;
         if as_json {
             println!("{}", serde_json::json!({ "drive": format!("{}:", drv.to_ascii_uppercase()), "ejected": true }));
@@ -303,7 +303,7 @@ pub fn devices_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 3. Native Environment Variable & PATH Manager (`obuntu-win env ...`)
+// 3. Native Environment Variable & PATH Manager (`osmund-win env ...`)
 // ============================================================================
 
 fn broadcast_env_change() {
@@ -394,7 +394,7 @@ pub fn env_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Stri
 
     match sub {
         "get" => {
-            let key = pos.get(1).ok_or("usage: obuntu-win env get <NAME> [--system]")?;
+            let key = pos.get(1).ok_or("usage: osmund-win env get <NAME> [--system]")?;
             let val = win_ops::reg_query_sz(reg_path, key).unwrap_or_default();
             if as_json {
                 println!("{}", serde_json::json!({ "name": key, "value": val, "system": system }));
@@ -404,8 +404,8 @@ pub fn env_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Stri
             Ok(())
         }
         "set" => {
-            let key = pos.get(1).ok_or("usage: obuntu-win env set <NAME> <VALUE> [--system]")?;
-            let val = pos.get(2).ok_or("usage: obuntu-win env set <NAME> <VALUE> [--system]")?;
+            let key = pos.get(1).ok_or("usage: osmund-win env set <NAME> <VALUE> [--system]")?;
+            let val = pos.get(2).ok_or("usage: osmund-win env set <NAME> <VALUE> [--system]")?;
             if dry_run {
                 println!("[dry-run] Would set {reg_path}\\{key} = {val}");
             } else {
@@ -416,7 +416,7 @@ pub fn env_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Stri
             Ok(())
         }
         "unset" | "delete" => {
-            let key = pos.get(1).ok_or("usage: obuntu-win env unset <NAME> [--system]")?;
+            let key = pos.get(1).ok_or("usage: osmund-win env unset <NAME> [--system]")?;
             if dry_run {
                 println!("[dry-run] Would delete {reg_path}\\{key}");
             } else {
@@ -427,7 +427,7 @@ pub fn env_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Stri
             Ok(())
         }
         "path-add" | "path-remove" => {
-            let dir = pos.get(1).ok_or("usage: obuntu-win env path-add|path-remove <DIR> [--system]")?;
+            let dir = pos.get(1).ok_or("usage: osmund-win env path-add|path-remove <DIR> [--system]")?;
             let cur = win_ops::reg_query_sz(reg_path, "Path").unwrap_or_default();
             let updated = if sub == "path-add" {
                 merge_path_dedup(&cur, dir)
@@ -464,7 +464,7 @@ pub fn env_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Stri
 }
 
 // ============================================================================
-// 4. Guarded Scheduled Tasks Manager (`obuntu-win tasks ...`)
+// 4. Guarded Scheduled Tasks Manager (`osmund-win tasks ...`)
 // ============================================================================
 
 pub fn tasks_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), String> {
@@ -474,7 +474,7 @@ pub fn tasks_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
             let task = args
                 .get(2)
                 .filter(|a| !a.starts_with('-'))
-                .ok_or("usage: obuntu-win tasks disable|enable <\\Task\\Path>")?;
+                .ok_or("usage: osmund-win tasks disable|enable <\\Task\\Path>")?;
             if sub == "disable" && is_protected_scheduled_task(task) {
                 return Err(format!(
                     "[security-guard] REFUSED to disable protected scheduled task '{task}'"
@@ -534,7 +534,7 @@ pub fn tasks_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
 }
 
 // ============================================================================
-// 5. Windows Defender Firewall Viewer (`obuntu-win firewall ...`, Read-Only)
+// 5. Windows Defender Firewall Viewer (`osmund-win firewall ...`, Read-Only)
 // ============================================================================
 
 pub fn firewall_cli(args: &[String], as_json: bool) -> Result<(), String> {
@@ -596,7 +596,7 @@ pub fn firewall_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 6. Native Registry Installed Apps Inventory (`obuntu-win apps ...`)
+// 6. Native Registry Installed Apps Inventory (`osmund-win apps ...`)
 // ============================================================================
 
 fn read_reg_sz_open(hkey: HKEY, name: &str) -> String {

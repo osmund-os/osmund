@@ -1,0 +1,16 @@
+[package]
+name = "osmund-fingerprint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "The Pixel 6 Pro's under-screen fingerprint sensor on OSmund Mobile: runs Google's service in a private root, behind the owner's agreement, and serves the lock screen."
+
+[dependencies]
+flate2 = "1.1"
+osmund-doctor-core = { path = "../../../../core/crates/osmund-doctor-core" }
+rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process"] }
+
+[lints]
+workspace = true

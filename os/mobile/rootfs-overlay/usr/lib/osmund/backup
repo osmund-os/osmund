@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copies of the person's own things: os/mobile/crates/osmund-backup. "backup --help" lists what it does.
+exec "${OSMUND_BACKUP_BIN:-/usr/local/bin/osmund-backup}" "$@"

@@ -118,9 +118,9 @@ fn class_type(class: usize, args: &[u64]) -> u64 {
 fn new_object(md: u64) -> u64 {
     alloc_object(md, INSTANCE_BYTES as usize)
 }
-extern "sysv64" fn class_accessor<const CLASS: usize>(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn class_accessor<const CLASS: usize>(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(descriptors()[CLASS], [a, b, c])
-}
+} }
 
 /// Engine publisher of an instance of one of our classes.
 pub fn native_class_publisher(obj: u64) -> Option<Arc<dyn Pub>> {
@@ -737,9 +737,9 @@ crate::swift_entry!(obuntu_aot_comb_any_publisher_init, body_any_publisher_init)
 
 pub static SPECS: &[&Spec] = &[&ANY_PUBLISHER];
 
-extern "sysv64" fn publisher_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn publisher_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(PUBLISHER_BOX.descriptor(), [a, b, c])
-}
+} }
 /// Position of the classes' own members in their metadata, and its extents.
 static MEMBERS: [usize; 3] = [generic_class::HEADER_BYTES, 2, 13];
 

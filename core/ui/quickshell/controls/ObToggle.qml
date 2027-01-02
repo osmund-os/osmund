@@ -11,8 +11,8 @@ Item {
     property string semanticId: ""
     signal toggled()
     objectName: t.semanticId !== "" ? t.semanticId : t.label
-    implicitWidth: 36
-    implicitHeight: 20
+    implicitWidth: Theme.phone ? Theme.phoneSwitchW : 36
+    implicitHeight: Theme.phone ? Theme.phoneSwitchH : 20
     readonly property color lit: Theme.styled && Theme.phoneIos ? Theme.c.green : Theme.c.accent
     readonly property real radius: height / 2          // for the focus ring
 
@@ -44,5 +44,11 @@ Item {
             Behavior on color { ColorAnimation { duration: Theme.fast } }
         }
     }
-    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: t.toggled() }
+    MouseArea {
+        id: hitArea
+        anchors.fill: parent
+        anchors.margins: Theme.phone ? -Math.max(0, Math.ceil((Theme.controlH - Math.min(parent.width, parent.height)) / 2)) : 0
+        cursorShape: Qt.PointingHandCursor
+        onClicked: t.toggled()
+    }
 }

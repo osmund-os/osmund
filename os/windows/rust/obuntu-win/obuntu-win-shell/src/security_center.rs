@@ -1,4 +1,4 @@
-//! Obuntu Security Center Popup (`obuntu-win-shell.exe --security`).
+//! Obuntu Security Center Popup (`osmund-win-shell.exe --security`).
 //! Matches Obuntu Linux's `overlays/SecurityCenter.qml` look, layout, plain-English findings,
 //! sidebar areas, restart banner, Overview area tiles, and live Fix / Check again actions.
 //! Runs as its own lightweight Win32 GDI process (~4 MB while open, 0 MB once closed).
@@ -135,7 +135,7 @@ struct SecUiState {
 static SEC_STATE: OnceLock<Mutex<SecUiState>> = OnceLock::new();
 
 fn query_live_summary() -> SecurityCenterSummary {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     if let Ok(out) = Command::new(exe)
         .args(["security-status", "--json"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -394,7 +394,7 @@ fn draw_text(hdc: HDC, txt: &str, rc: &RECT, col_hex: &str, font: HFONT, flags: 
 }
 
 fn run_fix_and_refresh(hwnd: HWND, args_list: Vec<Vec<&'static str>>) {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     for args in args_list {
         let _ = Command::new(&exe)
             .args(&args)

@@ -104,27 +104,44 @@ fn json_extract_i32_array4(obj: &str, key: &str) -> Option<[i32; 4]> {
     Some(vals)
 }
 
-fn query_hyprland_monitors_json() -> Option<String> {
-    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
-    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
-    if sig.is_empty() {
-        return None;
+fn query_compositor_monitors_json() -> Option<String> {
+    // 1. Prefer native OSmund WM (`osmund-wm`) IPC socket if advertised
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
+    if let Ok(sock) = std::env::var("OSMUND_WM_SOCKET") {
+        if !sock.is_empty() {
+            candidates.push(PathBuf::from(sock));
+        }
     }
-    let sock_path = PathBuf::from(runtime_dir).join("hypr").join(sig).join(".socket.sock");
-    let mut stream = UnixStream::connect(sock_path).ok()?;
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(40)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(40)));
-    stream.write_all(b"j/monitors").ok()?;
-    let mut out = String::new();
-    let _ = stream.read_to_string(&mut out);
-    if out.is_empty() { None } else { Some(out) }
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+        let rt = PathBuf::from(&runtime_dir);
+        candidates.push(rt.join("osmund-wm.sock"));
+        if let Ok(sig) = std::env::var("HYPRLAND_INSTANCE_SIGNATURE") {
+            if !sig.is_empty() {
+                candidates.push(rt.join("hypr").join(sig).join(".socket.sock"));
+            }
+        }
+    }
+    for sock_path in candidates {
+        let Ok(mut stream) = UnixStream::connect(&sock_path) else { continue };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(40)));
+        let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(40)));
+        if stream.write_all(b"j/monitors").is_err() {
+            continue;
+        }
+        let mut out = String::new();
+        let _ = stream.read_to_string(&mut out);
+        if !out.is_empty() && out.contains("\"width\"") {
+            return Some(out);
+        }
+    }
+    None
 }
 
 fn detect_host_display_metrics() -> HostDisplayMetrics {
     let mut m = HostDisplayMetrics::default();
 
-    // 1. Direct zero-subprocess Hyprland IPC socket probe (takes <0.2ms)
-    if let Some(json) = query_hyprland_monitors_json() {
+    // 1. Direct zero-subprocess osmund-wm / Hyprland IPC socket probe (takes <0.2ms)
+    if let Some(json) = query_compositor_monitors_json() {
         // Split top-level monitor objects cleanly by `"id":` and pick the focused one (or first active).
         let chunks: Vec<&str> = json.split("\"id\":").skip(1).collect();
         let chosen = chunks
@@ -185,6 +202,24 @@ fn detect_host_display_metrics() -> HostDisplayMetrics {
             m.scale_milli = scale_milli;
             m.logical_w = ((m.physical_w as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
             m.logical_h = ((m.physical_h as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+        }
+    }
+
+    // 3. OSmund Mobile curved-edge / notch safe-area insets override (`OSMUND_SAFE_AREA_INSETS="top,right,bottom,left"`)
+    if let Ok(insets) = std::env::var("OSMUND_SAFE_AREA_INSETS") {
+        let vals: Vec<i32> = insets
+            .split(',')
+            .filter_map(|p| p.trim().parse::<i32>().ok())
+            .collect();
+        if vals.len() == 4 {
+            let top = vals[0].clamp(0, m.physical_h as i32 / 3);
+            let right = vals[1].clamp(0, m.physical_w as i32 / 3);
+            let bottom = vals[2].clamp(0, m.physical_h as i32 / 3);
+            let left = vals[3].clamp(0, m.physical_w as i32 / 3);
+            m.work_left = m.work_left.max(left);
+            m.work_top = m.work_top.max(top);
+            m.work_right = m.work_right.min(m.physical_w as i32 - right);
+            m.work_bottom = m.work_bottom.min(m.physical_h as i32 - bottom);
         }
     }
 
@@ -318,6 +353,11 @@ extern "C" {
     fn sendmsg(sockfd: c_int, msg: *const MsgHdr, flags: c_int) -> isize;
 }
 
+#[cfg(target_arch = "x86_64")]
+const SYS_MEMFD_CREATE: i64 = 319;
+#[cfg(target_arch = "aarch64")]
+const SYS_MEMFD_CREATE: i64 = 279;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 const SYS_MEMFD_CREATE: i64 = 319;
 const MFD_CLOEXEC: u32 = 1;
 const SOL_SOCKET: c_int = 1;
@@ -663,8 +703,15 @@ impl NativeWaylandWindow {
         let _ = self.send(&st.finish());
     }
 
-    /// Presents an RGBA8888 pixel buffer onto the native Hyprland Wayland surface.
-    pub fn present_rgba(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    /// Presents an RGBA8888 pixel buffer onto the native `osmund-wm` / Hyprland Wayland surface
+    /// using zero-allocation stack-resident partial damage (`osmund_abi_core::damage::DamageRegion`).
+    pub fn present_rgba_damaged(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        damage: &osmund_abi_core::damage::DamageRegion,
+    ) -> Result<(), String> {
         let w = width.max(1);
         let h = height.max(1);
         let need_realloc = match self.shm.as_ref() {
@@ -703,40 +750,57 @@ impl NativeWaylandWindow {
         if let Some(shm) = self.shm.as_mut() {
             shm.write_rgba(rgba);
         }
-        // When running on a HiDPI/fractional-scale display (e.g., 1.25x = 120 DPI on Hyprland),
-        // map our physical-pixel SHM buffer directly to logical surface dimensions via wp_viewport
-        // so the compositor displays razor-sharp 1:1 native pixels with ZERO scaling blur!
+        // Coalesce optional wp_viewport::set_destination (16B) + wl_surface::attach (20B)
+        // + up to 8 x wl_surface::damage_buffer (192B) + wl_surface::commit (8B) into ONE
+        // stack buffer (<= 236B) with ZERO heap allocations and ONE socket write syscall!
+        let mut pkt = [0u8; 256];
+        let mut off = 0usize;
         if self.viewport_id != 0 && self.scale_milli > 1000 {
             let sm = self.scale_milli as u64;
             let dst_w = (((w as u64) * 1000 + sm / 2) / sm).max(1) as i32;
             let dst_h = (((h as u64) * 1000 + sm / 2) / sm).max(1) as i32;
-            let mut vpkt = [0u8; 16];
-            vpkt[0..4].copy_from_slice(&self.viewport_id.to_ne_bytes());
-            vpkt[4..8].copy_from_slice(&((16u32 << 16) | (WP_VIEWPORT_SET_DESTINATION as u32)).to_ne_bytes());
-            vpkt[8..12].copy_from_slice(&dst_w.to_ne_bytes());
-            vpkt[12..16].copy_from_slice(&dst_h.to_ne_bytes());
-            self.send(&vpkt)?;
+            pkt[off..off + 4].copy_from_slice(&self.viewport_id.to_ne_bytes());
+            pkt[off + 4..off + 8].copy_from_slice(&((16u32 << 16) | (WP_VIEWPORT_SET_DESTINATION as u32)).to_ne_bytes());
+            pkt[off + 8..off + 12].copy_from_slice(&dst_w.to_ne_bytes());
+            pkt[off + 12..off + 16].copy_from_slice(&dst_h.to_ne_bytes());
+            off += 16;
         }
-        // Coalesce attach (20B) + damage_buffer (24B) + commit (8B) into ONE 52-byte stack buffer
-        // with ZERO heap allocations and a SINGLE socket write syscall per frame!
-        let mut pkt = [0u8; 52];
-        // wl_surface::attach (id, (20 << 16) | op=1, buffer_id, x=0, y=0)
-        pkt[0..4].copy_from_slice(&self.surface_id.to_ne_bytes());
-        pkt[4..8].copy_from_slice(&((20u32 << 16) | (WL_SURFACE_ATTACH as u32)).to_ne_bytes());
-        pkt[8..12].copy_from_slice(&self.buffer_id.to_ne_bytes());
-        // pkt[12..20] already 0 (x=0, y=0)
-        // wl_surface::damage_buffer (id, (24 << 16) | op=9, x=0, y=0, w, h)
-        pkt[20..24].copy_from_slice(&self.surface_id.to_ne_bytes());
-        pkt[24..28].copy_from_slice(&((24u32 << 16) | (WL_SURFACE_DAMAGE_BUFFER as u32)).to_ne_bytes());
-        // pkt[28..36] already 0 (x=0, y=0)
-        pkt[36..40].copy_from_slice(&(w as i32).to_ne_bytes());
-        pkt[40..44].copy_from_slice(&(h as i32).to_ne_bytes());
-        // wl_surface::commit (id, (8 << 16) | op=6)
-        pkt[44..48].copy_from_slice(&self.surface_id.to_ne_bytes());
-        pkt[48..52].copy_from_slice(&((8u32 << 16) | (WL_SURFACE_COMMIT as u32)).to_ne_bytes());
+        // wl_surface::attach (20B)
+        pkt[off..off + 4].copy_from_slice(&self.surface_id.to_ne_bytes());
+        pkt[off + 4..off + 8].copy_from_slice(&((20u32 << 16) | (WL_SURFACE_ATTACH as u32)).to_ne_bytes());
+        pkt[off + 8..off + 12].copy_from_slice(&self.buffer_id.to_ne_bytes());
+        off += 20;
+        // wl_surface::damage_buffer (24B per rect; falls back to full buffer on realloc or empty/full damage)
+        if need_realloc || damage.is_empty() || damage.is_full_damage() {
+            pkt[off..off + 4].copy_from_slice(&self.surface_id.to_ne_bytes());
+            pkt[off + 4..off + 8].copy_from_slice(&((24u32 << 16) | (WL_SURFACE_DAMAGE_BUFFER as u32)).to_ne_bytes());
+            pkt[off + 16..off + 20].copy_from_slice(&(w as i32).to_ne_bytes());
+            pkt[off + 20..off + 24].copy_from_slice(&(h as i32).to_ne_bytes());
+            off += 24;
+        } else {
+            for r in damage.as_slice() {
+                pkt[off..off + 4].copy_from_slice(&self.surface_id.to_ne_bytes());
+                pkt[off + 4..off + 8].copy_from_slice(&((24u32 << 16) | (WL_SURFACE_DAMAGE_BUFFER as u32)).to_ne_bytes());
+                pkt[off + 8..off + 12].copy_from_slice(&r.x.to_ne_bytes());
+                pkt[off + 12..off + 16].copy_from_slice(&r.y.to_ne_bytes());
+                pkt[off + 16..off + 20].copy_from_slice(&(r.width as i32).to_ne_bytes());
+                pkt[off + 20..off + 24].copy_from_slice(&(r.height as i32).to_ne_bytes());
+                off += 24;
+            }
+        }
+        // wl_surface::commit (8B)
+        pkt[off..off + 4].copy_from_slice(&self.surface_id.to_ne_bytes());
+        pkt[off + 4..off + 8].copy_from_slice(&((8u32 << 16) | (WL_SURFACE_COMMIT as u32)).to_ne_bytes());
+        off += 8;
         let _ = WL_SURFACE_DAMAGE;
-        self.send(&pkt)?;
+        self.send(&pkt[..off])?;
         Ok(())
+    }
+
+    /// Presents an RGBA8888 pixel buffer onto the native `osmund-wm` / Hyprland Wayland surface.
+    pub fn present_rgba(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+        let full = osmund_abi_core::damage::DamageRegion::full(width.max(1), height.max(1));
+        self.present_rgba_damaged(width, height, rgba, &full)
     }
 
     pub fn pump_events(&mut self) {

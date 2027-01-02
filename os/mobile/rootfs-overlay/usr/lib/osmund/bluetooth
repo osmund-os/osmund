@@ -1,25 +1,4 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# bluetooth get | on | off: whether it is on, and what is connected. One line of JSON.
-set -u
-ask() { timeout 4 bluetoothctl "$@" 2>/dev/null; }
-case "${1:-get}" in
-  on) rfkill unblock bluetooth 2>/dev/null; ask power on >/dev/null ;;
-  off) ask power off >/dev/null ;;
-  get) ;;
-  *) echo "bluetooth: get | on | off" >&2; exit 2 ;;
-esac
-show="$(ask show)"
-[ -n "$show" ] || { echo '{"present":false,"on":false,"devices":[]}'; exit 0; }
-on=false; case "$show" in *"Powered: yes"*) on=true ;; esac
-list=
-if $on; then
-  list="$(ask devices Connected | while read -r _ mac name; do
-    case "$mac" in ??:??:??:??:??:??) ;; *) continue ;; esac
-    left="$(ask info "$mac" | sed -n 's/.*Battery Percentage:.*(\([0-9]*\)).*/\1/p' | head -n1)"
-    # A name is whatever its maker or owner typed: keep it inside its quotes
-    name="$(printf '%s' "$name" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"
-    printf '{"name":"%s","battery":%s},' "$name" "${left:-null}"
-  done)"
-fi
-printf '{"present":true,"on":%s,"devices":[%s]}\n' "$on" "${list%,}"
+# Bluetooth: os/mobile/crates/osmund-bluetooth. "bluetooth --help" lists what it does. The shell starts "serve".
+exec "${OSMUND_BLUETOOTH_BIN:-/usr/local/bin/osmund-bluetooth}" "$@"

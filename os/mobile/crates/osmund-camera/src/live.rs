@@ -6,11 +6,41 @@ use crate::develop::{Look, Meter, Picture, Recipe, COLOUR};
 use crate::raw::Raw;
 
 /// Pixels worked on together: small enough to stay in the fastest memory
-const RUN: usize = 64;
+pub(crate) const RUN: usize = 64;
 /// Sensor rows turned together: their pixels fill whole cache lines of the picture
 const ROWS: usize = 16;
 /// Picture rows one thread takes at a time
 const BAND: usize = 64;
+
+/// Between 0 and 1. Written as plain choices, which every processor has as single vector steps; `clamp` also looks
+/// after numbers that can't occur here, and takes three times as long
+#[inline(always)]
+pub(crate) fn hold(v: f32) -> f32 {
+    let v = if v > 0.0 { v } else { 0.0 };
+    if v < 1.0 {
+        v
+    } else {
+        1.0
+    }
+}
+
+/// From light, 0 to 1 in each colour, to the screen's pixels.
+#[inline(always)]
+pub(crate) fn paint(recipe: &Recipe, c: &[[f32; RUN]; 3], out: &mut [[u8; 4]]) {
+    let n = out.len().min(RUN);
+    let mut at = [[0u32; RUN]; 3];
+    for (at, m) in at.iter_mut().zip(COLOUR) {
+        for i in 0..n {
+            let v = m[0] * c[0][i] + m[1] * c[1][i] + m[2] * c[2][i];
+            // The sum is a number whose lowest bits are the whole part wanted; `as i32` is far slower
+            at[i] = (hold(v) * 4095.0 + 12_582_912.0).to_bits();
+        }
+    }
+    let tone = |v: u32| recipe.tone[(v & 4095) as usize];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = [tone(at[2][i]), tone(at[1][i]), tone(at[0][i]), 255];
+    }
+}
 
 /// The size, before it is made to fit, of the live picture of a frame.
 pub fn size(raw: &Raw, turns: u8) -> (usize, usize) {
@@ -35,16 +65,6 @@ fn run(recipe: &Recipe, lines: &Lines, shade: impl Fn(usize) -> f32, out: &mut [
     let (red, blue) = (&lines.red[..n], &lines.blue[..n]);
     let mut c = [[0.0f32; RUN]; 3];
     let [k0, k1, k2] = recipe.gains.map(|g| g * recipe.scale);
-    // Written as plain choices and one addition, which every processor has as single vector steps; `clamp` and
-    // `as i32` also look after numbers that can't occur here, and take three times as long
-    let hold = |v: f32| {
-        let v = if v > 0.0 { v } else { 0.0 };
-        if v < 1.0 {
-            v
-        } else {
-            1.0
-        }
-    };
     let light = |v: u16, k: f32| hold((f32::from(v) - recipe.black) * k);
     let light2 = |v: u16, k: f32| hold((f32::from(v) * 0.5 - recipe.black) * k);
     // The side is fixed for a whole frame: known here, both loops become plain vector work
@@ -69,18 +89,7 @@ fn run(recipe: &Recipe, lines: &Lines, shade: impl Fn(usize) -> f32, out: &mut [
             }
         }
     }
-    let mut at = [[0u32; RUN]; 3];
-    for (at, m) in at.iter_mut().zip(COLOUR) {
-        for i in 0..n {
-            let v = m[0] * c[0][i] + m[1] * c[1][i] + m[2] * c[2][i];
-            // The sum is a number whose lowest bits are the whole part wanted
-            at[i] = (hold(v) * 4095.0 + 12_582_912.0).to_bits();
-        }
-    }
-    let tone = |v: u32| recipe.tone[(v & 4095) as usize];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = [tone(at[2][i]), tone(at[1][i]), tone(at[0][i]), 255];
-    }
+    paint(recipe, &c, out);
 }
 
 /// Fills `out` (width * height * 4 bytes, no gaps) with the upright picture.

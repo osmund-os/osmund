@@ -586,7 +586,7 @@ def _human_list(ts: list[dict[str, Any]]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap_ = argparse.ArgumentParser(prog="obuntu-ai threads", description="Obuntu AI threads: several AI coding "
+    ap_ = argparse.ArgumentParser(prog="obuntu-ai threads", description="OSmund AI threads: several AI coding "
                                   "threads at once, routed across your providers and accounts, sandboxed.")
     sub = ap_.add_subparsers(dest="cmd")
     ls = sub.add_parser("list", help="All threads")

@@ -1,0 +1,13 @@
+[Unit]
+Description=Answer one question about updates, and do what it asks
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/bin/osmund-update serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+PrivateTmp=yes
+# The person's files are never opened here: an update from a file comes over the socket
+ProtectHome=yes
+UMask=0022

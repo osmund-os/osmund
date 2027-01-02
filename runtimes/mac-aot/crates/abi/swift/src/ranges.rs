@@ -62,21 +62,21 @@ fn range_expression_proto() -> u64 {
     })
 }
 
-extern "sysv64" fn range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[0], [bound, comparable, 0])
-}
-extern "sysv64" fn closed_range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn closed_range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[1], [bound, comparable, 0])
-}
-extern "sysv64" fn partial_from_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn partial_from_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[2], [bound, comparable, 0])
-}
-extern "sysv64" fn partial_up_to_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn partial_up_to_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[3], [bound, comparable, 0])
-}
-extern "sysv64" fn partial_through_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn partial_through_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[4], [bound, comparable, 0])
-}
+} }
 
 /// `PartialRange{From,UpTo,Through}.init(_ bound: Bound)`: moves indirect `Bound` at `arg(0)`
 /// (type in `arg(1)`) into `f.indirect`.
@@ -237,7 +237,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$ss19PartialRangeThroughVMa", partial_through_accessor as *const () as usize),
         ("_$ss19PartialRangeThroughVyxGSXsMc", c_through as usize),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

@@ -169,9 +169,9 @@ pub fn wrap_object(out: u64, object: u64) {
     wrap(out, holder.as_ptr() as u64, ty, crate::hash_table::hashable(ty));
 }
 
-extern "sysv64" fn accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: any_hashable_type() as *const c_void, state: 0 }
-}
+} }
 // init<H: Hashable>(_:): arg0 = &value (+1), arg1 = H, arg2 = its table
 extern "C" fn body_init(f: &mut SwiftFrame) {
     wrap(f.indirect, f.arg(0), f.arg(1), f.arg(2));

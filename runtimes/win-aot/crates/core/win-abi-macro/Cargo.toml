@@ -1,0 +1,11 @@
+[package]
+name = "obuntu-win-abi-macro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

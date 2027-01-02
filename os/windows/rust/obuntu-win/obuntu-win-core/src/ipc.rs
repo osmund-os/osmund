@@ -1,4 +1,4 @@
-//! Named-pipe JSON IPC protocol between `obuntu-win-wm`, `obuntu-win-shell`, and `obuntu-win`.
+//! Named-pipe JSON IPC protocol between `osmund-win-wm`, `osmund-win-shell`, and `obuntu-win`.
 
 use crate::layout::LayoutMode;
 use serde::{Deserialize, Serialize};

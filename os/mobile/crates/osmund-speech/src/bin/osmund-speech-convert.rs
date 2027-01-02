@@ -6,113 +6,14 @@
 //! Matrices go to 8 bits, each block of 128 numbers with its own step. `float` leaves them as they are, to prove the
 //! sums right, and `float=look,.narrow` only those with one of these in their names, to find what 8 bits do to which.
 
-use std::error::Error;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
-use osmund_speech::maths::{to_8_bits, BLOCK};
-use osmund_speech::weights::{ALIGN, MAGIC};
+use osmund_speech::published::{Done, Ours, Published};
 use serde_json::{json, Map, Value};
-
-struct From {
-    bytes: Vec<u8>,
-    about: Value,
-    data: usize,
-    used: std::collections::BTreeSet<String>,
-}
 
 /// These stay as they are: they are small
 const FULL: [&str; 1] = ["front."];
-
-type Done<T> = Result<T, Box<dyn Error>>;
-
-impl From {
-    fn open(path: &Path) -> Done<Self> {
-        let bytes = fs::read(path)?;
-        let n = usize::try_from(u64::from_le_bytes(*bytes.first_chunk().ok_or("too short")?))?;
-        let about = serde_json::from_slice(bytes.get(8..8 + n).ok_or("too short")?)?;
-        Ok(Self {
-            bytes,
-            about,
-            data: 8 + n,
-            used: std::collections::BTreeSet::new(),
-        })
-    }
-    fn get(&mut self, name: &str) -> Done<(Vec<usize>, Vec<f32>)> {
-        let t = &self.about[name];
-        if t["dtype"] != "F32" {
-            return Err(format!("{name}: missing, or not F32").into());
-        }
-        let list = |v: &Value| -> Vec<usize> {
-            v.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|n| usize::try_from(n.as_u64()?).ok())
-                .collect()
-        };
-        let (shape, at) = (list(&t["shape"]), list(&t["data_offsets"]));
-        let b = self
-            .bytes
-            .get(self.data + at[0]..self.data + at[1])
-            .ok_or("offsets")?;
-        self.used.insert(name.to_string());
-        Ok((
-            shape,
-            b.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect(),
-        ))
-    }
-}
-
-struct To {
-    parts: Map<String, Value>,
-    data: Vec<u8>,
-    float: Vec<String>,
-}
-
-impl To {
-    fn put(
-        &mut self,
-        name: &str,
-        rows: usize,
-        cols: usize,
-        kind: &str,
-        b: impl IntoIterator<Item = u8>,
-    ) {
-        self.data.resize(self.data.len().next_multiple_of(ALIGN), 0);
-        self.parts
-            .insert(name.into(), json!([self.data.len(), rows, cols, kind]));
-        self.data.extend(b);
-    }
-    fn floats(&mut self, name: &str, rows: usize, cols: usize, x: &[f32]) {
-        self.put(
-            name,
-            rows,
-            cols,
-            "f32",
-            x.iter().flat_map(|v| v.to_le_bytes()),
-        );
-    }
-    fn matrix(&mut self, name: &str, rows: usize, cols: usize, x: &[f32]) {
-        let name = format!("{name}.weight");
-        if self.float.iter().any(|f| name.contains(f)) {
-            return self.floats(&name, rows, cols, x);
-        }
-        let (mut small, mut steps) = (
-            Vec::with_capacity(rows * cols.next_multiple_of(BLOCK)),
-            Vec::new(),
-        );
-        x.chunks_exact(cols)
-            .for_each(|row| to_8_bits(row, &mut small, &mut steps));
-        let mut b: Vec<u8> = small.into_iter().map(i8::cast_unsigned).collect();
-        b.extend(steps.iter().flat_map(|v| v.to_le_bytes()));
-        self.put(&name, rows, cols, "i8", b);
-    }
-}
 
 /// Shape `[a, b, c]` to rows of `a` with the last of the three before the middle one
 fn turned(x: &[f32], a: usize, b: usize, c: usize) -> Vec<f32> {
@@ -151,12 +52,8 @@ fn main() -> Done<()> {
         Some(("float", parts)) => parts.split(',').map(str::to_string).collect(),
         Some(_) => return Err("the last word can only be float".into()),
     };
-    let mut from = From::open(&dir.join("model.safetensors"))?;
-    let mut to = To {
-        parts: Map::new(),
-        data: Vec::new(),
-        float,
-    };
+    let mut from = Published::open(&dir.join("model.safetensors"))?;
+    let mut to = Ours::new(float);
     let mut sizes = Map::new();
 
     // The pieces every language shares, and then those of this one
@@ -174,7 +71,7 @@ fn main() -> Done<()> {
     let pieces = shared + own;
 
     // A matrix as it is, with what is added to it
-    let plain = |from: &mut From, to: &mut To, t: &str, f: &str| -> Done<(usize, usize)> {
+    let plain = |from: &mut Published, to: &mut Ours, t: &str, f: &str| -> Done<(usize, usize)> {
         let (shape, x) = from.get(&format!("{f}.weight"))?;
         let (rows, cols) = (shape[0], shape[1..].iter().product());
         to.matrix(t, rows, cols, &x);
@@ -188,7 +85,7 @@ fn main() -> Done<()> {
         }
         Ok((rows, cols))
     };
-    let norm = |from: &mut From, to: &mut To, t: &str, f: &str| -> Done<()> {
+    let norm = |from: &mut Published, to: &mut Ours, t: &str, f: &str| -> Done<()> {
         let x = from.get(&format!("{f}.bias"))?.1;
         to.floats(&format!("{t}.from"), 1, x.len(), &x);
         to.floats(
@@ -433,10 +330,7 @@ fn main() -> Done<()> {
         from.used
             .extend(["weight", "bias"].map(|p| format!("{f}.{p}")));
     }
-    let about = from.about.as_object().into_iter().flatten().map(|x| x.0);
-    let left: Vec<_> = about
-        .filter(|k| *k != "__metadata__" && !from.used.contains(*k))
-        .collect();
+    let left = from.left();
     if !left.is_empty() {
         return Err(format!("parts nobody asked for: {left:?}").into());
     }
@@ -472,20 +366,6 @@ fn main() -> Done<()> {
         "made": "by osmund-speech-convert from TinyASR (TelegramMessenger/TinyASR), Apache-2.0",
         "language": language,
         "sizes": sizes,
-        "parts": to.parts,
     });
-    let about = serde_json::to_vec(&about)?;
-    let mut f = fs::File::create(out)?;
-    f.write_all(MAGIC)?;
-    f.write_all(&u32::try_from(about.len())?.to_le_bytes())?;
-    f.write_all(&about)?;
-    f.write_all(&vec![
-        0;
-        (12 + about.len()).next_multiple_of(ALIGN)
-            - 12
-            - about.len()
-    ])?;
-    f.write_all(&to.data)?;
-    println!("{out}: {} bytes", to.data.len());
-    Ok(())
+    to.save(about, out)
 }

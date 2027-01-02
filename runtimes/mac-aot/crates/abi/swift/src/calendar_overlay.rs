@@ -175,9 +175,9 @@ fn types() -> &'static Types {
 }
 macro_rules! metadata_accessors {
     ($($name:ident => $field:ident),* $(,)?) => {
-        $(extern "sysv64" fn $name(_request: usize) -> MetadataResponse {
+        $($crate::swift_abi_fn! { fn $name(_request: usize) -> MetadataResponse {
             MetadataResponse { value: types().$field as *const c_void, state: 0 }
-        })*
+        } })*
     };
 }
 metadata_accessors! {

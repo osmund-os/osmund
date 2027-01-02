@@ -61,6 +61,7 @@ Rectangle {
         }
         Text {
             text: b.text
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             color: b.ink
             font.family: Theme.font

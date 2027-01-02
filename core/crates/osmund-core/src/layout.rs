@@ -209,6 +209,65 @@ impl FromStr for TitlebarButtons {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FleaLayoutMode {
+    /// Default OSmund Flea / Mobile Files chrome.
+    Osmund,
+    /// Apple Finder (desktop) / iOS Files (mobile) chrome.
+    Finder,
+    /// Windows File Explorer chrome.
+    Explorer,
+    /// Android Files / Ubuntu Files chrome.
+    Files,
+    /// Keyboard-first dual-pane commander chrome (Omarchy).
+    Commander,
+}
+
+impl FleaLayoutMode {
+    #[inline(always)]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Osmund => "osmund",
+            Self::Finder => "finder",
+            Self::Explorer => "explorer",
+            Self::Files => "files",
+            Self::Commander => "commander",
+        }
+    }
+
+    /// Maps a built-in OSmund layout ID (or alias) to its canonical Flea / Files layout mode.
+    #[inline]
+    pub fn for_layout_id(layout_id: &str) -> Self {
+        match layout_id.trim().to_ascii_lowercase().as_str() {
+            "macos" | "mac" | "apple" | "ios" | "finder" => Self::Finder,
+            "windows-11" | "win11" | "windows" | "explorer" => Self::Explorer,
+            "ubuntu" | "android" | "files" => Self::Files,
+            "omarchy" | "commander" => Self::Commander,
+            _ => Self::Osmund,
+        }
+    }
+}
+
+impl FromStr for FleaLayoutMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "osmund" | "flea" | "default" => Ok(Self::Osmund),
+            "finder" | "apple" | "macos" | "ios" => Ok(Self::Finder),
+            "explorer" | "windows" | "windows-11" => Ok(Self::Explorer),
+            "files" | "android" | "nautilus" | "ubuntu" => Ok(Self::Files),
+            "commander" | "dual-pane" | "omarchy" => Ok(Self::Commander),
+            other => Err(format!("invalid flea layout mode: {other}")),
+        }
+    }
+}
+
+impl fmt::Display for FleaLayoutMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl fmt::Display for BarPosition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -234,8 +293,9 @@ pub struct LayoutSpec {
     pub gaps_in_px: u16,
     pub gaps_out_px: u16,
     pub border_px: u16,
-    /// Strictly optional/reserved hint for future upstream `thisisgm/flea` layout support
-    /// (no-op unless upstream Flea supports it).
+    /// Active cross-platform file-manager chrome mode for Flea (`osmund-os/flea`) and Mobile Files
+    /// (`osmund`, `finder`, `explorer`, `files`, `commander`) — keeps full feature parity while
+    /// adapting chrome to the active layout mode.
     pub flea_layout: Option<String>,
     pub preferred_theme: Option<String>,
     /// Modular installable layout package name (`osmund-layout-windows`, `osmund-layout-macos`,
@@ -281,6 +341,16 @@ impl LayoutSpec {
     pub const fn is_morphglass_active(&self) -> bool {
         matches!(self.window_layout, WindowLayoutMode::MorphGlass)
             || (matches!(self.window_layout, WindowLayoutMode::Freedom) && self.morphglass_enabled)
+    }
+
+    /// Resolves the active `FleaLayoutMode` for this layout, falling back to the layout ID
+    /// when `flea_layout` is omitted in an older or custom layout file.
+    #[inline]
+    pub fn effective_flea_layout(&self) -> FleaLayoutMode {
+        self.flea_layout
+            .as_deref()
+            .and_then(|s| FleaLayoutMode::from_str(s).ok())
+            .unwrap_or_else(|| FleaLayoutMode::for_layout_id(&self.id))
     }
 
     /// Serializes a deterministic canonical JSON document for `~/.config/osmund/current/layout.json`.
@@ -414,7 +484,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 6,
             gaps_out_px: 10,
             border_px: 1,
-            flea_layout: None,
+            flea_layout: Some(FleaLayoutMode::Osmund.as_str().into()),
             preferred_theme: Some("osmund-liquid-glass".into()),
             package_id: None,
             addon_id: None,
@@ -434,7 +504,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 0,
             gaps_out_px: 0,
             border_px: 1,
-            flea_layout: None,
+            flea_layout: Some(FleaLayoutMode::Explorer.as_str().into()),
             preferred_theme: None,
             package_id: Some(LAYOUT_PACKAGE_WINDOWS.into()),
             addon_id: Some("osmund-layout-windows-11".into()),
@@ -454,7 +524,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 4,
             gaps_out_px: 8,
             border_px: 2,
-            flea_layout: None,
+            flea_layout: Some(FleaLayoutMode::Commander.as_str().into()),
             preferred_theme: Some("osmund-admiralty".into()),
             package_id: Some(LAYOUT_PACKAGE_OMARCHY.into()),
             addon_id: Some("osmund-layout-omarchy".into()),
@@ -474,7 +544,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 4,
             gaps_out_px: 6,
             border_px: 1,
-            flea_layout: None,
+            flea_layout: Some(FleaLayoutMode::Files.as_str().into()),
             preferred_theme: None,
             package_id: Some(LAYOUT_PACKAGE_UBUNTU.into()),
             addon_id: Some("osmund-layout-ubuntu".into()),
@@ -494,7 +564,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 8,
             gaps_out_px: 12,
             border_px: 1,
-            flea_layout: None,
+            flea_layout: Some(FleaLayoutMode::Finder.as_str().into()),
             preferred_theme: Some("osmund-liquid-glass".into()),
             package_id: Some(LAYOUT_PACKAGE_MACOS.into()),
             addon_id: Some("osmund-layout-macos".into()),
@@ -796,7 +866,17 @@ mod tests {
         assert_eq!(win11.bar, BarPosition::Bottom);
         assert_eq!(win11.bar_height_px, 48);
         assert_eq!(win11.taskbar, TaskbarMode::Centered);
-        assert_eq!(win11.flea_layout, None);
+        assert_eq!(win11.flea_layout.as_deref(), Some("explorer"));
+        assert_eq!(win11.effective_flea_layout(), FleaLayoutMode::Explorer);
+
+        assert_eq!(builtin_layout("osmund").unwrap().effective_flea_layout(), FleaLayoutMode::Osmund);
+        assert_eq!(builtin_layout("macos").unwrap().effective_flea_layout(), FleaLayoutMode::Finder);
+        assert_eq!(builtin_layout("ubuntu").unwrap().effective_flea_layout(), FleaLayoutMode::Files);
+        assert_eq!(builtin_layout("omarchy").unwrap().effective_flea_layout(), FleaLayoutMode::Commander);
+        assert_eq!(FleaLayoutMode::from_str("flea").unwrap(), FleaLayoutMode::Osmund);
+        assert_eq!(FleaLayoutMode::from_str("ios").unwrap(), FleaLayoutMode::Finder);
+        assert_eq!(FleaLayoutMode::from_str("android").unwrap(), FleaLayoutMode::Files);
+        assert!(FleaLayoutMode::from_str("unknown").is_err());
     }
 
     #[test]

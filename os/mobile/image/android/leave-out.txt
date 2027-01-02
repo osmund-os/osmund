@@ -1,0 +1,49 @@
+# What is not fetched for our Android image. "part", or "part: folder" for one folder in a part.
+prebuilts/clang/host/darwin-x86
+prebuilts/go/darwin-x86
+prebuilts/gcc/darwin-x86
+prebuilts/gcc/linux-x86/host/x86_64-w64-mingw32-4.8
+prebuilts/android-emulator
+prebuilts/abi-dumps
+prebuilts/vndk
+prebuilts/remoteexecution-client
+prebuilts/jdk/jdk8
+prebuilts/module_sdk
+prebuilts/tools
+cts
+test
+platform_testing
+developers
+kernel/prebuilts
+device/google
+device/linaro
+device/amlogic
+device/sample
+device/ti
+external/deqp
+external/google-cloud-java
+external/swiftshader
+external/opencl
+external/tensorflow
+tools/tradefederation
+tools/asuite
+hardware/google
+hardware/qcom
+hardware/samsung
+hardware/st
+hardware/nxp
+hardware/ti
+hardware/broadcom
+hardware/invensense
+hardware/synaptics
+# Only the compiler version that this release builds with
+prebuilts/clang/host/linux-x86: clang-r5473
+prebuilts/clang/host/linux-x86: clang-r574158
+prebuilts/clang/host/linux-x86: clang-r563880/
+prebuilts/rust: (darwin|windows)
+prebuilts/misc: common/robolectric
+prebuilts/build-tools: darwin
+# Only the newest web engine, for arm64
+external/chromium-webview: (?!141\.0\.7366\.2/arm64)
+frameworks/base: (media/tests|docs/downloads)
+packages/modules/Virtualization: guest/kernel

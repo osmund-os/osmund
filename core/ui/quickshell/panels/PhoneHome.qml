@@ -4,6 +4,7 @@ import QtQuick
 import qs.controls
 import qs.home
 import qs.theme
+import "AndroidWords.js" as Words
 
 // Home: the clock in the OSmund ring, your apps, and the search box that opens the same menu as
 // Super+Space on the desktop. Swipe up for all apps, down for quick settings.
@@ -42,11 +43,21 @@ Item {
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },
         { id: "tailscale", name: "Tailscale", icon: "/usr/share/osmund/mobile/tailscale.png", own: true }
+    ].concat(home.everyday)
+    // These start on the second screen of home, and never take the place of what people had on the first
+    readonly property var everyday: [
+        { id: "photos", name: "Photos", glyph: "photos" },
+        { id: "calendar", name: "Calendar", glyph: "calendar" },
+        { id: "notes", name: "Notes", glyph: "note" },
+        { id: "weather", name: "Weather", glyph: "suncloud" },
+        { id: "calculator", name: "Calculator", glyph: "calculator" }
     ]
     // OSmund's own apps first, then every installed Linux app
     readonly property var allAppsList: {
         const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
-        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
+        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0)
+            // A name from an APK is a stranger's: shown short, and without tricks
+            .map(a => String(a.id).indexOf("android.") !== 0 ? a : { id: String(a.id), name: Words.nameOf(a), icon: a.icon, execString: "", categories: a.categories, android: true });
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
@@ -75,9 +86,11 @@ Item {
             home.cameDone = true;
             let had = [];
             try { had = JSON.parse(came.text()); } catch (e) {}
-            if (had.indexOf("ai") >= 0) return;
-            if (grid.changed && !grid.isOnHome("ai")) grid.addApp("ai");
-            came.setText(JSON.stringify(had.concat(["ai"])));
+            const fresh = ["ai"].concat(home.everyday.map(a => a.id)).filter(id => had.indexOf(id) < 0);
+            if (fresh.length === 0) return;
+            // Without room on home an app is still in the list of all apps
+            if (grid.changed) for (const id of fresh) if (!grid.isOnHome(id)) grid.addApp(id);
+            came.setText(JSON.stringify(had.concat(fresh)));
         }
     }
     property bool cameDone: false
@@ -86,13 +99,14 @@ Item {
     readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.filter(a => a.id !== "ai").slice(0, Theme.phoneDockApps).map(a => a.id)
     // Until someone changes it: iOS with its two cards on top, Android with the date there and the apps at the thumb
     readonly property var usual: {
-        const ids = home.allAppsList.map(a => String(a.id)).filter(id => home.usualDock.indexOf(id) < 0).slice(0, Theme.phoneUsualApps - home.usualDock.length);
-        if (Theme.phoneIos) return [{ kind: "widget", id: "today", page: 0, x: 0, y: 0, w: 2, h: 2 }, { kind: "widget", id: "analog", page: 0, x: 2, y: 0, w: 2, h: 2 }].concat(ids);
-        if (Theme.phoneAndroid) return [{ kind: "widget", id: "date", page: 0, x: 0, y: 0, w: 3, h: 1 }].concat(ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 5, y: -1 })));
+        const ids = home.allAppsList.map(a => String(a.id)).filter(id => home.usualDock.indexOf(id) < 0 && !home.everyday.some(e => e.id === id)).slice(0, Theme.phoneUsualApps - home.usualDock.length);
+        const more = home.everyday.map((a, n) => ({ kind: "app", id: a.id, page: 1, x: n % Theme.phoneColumns, y: Math.floor(n / Theme.phoneColumns) }));
+        if (Theme.phoneIos) return [{ kind: "widget", id: "today", page: 0, x: 0, y: 0, w: 2, h: 2 }, { kind: "widget", id: "analog", page: 0, x: 2, y: 0, w: 2, h: 2 }].concat(ids, more);
+        if (Theme.phoneAndroid) return [{ kind: "widget", id: "date", page: 0, x: 0, y: 0, w: 3, h: 1 }].concat(ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 5, y: -1 })), more);
         // OSmund: the clock in the ring, and the apps in three rows at the thumb
         const above = grid.usualSize.rows - 3;
         const apps = ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 4, y: Math.floor(n / 4) - Math.min(3, grid.usualSize.rows) }));
-        return above < 1 ? apps : [{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: Math.min(3, above) }].concat(apps);
+        return above < 1 ? apps.concat(more) : [{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: Math.min(3, above) }].concat(apps, more);
     }
     // OSmund and Android: up for every app. iOS: down to search, left for the App Library.
     function swiped(across, up) {

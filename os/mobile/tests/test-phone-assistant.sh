@@ -37,7 +37,7 @@ start() {
 ask() { echo "$1" | XDG_RUNTIME_DIR="$d/run" "$d/assistant" ask || true; }
 say() { ask "{\"cmd\":\"say\",\"text\":\"$1\"}" > /dev/null; }
 # The shell sometimes hangs up before it has read a request. Nothing was done, so ask again
-ipc() { for _ in 1 2 3 4 5; do XDG_RUNTIME_DIR="$d/run" "$shell" "$@" 2>/dev/null && return; sleep 0.05; done; }
+ipc() { for _ in 1 2 3 4 5; do env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$d/run" "$shell" -p "$here/core/ui/quickshell/phone-session.qml" "$@" 2>/dev/null && return; sleep 0.05; done; }
 bad=0
 # Waits until the state, or where the shell is, has these words
 sees() {
@@ -47,17 +47,31 @@ sees() {
   done
   echo "FAIL $1: wanted $2"; cat "$d/run/assistant.json"; bad=1
 }
+# On a busy computer a page may still be on its way when it is tapped
+till() { for _ in 1 2 3 4; do say "$1"; for _ in $(seq 15); do sleep 0.2; if grep -qF -- "$2" "$d/run/assistant.json" || [[ "$(ipc ipc call assistant whereabouts)" == *"$2"* ]]; then return; fi; done; done; }
 card() { grep -oE '"id":[0-9]+' "$d/run/assistant.json" | head -1 | cut -d: -f2; }
 yes_() { sleep 0.5; ask "{\"cmd\":\"confirm\",\"id\":$(card),\"yes\":true}" > /dev/null; }
 
 start home
 say "open settings"; sees "it opens settings" '"panel":"settings"'
-say "tap display"; sees "a row that only opens a page needs no yes" '"page":"display"'
-say "tap dark look"; sees "a switch does" 'Tap “Dark look”?'
+till "tap display" '"page":"display"'; sees "a row that only opens a page needs no yes" '"page":"display"'
+sleep 1; till "tap dark look" 'Tap “Dark look”?'; sees "a switch does" 'Tap “Dark look”?'
 [[ "$(ipc ai enable; ipc ai tree)" != *assistant-yes* ]] && echo "ok   its card is not on the screen for it" || { echo "FAIL it can see its own card"; bad=1; }
 [[ "$(ipc ai click assistant-yes)" == *target_not_found* ]] && echo "ok   nor can it be tapped by name" || { echo "FAIL it can tap its own card"; bad=1; }
 ipc ai disable > /dev/null
-yes_; sleep 0.5; [[ "$(XDG_RUNTIME_DIR="$d/run" HOME="$d/home" "$d/assistant" log)" == *"Tapped Dark look"* ]] && echo "ok   and then it is tapped" || { echo "FAIL not tapped"; bad=1; }
+yes_; sleep 2; [[ "$(XDG_RUNTIME_DIR="$d/run" HOME="$d/home" "$d/assistant" log)" == *"Tapped Dark look"* ]] && echo "ok   and then it is tapped" || { echo "FAIL not tapped"; bad=1; }
+# Spoken answers: a voice that only writes down what it is given
+mkdir -p "$d/lib/voice"; echo maeve > "$d/lib/voice/voices"
+printf '#!/bin/sh\necho "$* $(cat)" >> %s/spoken\nexec sleep 20\n' "$d" > "$d/lib/voice/osmund"; chmod +x "$d/lib/voice/osmund"
+ipc ipc call assistant page assistant > /dev/null; sees "the assistant's page" '"panel":"assistant"'; sleep 1
+[[ ! -e "$d/spoken" ]] && echo "ok   it says nothing aloud until it is asked to" || { echo "FAIL it spoke"; bad=1; }
+say "scroll down"; sleep 2
+ipc ai enable > /dev/null; ipc ai click assistant-aloud > /dev/null; ipc ai disable > /dev/null
+sees "the switch turns it on" '"aloud":true'
+say "what time is it"; for _ in $(seq 50); do [[ -e "$d/spoken" ]] && break; sleep 0.1; done
+grep -q "[0-9]" "$d/spoken" 2>/dev/null && echo "ok   and the answer is said" || { echo "FAIL nothing was said"; bad=1; }
+ask '{"cmd":"hush"}' > /dev/null; ask '{"cmd":"set","name":"aloud","value":false}' > /dev/null; ask '{"cmd":"close"}' > /dev/null
+
 say "text mum hello"; sees "a text waits" "Send this text to Mum?"
 [[ ! -e "$d/asked" ]] && echo "ok   nothing was sent yet" || { echo "FAIL sent before the yes"; bad=1; }
 yes_; sees "and goes after the yes" "Sent to Mum"

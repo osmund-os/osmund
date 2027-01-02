@@ -1,0 +1,15 @@
+[package]
+name = "osmund-apk-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Cross-platform Linux/Windows/Mobile host bridge implementing osmund-abi-core surfaces, Vulkan swapchains, input, audio, sandbox, and Flea storage for apk-aot."
+
+[dependencies]
+osmund-core = { path = "../../../../core/crates/osmund-core" }
+osmund-abi-core = { path = "../../../abi-core" }
+
+[lints]
+workspace = true

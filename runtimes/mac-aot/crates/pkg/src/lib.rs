@@ -21,6 +21,7 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageFormat {
     AppBundle,
+    Ipa,
     MachO,
     Dmg,
     Pkg,
@@ -33,6 +34,7 @@ impl PackageFormat {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::AppBundle => "app-bundle",
+            Self::Ipa => "ipa",
             Self::MachO => "mach-o",
             Self::Dmg => "dmg",
             Self::Pkg => "pkg",
@@ -170,7 +172,10 @@ pub fn safe_write_entry(root: &Path, member: &str, mode: u32, body: &[u8]) -> Re
 /// Auto-detect macOS distribution format from magic bytes + path structure (never guessing by extension alone).
 pub fn detect_format(path: &Path) -> PackageFormat {
     if path.is_dir() {
-        if path.join("Contents").join("Info.plist").is_file() {
+        if path.join("Contents").join("Info.plist").is_file()
+            || (path.extension().and_then(|e| e.to_str()) == Some("app")
+                && path.join("Info.plist").is_file())
+        {
             return PackageFormat::AppBundle;
         }
         return PackageFormat::Unknown;
@@ -196,6 +201,14 @@ pub fn detect_format(path: &Path) -> PackageFormat {
             return PackageFormat::Pkg;
         }
         if &head[0..4] == b"PK\x03\x04" {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.eq_ignore_ascii_case("ipa"))
+                .unwrap_or(false)
+            {
+                return PackageFormat::Ipa;
+            }
             return PackageFormat::Zip;
         }
         // Check Mach-O / Fat Universal magic
@@ -254,6 +267,16 @@ pub fn extract_package(input: &Path, staging_dir: &Path) -> Result<ExtractedPayl
         }
         PackageFormat::Pkg => {
             pkg::extract_pkg(input, staging_dir)?;
+            let (apps, machos) = discover_targets(staging_dir);
+            Ok(ExtractedPayload {
+                format,
+                staging_dir: staging_dir.to_path_buf(),
+                discovered_apps: apps,
+                discovered_machos: machos,
+            })
+        }
+        PackageFormat::Ipa => {
+            archive::extract_zip(input, staging_dir)?;
             let (apps, machos) = discover_targets(staging_dir);
             Ok(ExtractedPayload {
                 format,
@@ -336,7 +359,9 @@ fn walk_discover(dir: &Path, apps: &mut Vec<PathBuf>, machos: &mut Vec<PathBuf>,
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            if p.extension().and_then(|e| e.to_str()) == Some("app") && p.join("Contents/Info.plist").is_file() {
+            if p.extension().and_then(|e| e.to_str()) == Some("app")
+                && (p.join("Contents/Info.plist").is_file() || p.join("Info.plist").is_file())
+            {
                 apps.push(p);
             } else {
                 walk_discover(&p, apps, machos, depth + 1);
@@ -522,6 +547,104 @@ mod tests {
         let (apps, _) = discover_or_unpack_nested_pkgs(&tmp);
         assert_eq!(apps.len(), 1);
         assert!(apps[0].ends_with("Demo.app"), "unexpected app path: {:?}", apps[0]);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ios_ipa_archive_is_detected_extracted_and_inspected() {
+        // Minimal valid stored-method ZIP containing Payload/DemoIOS.app/Info.plist and Payload/DemoIOS.app/DemoIOS (ARM64 Mach-O header)
+        fn push_zip_entry(
+            zip: &mut Vec<u8>,
+            cd: &mut Vec<u8>,
+            name: &[u8],
+            body: &[u8],
+        ) {
+            let lfh_off = zip.len() as u32;
+            // Local file header
+            zip.extend_from_slice(b"PK\x03\x04");
+            zip.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+            zip.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+            zip.extend_from_slice(&0u16.to_le_bytes()); // mod time
+            zip.extend_from_slice(&0u16.to_le_bytes()); // mod date
+            zip.extend_from_slice(&0u32.to_le_bytes()); // crc32 (stored)
+            zip.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            zip.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            zip.extend_from_slice(name);
+            zip.extend_from_slice(body);
+
+            // Central directory entry
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&(0o100755u32 << 16).to_le_bytes());
+            cd.extend_from_slice(&lfh_off.to_le_bytes());
+            cd.extend_from_slice(name);
+        }
+
+        let plist = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>uk.osmund.demoios</string>
+<key>CFBundleDisplayName</key><string>DemoIOS</string>
+<key>CFBundleExecutable</key><string>DemoIOS</string>
+<key>MinimumOSVersion</key><string>16.0</string>
+</dict></plist>"#;
+        // Minimal 32-byte 64-bit ARM64 Mach-O header
+        let mut macho = vec![0u8; 32];
+        macho[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+        macho[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes()); // CPU_TYPE_ARM64
+        macho[12..16].copy_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+
+        let mut zip = Vec::new();
+        let mut cd = Vec::new();
+        push_zip_entry(&mut zip, &mut cd, b"Payload/DemoIOS.app/Info.plist", plist);
+        push_zip_entry(&mut zip, &mut cd, b"Payload/DemoIOS.app/DemoIOS", &macho);
+        let cd_off = zip.len() as u32;
+        let cd_len = cd.len() as u32;
+        zip.extend_from_slice(&cd);
+        // End of central directory
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&2u16.to_le_bytes());
+        zip.extend_from_slice(&2u16.to_le_bytes());
+        zip.extend_from_slice(&cd_len.to_le_bytes());
+        zip.extend_from_slice(&cd_off.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let tmp = std::env::temp_dir().join(format!("osmund-ipa-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let ipa_file = tmp.join("DemoIOS.ipa");
+        fs::write(&ipa_file, &zip).unwrap();
+
+        assert_eq!(detect_format(&ipa_file), PackageFormat::Ipa);
+        let stage = tmp.join("stage");
+        let extracted = extract_package(&ipa_file, &stage).expect("extract .ipa");
+        assert_eq!(extracted.format, PackageFormat::Ipa);
+        assert_eq!(extracted.discovered_apps.len(), 1);
+        assert!(extracted.discovered_apps[0].ends_with("DemoIOS.app"));
+
+        let insp = obuntu_macho::assets::inspect_app_bundle(&extracted.discovered_apps[0])
+            .expect("inspect iOS .app inside .ipa");
+        assert!(insp.is_ios);
+        assert_eq!(insp.bundle_id, "uk.osmund.demoios");
+        assert_eq!(insp.min_macos, "16.0");
+        assert_eq!(insp.executable_name, "DemoIOS");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

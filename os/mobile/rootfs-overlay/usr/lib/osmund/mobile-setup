@@ -6,7 +6,7 @@
   mobile-setup wifi-connect           {"ssid", "password", "hidden"} on stdin
   mobile-setup wifi-qr                {"payload" | "image" | "camera"} on stdin — scan & join WIFI: QR
   mobile-setup create                 {"name", "pin", "theme", "timezone"} on stdin
-  mobile-setup fingerprint            enrol a finger; prints fprintd's progress lines
+  mobile-setup fingerprint            enrol a finger; prints a line for each touch
   mobile-setup sim                    what the modem says about the SIM
   mobile-setup finish                 {"theme", "style", "privacy", "ai", "apps", "screen"} on stdin, all optional:
                                       keep what was chosen, end setup and go to the lock screen
@@ -22,6 +22,7 @@ DONE = ROOT / "var/lib/osmund/setup-done"
 USER = ROOT / "var/lib/osmund/setup-user"
 GROUPS = ("video", "audio", "input", "render", "netdev", "plugdev", "sudo")
 THEMES = ("dark", "light")
+FINGER = "/usr/local/bin/osmund-fingerprint"
 
 
 class SetupError(Exception):
@@ -162,10 +163,10 @@ def made_user():
 def has_reader(user):
     """True only if Linux can use a fingerprint reader on this phone."""
     try:
-        r = subprocess.run(["fprintd-list", user], text=True, capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+        r = subprocess.run([FINGER, "finger", "list", user], text=True, capture_output=True, timeout=10)
+        return json.loads(r.stdout).get("reader") is True
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return False
-    return r.returncode == 0 and "No devices" not in r.stdout + r.stderr
 
 
 def create(req):
@@ -202,7 +203,7 @@ def fingerprint():
     if not user:
         raise SetupError("Choose a name and PIN first")
     sys.stdout.flush()
-    os.execvp("fprintd-enroll", ["fprintd-enroll", "-f", "right-index-finger", user])
+    os.execv(FINGER, [FINGER, "finger", "enroll", user])
 
 
 def sim():
@@ -257,7 +258,6 @@ def handoff(user):
     lib = "/usr/lib/osmund"
     allowed = [f"{lib}/mobile-dev {c} {v}" for c in ("usb-debug", "wireless-debug", "sideload-policy") for v in ("on", "off")]
     allowed += [f"{lib}/privacy-switches set {c} {v}" for c in ("camera", "microphone", "location") for v in ("on", "off")]
-    allowed += [f"{lib}/android-apps install", f"{lib}/ota-update pull-live"]
     write(ROOT / "etc/sudoers.d/osmund-owner", f"{user} ALL=(root) NOPASSWD: {', '.join(allowed)}\n", 0o440)
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "osmund-phone.service"])

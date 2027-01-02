@@ -42,7 +42,7 @@ Each further plan has a sign-in folder of its own (`CLAUDE_CONFIG_DIR`), as on t
 
 ## Notifications
 
-The phone has no list of notifications yet. An answer nobody saw gives a line at the top, a 1 on the icon, and "1 answer from OSmund AI" on the lock screen, never the words. A real list needs a notification service in the shell.
+An answer nobody saw is a [notification](NOTIFICATIONS.md): a card with the thread's title, a 1 on the icon, and by default "1 answer" on the lock screen.
 
 ## Build and test
 

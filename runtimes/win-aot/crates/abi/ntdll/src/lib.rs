@@ -3,8 +3,9 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
-use obuntu_win_platform::linux_exec::LinuxPlatform;
-use obuntu_win_platform::{ExecPlatform, MemProt, OsPlatform};
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
+use obuntu_win_platform::{ExecPlatform, MemProt, OsPlatform, HOST_PLATFORM};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::handles::{
     FileHandleData, KernelObject, SectionHandleData, WaitableSignal, INFINITE, WAIT_OBJECT_0,
@@ -17,8 +18,12 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -133,7 +138,7 @@ pub extern "win64" fn NtAllocateVirtualMemory(
         win_prot_to_mem(protect)
     };
     let mut map = vm_map().lock().unwrap();
-    match LinuxPlatform.map_memory(req_base, len, prot) {
+    match HOST_PLATFORM.map_memory(req_base, len, prot) {
         Ok(ptr) => {
             let addr = ptr as usize;
             map.insert(addr, (len, protect));
@@ -163,7 +168,7 @@ pub extern "win64" fn NtFreeVirtualMemory(
     }
     let mut map = vm_map().lock().unwrap();
     if let Some((len, _)) = map.remove(&addr) {
-        let _ = LinuxPlatform.unmap_memory(addr as *mut u8, len);
+        let _ = HOST_PLATFORM.unmap_memory(addr as *mut u8, len);
     }
     STATUS_SUCCESS
 }
@@ -189,7 +194,7 @@ pub extern "win64" fn NtProtectVirtualMemory(
     if !old_protect.is_null() {
         unsafe { *old_protect = prev };
     }
-    if LinuxPlatform.protect_memory(addr as *mut u8, len, win_prot_to_mem(new_protect)).is_ok() {
+    if HOST_PLATFORM.protect_memory(addr as *mut u8, len, win_prot_to_mem(new_protect)).is_ok() {
         if let Some(entry) = vm_map().lock().unwrap().get_mut(&addr) {
             entry.1 = new_protect;
         }
@@ -263,7 +268,12 @@ extern "C" {
     fn calloc(nmemb: usize, size: usize) -> *mut c_void;
     fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
+    #[cfg(unix)]
     fn malloc_usable_size(ptr: *mut c_void) -> usize;
+    #[cfg(windows)]
+    #[link_name = "_msize"]
+    fn malloc_usable_size(ptr: *mut c_void) -> usize;
+    #[cfg(unix)]
     fn mmap(
         addr: *mut c_void,
         length: usize,
@@ -272,12 +282,14 @@ extern "C" {
         fd: std::ffi::c_int,
         offset: i64,
     ) -> *mut c_void;
+    #[cfg(unix)]
     fn munmap(addr: *mut c_void, length: usize) -> std::ffi::c_int;
 }
 
 /// Reserves a 64 KiB-aligned virtual address range of `aligned` bytes (matching Windows
 /// `dwAllocationGranularity == 65536` so callers like `memmap2` that round view bases down
 /// to 64 KiB on `UnmapViewOfFile` can never collide with another thread's mapping).
+#[cfg(unix)]
 fn reserve_64k_aligned(hint: usize, aligned: usize) -> Option<usize> {
     const GRAN: usize = 0x10000;
     const MAP_PRIVATE_ANON: std::ffi::c_int = 0x22;
@@ -307,6 +319,14 @@ fn reserve_64k_aligned(hint: usize, aligned: usize) -> Option<usize> {
         unsafe { munmap(trail_start as *mut c_void, trail_end - trail_start) };
     }
     Some(base)
+}
+
+#[cfg(not(unix))]
+fn reserve_64k_aligned(hint: usize, aligned: usize) -> Option<usize> {
+    HOST_PLATFORM
+        .map_memory(hint, aligned, MemProt::ReadWrite)
+        .ok()
+        .map(|p| p as usize)
 }
 
 /// Lock-free, zero-overhead Windows Heap backed directly by Linux glibc tcache allocator
@@ -614,12 +634,13 @@ pub extern "win64" fn NtMapViewOfSection(
     let aligned = (len + 4095) & !4095;
 
     // Fast path: zero-copy kernel page-cache mmap(fd) at a 64 KiB-aligned Windows view base!
-    const MAP_FIXED: std::ffi::c_int = 0x10;
     let mut map = vm_map().lock().unwrap();
     let Some(base_64k) = reserve_64k_aligned(unsafe { *base_address }, aligned) else {
         return STATUS_NO_MEMORY;
     };
+    #[cfg(unix)]
     if let Some(ref f) = sec.file {
+        const MAP_FIXED: std::ffi::c_int = 0x10;
         if off % 4096 == 0 {
             let prot_bits = match win_prot_to_mem(protect) {
                 MemProt::None => 0,
@@ -648,17 +669,21 @@ pub extern "win64" fn NtMapViewOfSection(
         }
     }
 
-    // Fallback for anonymous sections or unaligned offsets (uses pread so file cursor is never mutated)
+    // Fallback for anonymous sections or unaligned offsets (uses pread/seek_read so file cursor is never mutated)
     let ptr = base_64k as *mut u8;
-    if LinuxPlatform.protect_memory(ptr, aligned, MemProt::ReadWrite).is_err() {
-        unsafe { munmap(base_64k as *mut c_void, aligned) };
+    if HOST_PLATFORM.protect_memory(ptr, aligned, MemProt::ReadWrite).is_err() {
+        let _ = HOST_PLATFORM.unmap_memory(ptr, aligned);
         return STATUS_NO_MEMORY;
     }
     if let Some(ref f) = sec.file {
         let slice = unsafe { std::slice::from_raw_parts_mut(ptr, aligned) };
         let mut total = 0usize;
         while total < aligned {
-            match f.read_at(&mut slice[total..], (off + total) as u64) {
+            #[cfg(unix)]
+            let r = f.read_at(&mut slice[total..], (off + total) as u64);
+            #[cfg(windows)]
+            let r = f.seek_read(&mut slice[total..], (off + total) as u64);
+            match r {
                 Ok(0) | Err(_) => break,
                 Ok(n) => total += n,
             }
@@ -673,7 +698,7 @@ pub extern "win64" fn NtMapViewOfSection(
         }
     }
     if win_prot_to_mem(protect) == MemProt::Read {
-        let _ = LinuxPlatform.protect_memory(ptr, aligned, MemProt::Read);
+        let _ = HOST_PLATFORM.protect_memory(ptr, aligned, MemProt::Read);
     }
     map.insert(ptr as usize, (aligned, protect));
     unsafe {
@@ -830,7 +855,7 @@ pub extern "win64" fn RtlEnterCriticalSection(cs: *mut c_void) -> i32 {
                 return STATUS_SUCCESS;
             }
             Err(cur) if cur != 0 => {
-                LinuxPlatform.futex_wait(owner_ptr, cur, None);
+                HOST_PLATFORM.futex_wait(owner_ptr, cur, None);
             }
             Err(_) => {}
         }
@@ -874,7 +899,7 @@ pub extern "win64" fn RtlLeaveCriticalSection(cs: *mut c_void) -> i32 {
     std::sync::atomic::fence(Ordering::SeqCst);
     if c.waiters.load(Ordering::Acquire) > 0 {
         let owner_ptr = (&c.owner_tid as *const AtomicU32) as *const u32;
-        LinuxPlatform.futex_wake(owner_ptr, 1);
+        HOST_PLATFORM.futex_wake(owner_ptr, 1);
     }
     STATUS_SUCCESS
 }
@@ -923,7 +948,7 @@ pub extern "win64" fn RtlAcquireSRWLockExclusive(srw: *mut u32) {
         {
             continue;
         }
-        LinuxPlatform.futex_wait(srw, marked, None);
+        HOST_PLATFORM.futex_wait(srw, marked, None);
     }
 }
 
@@ -935,7 +960,7 @@ pub extern "win64" fn RtlReleaseSRWLockExclusive(srw: *mut u32) {
     let a = unsafe { &*(srw as *const AtomicU32) };
     let prev = a.swap(0, Ordering::Release);
     if (prev & SRW_CONTENDED) != 0 {
-        LinuxPlatform.futex_wake(srw, u32::MAX);
+        HOST_PLATFORM.futex_wake(srw, u32::MAX);
     }
 }
 
@@ -962,7 +987,7 @@ pub extern "win64" fn RtlAcquireSRWLockShared(srw: *mut u32) {
         {
             continue;
         }
-        LinuxPlatform.futex_wait(srw, marked, None);
+        HOST_PLATFORM.futex_wait(srw, marked, None);
     }
 }
 
@@ -975,7 +1000,7 @@ pub extern "win64" fn RtlReleaseSRWLockShared(srw: *mut u32) {
     let prev = a.fetch_sub(1, Ordering::Release);
     if (prev & SRW_READERS) == 1 && (prev & SRW_CONTENDED) != 0 {
         let _ = a.compare_exchange(SRW_CONTENDED, 0, Ordering::Relaxed, Ordering::Relaxed);
-        LinuxPlatform.futex_wake(srw, u32::MAX);
+        HOST_PLATFORM.futex_wake(srw, u32::MAX);
     }
 }
 
@@ -1026,7 +1051,7 @@ pub extern "win64" fn RtlWakeConditionVariable(cv: *mut usize) {
     if !cv.is_null() {
         let a = unsafe { &*(cv as *const AtomicU32) };
         a.fetch_add(1, Ordering::Release);
-        LinuxPlatform.futex_wake(cv as *const u32, 1);
+        HOST_PLATFORM.futex_wake(cv as *const u32, 1);
     }
 }
 
@@ -1035,7 +1060,7 @@ pub extern "win64" fn RtlWakeAllConditionVariable(cv: *mut usize) {
     if !cv.is_null() {
         let a = unsafe { &*(cv as *const AtomicU32) };
         a.fetch_add(1, Ordering::Release);
-        LinuxPlatform.futex_wake(cv as *const u32, u32::MAX);
+        HOST_PLATFORM.futex_wake(cv as *const u32, u32::MAX);
     }
 }
 
@@ -1048,7 +1073,7 @@ pub extern "win64" fn RtlSleepConditionVariableCS(cv: *mut usize, cs: *mut c_voi
     RtlLeaveCriticalSection(cs);
     let timeout = if timeout_ms == INFINITE { None } else { Some(timeout_ms) };
     let start = if timeout.is_some() { Some(std::time::Instant::now()) } else { None };
-    LinuxPlatform.futex_wait(cv as *const u32, seq, timeout);
+    HOST_PLATFORM.futex_wait(cv as *const u32, seq, timeout);
     let timed_out = if let Some(st) = start {
         a.load(Ordering::Acquire) == seq && st.elapsed().as_millis() >= timeout_ms as u128
     } else {
@@ -1072,7 +1097,7 @@ pub extern "win64" fn RtlSleepConditionVariableSRW(cv: *mut usize, srw: *mut u32
     }
     let timeout = if timeout_ms == INFINITE { None } else { Some(timeout_ms) };
     let start = if timeout.is_some() { Some(std::time::Instant::now()) } else { None };
-    LinuxPlatform.futex_wait(cv as *const u32, seq, timeout);
+    HOST_PLATFORM.futex_wait(cv as *const u32, seq, timeout);
     let timed_out = if let Some(st) = start {
         a.load(Ordering::Acquire) == seq && st.elapsed().as_millis() >= timeout_ms as u128
     } else {
@@ -1120,7 +1145,7 @@ pub extern "win64" fn RtlGetVersion(info: *mut RtlOsVersionInfoW) -> i32 {
 
 pub extern "win64" fn NtQueryPerformanceCounter(counter: *mut i64, freq: *mut i64) -> i32 {
     if !counter.is_null() {
-        unsafe { *counter = (LinuxPlatform.monotonic_nanos() / 100) as i64 }; // 10 MHz QPC (matches Windows 10/11)
+        unsafe { *counter = (HOST_PLATFORM.monotonic_nanos() / 100) as i64 }; // 10 MHz QPC (matches Windows 10/11)
     }
     if !freq.is_null() {
         unsafe { *freq = 10_000_000 };
@@ -1442,3 +1467,6 @@ mod tests {
         assert_eq!(ver.dw_build_number, 22631);
     }
 }
+
+}
+pub use __win_abi_impl::*;

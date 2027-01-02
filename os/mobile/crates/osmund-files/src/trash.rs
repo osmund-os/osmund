@@ -1,8 +1,10 @@
 //! What is in the Trash: seeing it, putting things back, and deleting for good. Flea puts things in;
 //! its own way of looking inside needs a desktop service this phone doesn't have.
 
-use std::fs;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{renameat_with, RenameFlags, CWD};
@@ -46,6 +48,63 @@ fn note(bin: &Bin, name: &std::ffi::OsStr) -> PathBuf {
     let mut file = name.to_os_string();
     file.push(".trashinfo");
     bin.at.join("info").join(file)
+}
+
+/// Puts one thing in the Trash, for programs of ours that have no Flea. `when` is how it is written: see [`Gone`].
+/// Says where it is held, which is what [`restore`] wants.
+pub fn put(bin: &Bin, path: &Path, when: &str) -> Result<PathBuf, String> {
+    let no = |_| "It can't be put in the Trash. It is still where it was".to_string();
+    let name = path.file_name().ok_or("It has no name")?;
+    let from = path.strip_prefix(&bin.top).unwrap_or(path);
+    let from = if bin.top == Path::new("/") {
+        path
+    } else {
+        from
+    };
+    fs::symlink_metadata(path).map_err(|_| "It is gone already".to_string())?;
+    for part in ["files", "info"] {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(bin.at.join(part))
+            .map_err(no)?;
+    }
+    let text = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={when}\n",
+        names::percent(from.as_os_str().as_bytes())
+    );
+    for n in 1..10_000 {
+        let free = if n == 1 {
+            name.to_os_string()
+        } else {
+            numbered(Path::new(name), n).into_os_string()
+        };
+        // The note first: whoever makes it has the name
+        let made = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(note(bin, &free));
+        let mut f = match made {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(no(e)),
+        };
+        let held = bin.at.join("files").join(&free);
+        let done = f.write_all(text.as_bytes()).and_then(|()| {
+            renameat_with(CWD, path, CWD, &held, RenameFlags::NOREPLACE).map_err(Into::into)
+        });
+        match done {
+            Ok(()) => return Ok(held),
+            Err(e) => {
+                let _ = fs::remove_file(note(bin, &free));
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(no(e));
+                }
+            }
+        }
+    }
+    Err("There are too many things with that name in the Trash".into())
 }
 
 /// Everything in the Trash, newest first.
@@ -195,6 +254,29 @@ mod tests {
         );
         assert_eq!(count(&bins), 0);
         assert!(!bins[0].at.join("info/a.trashinfo").exists());
+    }
+
+    #[test]
+    fn what_is_put_in_comes_out_again() {
+        let d = tempfile::tempdir().unwrap();
+        let bins = [Bin {
+            at: d.path().join("Trash"),
+            top: "/".into(),
+        }];
+        let it = d.path().join("50% off \u{e9}.md");
+        for n in 0..3 {
+            fs::write(&it, n.to_string()).unwrap();
+            super::put(&bins[0], &it, "2027-01-31T10:00:00").unwrap();
+        }
+        let all = list(&bins);
+        assert_eq!((all.len(), &all[0].from), (3, &it));
+        assert_eq!(all[0].deleted, "2027-01-31T10:00:00");
+        for g in &all {
+            restore(&bins, &g.held).unwrap();
+        }
+        assert_eq!(count(&bins), 0);
+        assert!(super::put(&bins[0], &d.path().join("nothing"), "").is_err());
+        assert_eq!(fs::read_dir(bins[0].at.join("info")).unwrap().count(), 0);
     }
 
     #[test]

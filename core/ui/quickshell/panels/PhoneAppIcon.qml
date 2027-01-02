@@ -7,7 +7,7 @@ import qs.theme
 Item {
     id: icon
     property var app: ({})
-    property int badge: 0              // missed calls or new messages
+    property int badge: 0              // missed calls or new messages; -1 is a dot
     signal opened()
     signal swiped(real across, real up)
     property bool bare: false         // no name: in the dock
@@ -24,7 +24,7 @@ Item {
     objectName: icon.passive ? "" : "app-" + (icon.app.id || "")
     Accessible.ignored: icon.passive
     Accessible.role: Accessible.Button
-    Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
+    Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : icon.badge < 0 ? ", new" : "")
     Accessible.onPressAction: icon.opened()
     height: icon.tall > 0 ? icon.tall : icon.bare ? Theme.phonePlate + 8 : Theme.phoneCellH
     Rectangle {
@@ -61,6 +61,7 @@ Item {
         color: Theme.phoneIos ? Theme.c.red : Theme.c.accent
         Text { id: many; anchors.centerIn: parent; text: icon.badge > 99 ? "99+" : icon.badge; color: Theme.onAccent; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold }
     }
+    Rectangle { visible: icon.badge < 0; x: plate.x + plate.width - 13; y: 1; width: 16; height: 16; radius: width / 2; color: Theme.phoneIos ? Theme.c.red : Theme.c.accent; border.width: 2; border.color: Theme.c.bg }
     Text {
         visible: !icon.bare
         y: icon.plateSize + 10
@@ -68,6 +69,7 @@ Item {
         width: parent.width - 6
         horizontalAlignment: Text.AlignHCenter
         text: icon.app.name || ""
+        textFormat: Text.PlainText
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.phoneOsmund ? 14 : Theme.textSm

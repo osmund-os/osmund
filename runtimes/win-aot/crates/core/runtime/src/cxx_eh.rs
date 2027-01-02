@@ -192,7 +192,7 @@ fn unwind_fh3_states(image_base: u64, fi: &FuncInfo3, establisher_frame: u64, mu
         cur_state = entry.to_state;
         if entry.action_rva != 0 {
             let funclet_va = image_base.wrapping_add(entry.action_rva as u64) as usize;
-            type UnwindFuncletFn = extern "win64" fn(u64, u64);
+            crate::win_fn_alias!(type UnwindFuncletFn = fn(u64, u64););
             let f: UnwindFuncletFn = unsafe { std::mem::transmute(funclet_va) };
             f(0, establisher_frame);
         }
@@ -227,7 +227,27 @@ unsafe fn bind_catch_object(
 }
 
 /// Authentic MSVC x64 `__CxxFrameHandler3` personality routine.
+#[cfg(target_arch = "x86_64")]
 pub extern "win64" fn cxx_frame_handler3(
+    exception_record: *mut ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut Win64Context,
+    dispatcher_ctx: *mut DispatcherContext,
+) -> i32 {
+    cxx_frame_handler3_impl(exception_record, establisher_frame, context_record, dispatcher_ctx)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub extern "C" fn cxx_frame_handler3(
+    exception_record: *mut ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut Win64Context,
+    dispatcher_ctx: *mut DispatcherContext,
+) -> i32 {
+    cxx_frame_handler3_impl(exception_record, establisher_frame, context_record, dispatcher_ctx)
+}
+
+fn cxx_frame_handler3_impl(
     exception_record: *mut ExceptionRecord,
     establisher_frame: u64,
     context_record: *mut Win64Context,
@@ -329,7 +349,7 @@ pub extern "win64" fn cxx_frame_handler3(
                 // 4. Invoke the catch funclet -> returns continuation RIP!
                 if h.disp_of_handler != 0 {
                     let catch_va = image_base.wrapping_add(h.disp_of_handler as u64) as usize;
-                    type CatchFuncletFn = extern "win64" fn(u64, u64) -> u64;
+                    crate::win_fn_alias!(type CatchFuncletFn = fn(u64, u64) -> u64;);
                     let f: CatchFuncletFn = unsafe { std::mem::transmute(catch_va) };
                     let cont_ip = f(0, establisher_frame);
                     if !context_record.is_null() && cont_ip != 0 {
@@ -372,7 +392,27 @@ pub fn read_fh4_uint(ptr: &mut *const u8) -> u32 {
 }
 
 /// Authentic MSVC x64 `__CxxFrameHandler4` personality routine supporting compressed FH4 tables.
+#[cfg(target_arch = "x86_64")]
 pub extern "win64" fn cxx_frame_handler4(
+    exception_record: *mut ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut Win64Context,
+    dispatcher_ctx: *mut DispatcherContext,
+) -> i32 {
+    cxx_frame_handler4_impl(exception_record, establisher_frame, context_record, dispatcher_ctx)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub extern "C" fn cxx_frame_handler4(
+    exception_record: *mut ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut Win64Context,
+    dispatcher_ctx: *mut DispatcherContext,
+) -> i32 {
+    cxx_frame_handler4_impl(exception_record, establisher_frame, context_record, dispatcher_ctx)
+}
+
+fn cxx_frame_handler4_impl(
     exception_record: *mut ExceptionRecord,
     establisher_frame: u64,
     context_record: *mut Win64Context,
@@ -481,7 +521,7 @@ pub extern "win64" fn cxx_frame_handler4(
             st = to_state;
             if action_rva != 0 {
                 let va = image_base.wrapping_add(action_rva as u64) as usize;
-                type UnwindFuncletFn = extern "win64" fn(u64, u64);
+                crate::win_fn_alias!(type UnwindFuncletFn = fn(u64, u64););
                 let f: UnwindFuncletFn = unsafe { std::mem::transmute(va) };
                 f(0, establisher_frame);
             }
@@ -559,7 +599,7 @@ pub extern "win64" fn cxx_frame_handler4(
                 }
                 if disp_of_handler != 0 {
                     let catch_va = image_base.wrapping_add(disp_of_handler as u64) as usize;
-                    type CatchFuncletFn = extern "win64" fn(u64, u64) -> u64;
+                    crate::win_fn_alias!(type CatchFuncletFn = fn(u64, u64) -> u64;);
                     let f: CatchFuncletFn = unsafe { std::mem::transmute(catch_va) };
                     let ret_ip = f(0, establisher_frame);
                     let final_ip = if ret_ip != 0 { ret_ip } else if cont_rva != 0 { image_base.wrapping_add(cont_rva as u64) } else { 0 };
@@ -576,6 +616,7 @@ pub extern "win64" fn cxx_frame_handler4(
     DISPOSITION_CONTINUE_SEARCH
 }
 
+#[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
     ".globl osmund_cxx_throw_trampoline",
     "osmund_cxx_throw_trampoline:",
@@ -614,10 +655,17 @@ std::arch::global_asm!(
     "ret",
 );
 
+#[cfg(target_arch = "x86_64")]
 extern "win64" {
     /// Raises a genuine MSVC C++ exception (`0xE06D7363`) with exact live caller CPU context.
     #[link_name = "osmund_cxx_throw_trampoline"]
     pub fn cxx_throw_exception(obj: usize, throw_info: usize);
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub extern "C" fn cxx_throw_exception(obj: usize, throw_info: usize) {
+    let mut ctx = Win64Context::default();
+    osmund_cxx_throw_inner(obj, throw_info, &mut ctx as *mut Win64Context);
 }
 
 #[no_mangle]

@@ -36,7 +36,7 @@ Requests to the assistant's socket (`assistant ask`), next to those there were:
 2. **A picture second**, when the AI asks or the names say almost nothing. Only the app's own part of the screen, at half size (720 across). Painted over before it goes anywhere: boxes for passwords, PINs, codes and cards, the keyboard, messages at the top, other windows.
 3. **Terminals:** foot hands over its visible text itself (`pipe-visible` in `foot.ini`), when asked with a key no keyboard has. Other terminals don't do this.
 
-What is in a box is never read, only how much. Long keys and tokens (`sk-...`, `ghp_...`) are left out of everything.
+What is in a box is never told to the AI, only how much. It is read only for the person's card, before something may be sent. Long keys and tokens (`sk-...`, `ghp_...`) are left out of everything.
 
 ## Asking
 
@@ -48,6 +48,8 @@ What is in a box is never read, only how much. Long keys and tokens (`sk-...`, `
 | Never | passwords, PINs, codes and card numbers (it hands the phone over), emergency numbers, anything while locked, in a call, or while something rings |
 
 A no ends the whole task. So does a minute without an answer. None of this can be turned off.
+
+**What a page put there itself.** Before a press that may send something, the whole page is looked over, the scrolled-away parts too. The card names every box that has something in it the assistant didn't type, or that the page changed since, every tick, and what is chosen in lists (`there.rs`). With room it shows what is in them too; on a low screen only the names. Passwords, codes, cards and the boxes of GTK apps are named without what is in them. After the yes it looks again: if anything is different, nothing is pressed. What is in a box goes to the card alone, never to the AI, the log or the diary. Fields a page keeps invisible (`type=hidden`, or sent by its own code) can't be seen by anyone, so not by this.
 
 **Links that lie.** A page names its links as it likes, but Firefox says where each really goes. It asks when the two don't agree: another site than the name says, a program or another kind of file, an address that says "pay", "delete", "accept" and the like, a bank's or a payment page the name doesn't mention, or a link that runs something instead of going somewhere (`target.rs`).
 
@@ -64,11 +66,12 @@ The assistant, a thread of the AI app and using apps share one way past a card (
 
 ## Just before each act
 
-The same app is in front; the control is still there under the same name; Firefox itself says that it is what lies at that point (a hidden button on top of a link is found this way); nothing of the phone's own is over it; the person hasn't touched the screen. For a place in a picture, the picture around it must look as it did. Before Enter, all of the words must have arrived in the box. If anything differs, nothing is touched and the AI is told.
+A number means the control on the screen the AI was given, even if an act before it in the same answer changed the page. The same app is in front; the control is still there under the same name; Firefox itself says that it is what lies at that point (a hidden button on top of a link is found this way); nothing of the phone's own is over it; the person hasn't touched the screen. For a place in a picture, the picture around it must look as it did. Before Enter, all of the words must have arrived in the box. If anything differs, nothing is touched and the AI is told.
 
 ## Stopping
 
 - **A finger on the screen** stops it at once. Two ways to know: the compositor tells of every use that wasn't ours (`ext_idle_notifier_v1`), and `osmund-mobile-keys`, which reads the touchscreen by `ABS_MT_TRACKING_ID`, writes `/run/osmund/touched`.
+- **Nobody waits for the AI.** While it thinks, a finger, Take over, a call and the lock show at once. An answer that comes while the person has the phone is kept, but nothing in it is done: the AI gets the screen as it is then.
 - **Take over** and **Stop** are in a bar where the status bar was, in the good part of a broken screen.
 - It ends by itself after 40 questions to the AI, 60 acts, 10 minutes, or $0.50. Time that the person takes doesn't count.
 

@@ -350,7 +350,7 @@ pub extern "C" fn swift_uuid_eq(lhs: SwiftUUID, rhs: SwiftUUID) -> bool {
     lhs.bytes == rhs.bytes
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_init(f: &mut SwiftFrame) {
     let u = swift_uuid_init();
     let dst = f.indirect as usize;
@@ -370,7 +370,7 @@ extern "C" fn body_uuid_init(f: &mut SwiftFrame) {
     f.ret2(lo, hi);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_string(f: &mut SwiftFrame) {
     let mut bytes = [0u8; 16];
     let self_ptr = f.self_ as usize;
@@ -386,7 +386,7 @@ extern "C" fn body_uuid_string(f: &mut SwiftFrame) {
     f.ret2(s.count_and_flags, s.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_eq(f: &mut SwiftFrame) {
     let p0 = f.arg(0) as usize;
     let p1 = f.arg(1) as usize;
@@ -406,7 +406,7 @@ extern "C" fn body_uuid_eq(f: &mut SwiftFrame) {
     f.ret1(eq as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_init_bytes(f: &mut SwiftFrame) {
     let mut bytes = [0u8; 16];
     for (i, b) in bytes.iter_mut().enumerate() {
@@ -423,7 +423,7 @@ extern "C" fn body_uuid_init_bytes(f: &mut SwiftFrame) {
     f.ret2(lo, hi);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_init_string(f: &mut SwiftFrame) {
     let s = SwiftString {
         count_and_flags: f.arg(0),
@@ -444,7 +444,7 @@ extern "C" fn body_uuid_init_string(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_bridge_to_objc(f: &mut SwiftFrame) {
     init_foundation_classes();
     let mut bytes = [0u8; 16];
@@ -460,7 +460,7 @@ extern "C" fn body_uuid_bridge_to_objc(f: &mut SwiftFrame) {
     f.ret1(nsuuid as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_uuid_bridge_from_objc(f: &mut SwiftFrame) {
     init_foundation_classes();
     let obj = f.arg(0) as *mut c_void;
@@ -478,7 +478,7 @@ extern "C" fn body_uuid_bridge_from_objc(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_date_advanced(f: &mut SwiftFrame) {
     let base = if f.self_ >= 0x1000 { f64::from_bits(crate::rt::rd64(f.self_)) } else { 0.0 };
     let out = base + f.f64_arg(0);
@@ -489,14 +489,14 @@ extern "C" fn body_date_advanced(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_date_distance(f: &mut SwiftFrame) {
     let a = if f.self_ >= 0x1000 { f64::from_bits(crate::rt::rd64(f.self_)) } else { 0.0 };
     let b = if f.arg(0) >= 0x1000 { f64::from_bits(crate::rt::rd64(f.arg(0))) } else { 0.0 };
     f.ret_f64(&[b - a]);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_date_description(f: &mut SwiftFrame) {
     let secs = if f.self_ >= 0x1000 { f64::from_bits(crate::rt::rd64(f.self_)) } else { 0.0 };
     let text = format!("{:.0}", secs + APPLE_REF_EPOCH_OFFSET);
@@ -504,25 +504,25 @@ extern "C" fn body_date_description(f: &mut SwiftFrame) {
     f.ret2(sw.count_and_flags, sw.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_init, body_uuid_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_init_bytes, body_uuid_init_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_init_string, body_uuid_init_string);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_string, body_uuid_string);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_eq, body_uuid_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_bridge_to_objc, body_uuid_bridge_to_objc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_uuid_bridge_from_objc, body_uuid_bridge_from_objc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_date_advanced, body_date_advanced);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_date_distance, body_date_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_date_description, body_date_description);
 
 pub extern "C" fn swift_objc_wrapper_identity(obj: *mut c_void) -> *mut c_void {
@@ -706,7 +706,7 @@ impl SwiftDecimal {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_init_double(f: &mut crate::swiftcc::SwiftFrame) {
     let v = f64::from_bits(f.xmm[0]);
     let d = SwiftDecimal::from_f64(v);
@@ -715,7 +715,7 @@ extern "C" fn body_decimal_init_double(f: &mut crate::swiftcc::SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_init_string(f: &mut crate::swiftcc::SwiftFrame) {
     let s = SwiftString { count_and_flags: f.arg(0), object: f.arg(1) }.to_utf8_string();
     if f.indirect >= 0x1000 {
@@ -732,14 +732,14 @@ extern "C" fn body_decimal_init_string(f: &mut crate::swiftcc::SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_eq(f: &mut crate::swiftcc::SwiftFrame) {
     let a = if f.arg(0) >= 0x1000 { unsafe { *(f.arg(0) as *const SwiftDecimal) }.to_f64() } else { 0.0 };
     let b = if f.arg(1) >= 0x1000 { unsafe { *(f.arg(1) as *const SwiftDecimal) }.to_f64() } else { 0.0 };
     f.ret1((a == b) as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_hash_into(f: &mut crate::swiftcc::SwiftFrame) {
     let v = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const SwiftDecimal) }.to_f64() } else { 0.0 };
     let bits = if v == 0.0 { 0u64 } else { v.to_bits() };
@@ -749,25 +749,25 @@ extern "C" fn body_decimal_hash_into(f: &mut crate::swiftcc::SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_description(f: &mut crate::swiftcc::SwiftFrame) {
     let v = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const SwiftDecimal) }.to_f64() } else { 0.0 };
     let sw = SwiftString::from_bytes(format!("{v}").as_bytes());
     f.ret2(sw.count_and_flags, sw.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_init_double, body_decimal_init_double);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_init_string, body_decimal_init_string);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_eq, body_decimal_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_hash_into, body_decimal_hash_into);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_description, body_decimal_description);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_bridge_to_objc(f: &mut crate::swiftcc::SwiftFrame) {
     init_foundation_classes();
     let words = [f.arg(0), f.arg(1), f.arg(2)];
@@ -775,36 +775,36 @@ extern "C" fn body_decimal_bridge_to_objc(f: &mut crate::swiftcc::SwiftFrame) {
     f.ret1(nsnumber_double(dec.to_f64()) as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_bridge_to_objc, body_decimal_bridge_to_objc);
 extern "C" fn body_decimal_from_int(f: &mut crate::swiftcc::SwiftFrame) {
     let (w0, w1, w2) = SwiftDecimal::from_i64(f.arg(0) as i64).to_words();
     f.ret4(w0, w1, w2, 0);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_from_int, body_decimal_from_int);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_mul(f: &mut crate::swiftcc::SwiftFrame) {
     let a = SwiftDecimal::from_words(f.arg(0), f.arg(1), f.arg(2)).to_f64();
     let b = SwiftDecimal::from_words(f.arg(3), f.arg(4), f.arg(5)).to_f64();
     let (w0, w1, w2) = SwiftDecimal::from_f64(a * b).to_words();
     f.ret4(w0, w1, w2, 0);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_mul, body_decimal_mul);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_pow(f: &mut crate::swiftcc::SwiftFrame) {
     let base = SwiftDecimal::from_words(f.arg(0), f.arg(1), f.arg(2)).to_f64();
     let exp = f.arg(3) as i32;
     let (w0, w1, w2) = SwiftDecimal::from_f64(base.powi(exp)).to_words();
     f.ret4(w0, w1, w2, 0);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_pow, body_decimal_pow);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_desc(f: &mut crate::swiftcc::SwiftFrame) {
     let v = if f.self_ >= 0x1000 {
         unsafe { (*(f.self_ as *const SwiftDecimal)).to_f64() }
@@ -819,10 +819,10 @@ extern "C" fn body_decimal_desc(f: &mut crate::swiftcc::SwiftFrame) {
     let sw = SwiftString::from_bytes(s.as_bytes());
     f.ret2(sw.count_and_flags, sw.object);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_desc, body_decimal_desc);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_decimal_from_str(f: &mut crate::swiftcc::SwiftFrame) {
     let s = SwiftString { count_and_flags: f.arg(0), object: f.arg(1) }.to_utf8_string();
     if let Ok(v) = s.trim().parse::<f64>() {
@@ -833,10 +833,10 @@ extern "C" fn body_decimal_from_str(f: &mut crate::swiftcc::SwiftFrame) {
         f.ret4(0, 0, 0, 1);
     }
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_decimal_from_str, body_decimal_from_str);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_cferror_domain(f: &mut crate::swiftcc::SwiftFrame) {
     let obj = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     let dom = if obj >= 0x1000 && is_objc_instance(obj as *const c_void) {
@@ -849,10 +849,10 @@ extern "C" fn body_cferror_domain(f: &mut crate::swiftcc::SwiftFrame) {
     let sw = SwiftString::from_bytes(dom.as_bytes());
     f.ret2(sw.count_and_flags, sw.object);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cferror_domain, body_cferror_domain);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_cferror_code(f: &mut crate::swiftcc::SwiftFrame) {
     let obj = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     let code = if obj >= 0x1000 && is_objc_instance(obj as *const c_void) {
@@ -863,10 +863,10 @@ extern "C" fn body_cferror_code(f: &mut crate::swiftcc::SwiftFrame) {
     };
     f.ret1(code as u64);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cferror_code, body_cferror_code);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_cferror_userinfo(f: &mut crate::swiftcc::SwiftFrame) {
     let obj = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     let info = if obj >= 0x1000 && is_objc_instance(obj as *const c_void) {
@@ -881,10 +881,10 @@ extern "C" fn body_cferror_userinfo(f: &mut crate::swiftcc::SwiftFrame) {
     };
     f.ret1(info);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cferror_userinfo, body_cferror_userinfo);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_cferror_embedded(f: &mut crate::swiftcc::SwiftFrame) {
     let obj = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     if obj >= 0x1000 && is_objc_instance(obj as *const c_void) {
@@ -894,35 +894,35 @@ extern "C" fn body_cferror_embedded(f: &mut crate::swiftcc::SwiftFrame) {
         f.ret1(0);
     }
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cferror_embedded, body_cferror_embedded);
 
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_nsobject_eq(f: &mut crate::swiftcc::SwiftFrame) {
     let a = if f.arg(0) >= 0x1000 { unsafe { *(f.arg(0) as *const u64) } } else { 0 };
     let b = if f.arg(1) >= 0x1000 { unsafe { *(f.arg(1) as *const u64) } } else { 0 };
     f.ret1((a == b) as u64);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_fnd_nsobject_eq, body_nsobject_eq);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_nsobject_hash_val(f: &mut crate::swiftcc::SwiftFrame) {
     let a = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     f.ret1(a);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nsobject_hash_val, body_nsobject_hash_val);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_nsobject_hash_into(f: &mut crate::swiftcc::SwiftFrame) {
     let a = if f.self_ >= 0x1000 { unsafe { *(f.self_ as *const u64) } } else { 0 };
     if f.arg(0) >= 0x1000 {
         crate::hasher::hasher_mix_u64(f.arg(0) as *mut crate::hasher::SwiftHasher, a);
     }
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_fnd_nsobject_hash_into, body_nsobject_hash_into);
 
 pub extern "C" fn swift_decimal_bridge_to_objc(dec: *const SwiftDecimal) -> *mut c_void {
@@ -1177,7 +1177,7 @@ pub extern "C" fn swift_notification_bridge_to_objc(notif: *mut c_void) -> *mut 
     )
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_notification_bridge_from_objc(f: &mut crate::swiftcc::SwiftFrame) {
     let obj = f.arg(0) as *mut c_void;
     if !obj.is_null() && is_objc_instance(obj) {
@@ -1193,7 +1193,7 @@ extern "C" fn body_notification_bridge_from_objc(f: &mut crate::swiftcc::SwiftFr
     f.ret1(obj as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_notif_object(f: &mut crate::swiftcc::SwiftFrame) {
     if f.indirect < 0x1000 {
         return;
@@ -1220,7 +1220,7 @@ extern "C" fn body_notif_object(f: &mut crate::swiftcc::SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_notification_user_info(f: &mut crate::swiftcc::SwiftFrame) {
     let notif = if f.self_ >= 0x1000 {
         unsafe { *(f.self_ as *const u64) as *mut c_void }
@@ -1249,11 +1249,11 @@ extern "C" fn body_notification_user_info(f: &mut crate::swiftcc::SwiftFrame) {
     f.ret1(out);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_notif_bridge_from_objc, body_notification_bridge_from_objc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_notif_object, body_notif_object);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_notif_user_info, body_notification_user_info);
 
 /// `Foundation.NSLocalizedString(_:tableName:bundle:value:comment:) -> String`
@@ -1526,12 +1526,12 @@ pub fn foundation_types() -> &'static FoundationTypes {
 
 macro_rules! def_fnd_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { pub fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: foundation_types().$field.meta,
                 state: 0,
             }
-        }
+        } }
     };
 }
 
@@ -1885,10 +1885,10 @@ fn measurement_descriptor() -> *const c_void {
     }) as *const c_void
 }
 
-pub extern "sysv64" fn ma_measurement(request: usize, unit_meta: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_measurement(request: usize, unit_meta: *const c_void) -> MetadataResponse {
     let args = [unit_meta];
     crate::metadata::swift_getGenericMetadata(request, args.as_ptr(), measurement_descriptor())
-}
+} }
 
 extern "C" fn body_measurement_init(f: &mut crate::swiftcc::SwiftFrame) {
     // Measurement(value: Double, unit: UnitType) -> indirect out [unit, value]; `unit` is +1 owned.
@@ -2022,9 +2022,9 @@ fn ws_message_meta() -> (*const c_void, *const c_void) {
     (meta as *const c_void, desc as *const c_void)
 }
 
-extern "sysv64" fn ma_ws_message(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_ws_message(_request: usize) -> MetadataResponse {
     MetadataResponse { value: ws_message_meta().0, state: 0 }
-}
+} }
 
 extern "C" fn body_ws_send_noop(f: &mut crate::swiftcc::SwiftFrame) {
     // Release the @escaping completion closure context in arg2 (arg0 = &message, arg1 = fn, arg2 = ctx)
@@ -2117,7 +2117,7 @@ pub fn register_foundation_overlay_symbols(syms: &mut HashMap<&'static str, usiz
     register_fnd_triple(syms, "_$s10Foundation25NSFastEnumerationIteratorVMa", "_$s10Foundation25NSFastEnumerationIteratorVMn", "_$s10Foundation25NSFastEnumerationIteratorVN", ft.t_fast_enum_iter, ma_fast_enum_iter as *const () as usize);
 
     // Conformances for Decimal & CocoaError
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let sq = crate::rt::known_protocol("SQ");
         let err_proto = crate::stdlib::stdlib_types().p_error as u64;
@@ -2162,7 +2162,7 @@ pub fn register_foundation_overlay_symbols(syms: &mut HashMap<&'static str, usiz
     }
 
     // Top-missing Foundation overlay method & bridge symbols
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let url_entries: &[(&'static str, usize)] = &[
         ("_$s10Foundation4UUIDVACycfC", crate::swift_entry_addr!(obuntu_aot_uuid_init)),
         ("_$s10Foundation4UUIDV4uuidACs5UInt8V_A15Ft_tcfC", crate::swift_entry_addr!(obuntu_aot_uuid_init_bytes)),
@@ -2180,7 +2180,7 @@ pub fn register_foundation_overlay_symbols(syms: &mut HashMap<&'static str, usiz
         ("_$s10Foundation4DateV11descriptionSSvg", crate::swift_entry_addr!(obuntu_aot_date_description)),
         // Resilient Locale / Calendar / TimeZone overlays
     ];
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let url_entries: &[(&'static str, usize)] = &[
         ("_$s10Foundation4UUIDVACycfC", swift_uuid_init as *const () as usize),
         ("_$s10Foundation4UUIDV10uuidStringSSvg", swift_uuid_string as *const () as usize),
@@ -2230,13 +2230,13 @@ pub fn register_foundation_overlay_symbols(syms: &mut HashMap<&'static str, usiz
         ("_$s10Foundation12NotificationV4nameSo18NSNotificationNameavg", crate::swift_entry_addr!(obuntu_aot_notification_name)),
         ("_$s10Foundation12NotificationV6objectypSgvg", crate::swift_entry_addr!(obuntu_aot_notification_object)),
         ("_$s10Foundation12NotificationV8userInfoSDys11AnyHashableVypGSgvg", crate::swift_entry_addr!(obuntu_aot_notification_userinfo)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ", crate::swift_entry_addr!(obuntu_aot_notif_bridge_from_objc)),
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         ("_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ", swift_objc_wrapper_identity as *const () as usize),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$s10Foundation12NotificationV6objectypSgvg", crate::swift_entry_addr!(obuntu_aot_notif_object)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$s10Foundation12NotificationV8userInfoSDys11AnyHashableVypGSgvg", crate::swift_entry_addr!(obuntu_aot_notif_user_info)),
         ("_$s10Foundation15ContiguousBytesP010withUnsafeC0yqd__qd__SWKXEKlFTj", crate::swift_entry_addr!(obuntu_aot_contiguous_bytes_with_unsafe)),
         ("_$s10Foundation17URLResourceValuesV03allC0SDySo16NSURLResourceKeyaypGvg", crate::swift_entry_addr!(obuntu_aot_url_rv_all_values)),
@@ -2249,19 +2249,19 @@ pub fn register_foundation_overlay_symbols(syms: &mut HashMap<&'static str, usiz
         ("_$s10Foundation11JSONDecoderCACycfC", swift_json_decoder_init as *const () as usize),
         ("_$s10Foundation11JSONEncoderCACycfC", swift_json_encoder_init as *const () as usize),
         ("_$s10Foundation19PropertyListDecoderCACycfC", swift_plist_decoder_init as *const () as usize),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationE19_bridgeToObjectiveCSo0A6NumberCyF", crate::swift_entry_addr!(obuntu_aot_decimal_bridge_to_objc)),
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         ("_$sSo9NSDecimala10FoundationE19_bridgeToObjectiveCSo0A6NumberCyF", swift_decimal_bridge_to_objc as *const () as usize),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationEyABSdcfC", crate::swift_entry_addr!(obuntu_aot_decimal_init_double)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationE6string6localeABSgSSh_AC6LocaleVSghtcfC", crate::swift_entry_addr!(obuntu_aot_decimal_init_string)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationE2eeoiySbAB_ABtFZ", crate::swift_entry_addr!(obuntu_aot_decimal_eq)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationE4hash4intoys6HasherVz_tF", crate::swift_entry_addr!(obuntu_aot_decimal_hash_into)),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         ("_$sSo9NSDecimala10FoundationE11descriptionSSvg", crate::swift_entry_addr!(obuntu_aot_decimal_description)),
         // NSLocalizedString & String(localized:)
         ("_$s10Foundation17NSLocalizedString_9tableName6bundle5value7commentS2S_SSSgSo8NSBundleCS2StF", swift_foundation_ns_localized_string as *const () as usize),
