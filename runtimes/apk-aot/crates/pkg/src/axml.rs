@@ -495,8 +495,17 @@ pub fn parse_string_pool(chunk: &[u8]) -> Result<Vec<String>, String> {
             if p + 2 > chunk.len() {
                 return Err("UTF-16 string length truncated".into());
             }
-            let char_len = u16::from_le_bytes([chunk[p], chunk[p + 1]]) as usize;
-            let start = p + 2;
+            let first = u16::from_le_bytes([chunk[p], chunk[p + 1]]);
+            let (start, char_len) = if (first & 0x8000) != 0 {
+                if p + 4 > chunk.len() {
+                    return Err("4-byte UTF-16 string length truncated".into());
+                }
+                let second = u16::from_le_bytes([chunk[p + 2], chunk[p + 3]]);
+                let len = (((first & 0x7FFF) as usize) << 16) | (second as usize);
+                (p + 4, len)
+            } else {
+                (p + 2, first as usize)
+            };
             let end = start + char_len * 2;
             if end > chunk.len() {
                 return Err("UTF-16 string overflows string pool".into());
