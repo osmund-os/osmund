@@ -63,6 +63,12 @@ pub struct SystemState {
     pub update_pqc_sig: Option<PqcSigAlgorithm>,
     /// Whether `/etc/profile.d/99-osmund-console-hardening.sh` enforces umask 027 + PQC env.
     pub console_hardening_active: bool,
+    /// Active outbound SSH client ML-KEM KEX parsed from `/etc/ssh/ssh_config.d/99-osmund-pqc.conf`.
+    pub ssh_client_pqc_kem: Option<PqcKemAlgorithm>,
+    /// Whether `/etc/security/faillock.conf` enforces PAM brute-force lockout (`deny <= 5`).
+    pub pam_faillock_enabled: bool,
+    /// Whether EFI Secure Boot is active on this host (`/sys/firmware/efi/efivars/SecureBoot-*`).
+    pub secure_boot_enabled: bool,
 }
 
 impl SystemState {
@@ -127,6 +133,9 @@ impl SystemState {
             ssh_pqc_kem: Some(PqcKemAlgorithm::MlKem768X25519),
             update_pqc_sig: Some(PqcSigAlgorithm::MlDsa65),
             console_hardening_active: true,
+            ssh_client_pqc_kem: Some(PqcKemAlgorithm::MlKem768X25519),
+            pam_faillock_enabled: true,
+            secure_boot_enabled: true,
         }
     }
 }
@@ -225,6 +234,19 @@ impl LinuxSystemInspector {
                 .ok()
                 .map(|c| inspect_console_hardening_profile(&c))
                 .unwrap_or(false);
+
+        let ssh_client_pqc_kem = fs::read_to_string("/etc/ssh/ssh_config.d/99-osmund-pqc.conf")
+            .ok()
+            .or_else(|| fs::read_to_string("/etc/ssh/ssh_config").ok())
+            .as_deref()
+            .and_then(parse_ssh_config_ml_kem);
+
+        let pam_faillock_enabled = fs::read_to_string("/etc/security/faillock.conf")
+            .ok()
+            .map(|c| parse_pam_faillock_conf(&c))
+            .unwrap_or(false);
+
+        let secure_boot_enabled = probe_efi_secure_boot();
 
         let firewall_default_deny = Path::new("/etc/nftables.d/99-osmund-headless.nft").exists()
             || Path::new("/etc/ufw/ufw.conf").exists();
@@ -334,8 +356,47 @@ impl LinuxSystemInspector {
             ssh_pqc_kem,
             update_pqc_sig,
             console_hardening_active,
+            ssh_client_pqc_kem,
+            pam_faillock_enabled,
+            secure_boot_enabled,
         }
     }
+}
+
+/// Probes Linux EFI Secure Boot state from `/sys/firmware/efi/efivars/SecureBoot-*`
+/// (5th byte == 1 indicates Secure Boot enabled). Returns `false` on non-EFI or non-Linux hosts.
+pub fn probe_efi_secure_boot() -> bool {
+    let path = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| bytes.get(4).copied())
+        .is_some_and(|v| v == 1)
+}
+
+/// Parses `/etc/security/faillock.conf` (ignoring `#` comments) and returns `true` when
+/// brute-force lockout is enforced (`deny` in `1..=5` and `unlock_time` is `0` or `>= 600`).
+pub fn parse_pam_faillock_conf(content: &str) -> bool {
+    let mut deny: Option<u32> = None;
+    let mut unlock_time: Option<u32> = None;
+    for raw_line in content.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match k.trim().to_ascii_lowercase().as_str() {
+            "deny" => {
+                deny = v.trim().parse::<u32>().ok();
+            }
+            "unlock_time" => {
+                unlock_time = v.trim().parse::<u32>().ok();
+            }
+            _ => {}
+        }
+    }
+    matches!(deny, Some(1..=5)) && matches!(unlock_time, Some(0) | Some(600..))
 }
 
 /// Extracts the OpenSSL `Groups = ...` directive from `/etc/ssl/osmund-pqc.cnf` (ignoring `#`
@@ -545,5 +606,17 @@ export OSMUND_PQC_TLS_GROUPS=\"${OSMUND_PQC_TLS_GROUPS:-X25519MLKEM768:X25519}\"
 
         let missing_umask = "export OSMUND_PQC_TLS_GROUPS=\"X25519MLKEM768:X25519\"\n";
         assert!(!inspect_console_hardening_profile(missing_umask));
+
+        let good_faillock = "# PAM lockout\ndeny = 5\nunlock_time = 900\neven_deny_root\n";
+        assert!(parse_pam_faillock_conf(good_faillock));
+
+        let perm_lockout = "deny = 3\nunlock_time = 0\n";
+        assert!(parse_pam_faillock_conf(perm_lockout));
+
+        let weak_deny = "deny = 20\nunlock_time = 900\n";
+        assert!(!parse_pam_faillock_conf(weak_deny));
+
+        let short_unlock = "deny = 5\nunlock_time = 30\n";
+        assert!(!parse_pam_faillock_conf(short_unlock));
     }
 }

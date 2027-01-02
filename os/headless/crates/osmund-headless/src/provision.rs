@@ -406,14 +406,45 @@ Groups = {}:SecP256r1MLKEM768:X25519:P-256\n",
         RenderedFile {
             relative_path: "etc/profile.d/99-osmund-console-hardening.sh".into(),
             mode: 0o644,
-            content: "# Managed by OSmund Headless — base console hardening\n\
+            content: format!(
+                "# Managed by OSmund Headless — base console hardening & PQC defaults\n\
 umask 027\n\
 TMOUT=900\n\
 readonly TMOUT\n\
 export TMOUT\n\
 export HISTCONTROL=ignorespace:ignoredups\n\
-export OS_TELEMETRY=0\n"
+export OS_TELEMETRY=0\n\
+export OPENSSL_CONF=\"${{OPENSSL_CONF:-/etc/ssl/osmund-pqc.cnf}}\"\n\
+export OSMUND_PQC_TLS_GROUPS=\"${{OSMUND_PQC_TLS_GROUPS:-{tls_group}:SecP256r1MLKEM768:X25519:P-256}}\"\n\
+export OSMUND_PQC_SSH_KEX=\"${{OSMUND_PQC_SSH_KEX:-{ssh_kex},sntrup761x25519-sha512@openssh.com}}\"\n",
+                tls_group = osmund_core::PqcKemAlgorithm::MlKem768X25519.tls_group_name(),
+                ssh_kex = osmund_core::PqcKemAlgorithm::MlKem768X25519.ssh_kex_name(),
+            ),
+        },
+        RenderedFile {
+            relative_path: "etc/security/faillock.conf".into(),
+            mode: 0o644,
+            content: "# Managed by OSmund Headless — PAM brute-force lockout\n\
+deny = 5\n\
+fail_interval = 900\n\
+unlock_time = 900\n\
+even_deny_root\n\
+audit\n\
+silent\n\
+local_users_only\n"
                 .into(),
+        },
+        RenderedFile {
+            relative_path: "etc/ssh/ssh_config.d/99-osmund-pqc.conf".into(),
+            mode: 0o644,
+            content: format!(
+                "# Managed by OSmund Headless — outbound SSH client PQC KEX enforcement\n\
+Host *\n\
+    KexAlgorithms {ssh_kex},sntrup761x25519-sha512@openssh.com\n\
+    Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com\n\
+    MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com\n",
+                ssh_kex = osmund_core::PqcKemAlgorithm::MlKem768X25519.ssh_kex_name(),
+            ),
         },
         RenderedFile {
             relative_path: "etc/ssh/sshd_config.d/99-osmund-headless.conf".into(),
@@ -758,8 +789,50 @@ mod tests {
             "100.64.10.2",
         );
         let bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(bundle.files.len(), 19);
+        assert_eq!(bundle.files.len(), 21);
         assert!(bundle.autoinstall_user_data.is_none());
+        // Verify every rendered PQC & console hardening file parses cleanly through system/core validators
+        let pqc_cnf = bundle
+            .files
+            .iter()
+            .find(|f| f.relative_path == "etc/ssl/osmund-pqc.cnf")
+            .unwrap();
+        assert_eq!(
+            crate::system::parse_openssl_pqc_cnf(&pqc_cnf.content),
+            Some(osmund_core::PqcKemAlgorithm::MlKem768X25519)
+        );
+        let sshd_cnf = bundle
+            .files
+            .iter()
+            .find(|f| f.relative_path == "etc/ssh/sshd_config.d/99-osmund-headless.conf")
+            .unwrap();
+        assert_eq!(
+            osmund_core::parse_ssh_config_ml_kem(&sshd_cnf.content),
+            Some(osmund_core::PqcKemAlgorithm::MlKem768X25519)
+        );
+        let ssh_client_cnf = bundle
+            .files
+            .iter()
+            .find(|f| f.relative_path == "etc/ssh/ssh_config.d/99-osmund-pqc.conf")
+            .unwrap();
+        assert_eq!(
+            osmund_core::parse_ssh_config_ml_kem(&ssh_client_cnf.content),
+            Some(osmund_core::PqcKemAlgorithm::MlKem768X25519)
+        );
+        let console_prof = bundle
+            .files
+            .iter()
+            .find(|f| f.relative_path == "etc/profile.d/99-osmund-console-hardening.sh")
+            .unwrap();
+        assert!(crate::system::inspect_console_hardening_profile(
+            &console_prof.content
+        ));
+        let faillock = bundle
+            .files
+            .iter()
+            .find(|f| f.relative_path == "etc/security/faillock.conf")
+            .unwrap();
+        assert!(crate::system::parse_pam_faillock_conf(&faillock.content));
         assert!(bundle
             .files
             .iter()
@@ -792,7 +865,7 @@ mod tests {
         // Enabling local LLM router adds 4 RTD3 0%-idle + Tailscale RPC systemd units
         vps.enable_local_llm_router = true;
         let llm_bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(llm_bundle.files.len(), 23);
+        assert_eq!(llm_bundle.files.len(), 25);
         assert!(llm_bundle
             .files
             .iter()
