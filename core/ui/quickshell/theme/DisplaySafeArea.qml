@@ -70,6 +70,60 @@ Singleton {
         const i = sa.insetsFor(screenName, screenW, screenH);
         return sa.compositorPlacesBars ? { top: 0, bottom: 0, left: 0, right: 0, blackout_mask: i.blackout_mask } : i;
     }
+
+    // Notch-split top bar geometry inside the usable safe area of `screenName`.
+    // Matches `osmund_core::MonitorSafeArea::notch_split_bar`: honours damaged-screen insets
+    // first, then splits the top bar into left and right flanking regions when a notch is present.
+    function notchSplitFor(screenName, screenW, screenH, barH) {
+        const _rev = sa.revision;
+        const key = String(screenName || "");
+        const sw = Number(screenW) > 0 ? Number(screenW) : 1920;
+        const sh = Number(screenH) > 0 ? Number(screenH) : 1080;
+        const bh = Math.max(0, Math.round(Number(barH) || 24));
+        const ins = sa.insetsFor(key, sw, sh);
+        const ux = ins.left;
+        const uy = ins.top;
+        const uw = Math.max(0, sw - ins.left - ins.right);
+        const uh = Math.max(0, sh - ins.top - ins.bottom);
+        const uRight = ux + uw;
+
+        const m = sa.monitors || {};
+        const entry = (key && m[key]) ? m[key] : (m["primary"] || null);
+        const n = entry && entry.notch && typeof entry.notch === "object" ? entry.notch : null;
+        const nw = n ? Math.max(0, Math.round(Number(n.width) || 0)) : 0;
+        const nh = n ? Math.max(0, Math.round(Number(n.height) || 0)) : 0;
+        if (!n || nw <= 0 || nh <= 0) {
+            const h0 = Math.min(bh, uh);
+            return {
+                has_notch: false,
+                bar_height: h0,
+                left: { x: ux, y: uy, width: uw, height: h0 },
+                right: { x: uRight, y: uy, width: 0, height: h0 },
+                notch: { x: 0, y: 0, width: 0, height: 0 }
+            };
+        }
+        const rawX = n.x !== undefined ? Math.round(Number(n.x) || 0) : Math.floor((sw - nw) / 2);
+        const nLeft = Math.max(ux, rawX);
+        const nRight = Math.min(uRight, rawX + nw);
+        const outH = Math.min(Math.max(bh, nh), uh);
+        if (nRight <= nLeft) {
+            const h0 = Math.min(bh, uh);
+            return {
+                has_notch: false,
+                bar_height: h0,
+                left: { x: ux, y: uy, width: uw, height: h0 },
+                right: { x: uRight, y: uy, width: 0, height: h0 },
+                notch: { x: 0, y: 0, width: 0, height: 0 }
+            };
+        }
+        return {
+            has_notch: true,
+            bar_height: outH,
+            left: { x: ux, y: uy, width: nLeft - ux, height: outH },
+            right: { x: nRight, y: uy, width: uRight - nRight, height: outH },
+            notch: { x: nLeft, y: uy, width: nRight - nLeft, height: outH }
+        };
+    }
     LazyLoader { id: cut; active: sa.onOsmundWm && !Theme.phone; source: "CutScreens.qml" }
 
     // What is black inside a monitor, and the margins that are. Nothing where the compositor does it, or where only an

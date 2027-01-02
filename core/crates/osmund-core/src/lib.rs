@@ -12,6 +12,7 @@ pub mod json;
 pub mod layout;
 pub mod morphglass;
 pub mod paths;
+pub mod pqc;
 pub mod safe_area;
 pub mod screen_damage;
 pub mod sha256;
@@ -52,10 +53,15 @@ pub use morphglass::{
     MIN_MORPH_WINDOW_W, MORPHGLASS_CONFIG_SCHEMA,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
+pub use pqc::{
+    audit_pqc_posture, parse_ssh_config_ml_kem, parse_tls_groups_ml_kem,
+    validate_pqc_update_manifest, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm,
+    PqcSigAlgorithm, CE_PQC_CONTROL_ID, CE_PQC_CONTROL_TITLE,
+};
 pub use safe_area::{
     is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
-    ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME, MAX_INSET_PX, MIN_USABLE_HEIGHT,
-    MIN_USABLE_WIDTH,
+    NotchCutout, NotchSplitBar, ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME,
+    MAX_INSET_PX, MIN_USABLE_HEIGHT, MIN_USABLE_WIDTH,
 };
 pub use screen_damage::{
     DamageChoice, DamagedZone, DisplayDamage, GoodPart, KeptKind, KeptZone, PartLimits,
@@ -664,6 +670,12 @@ impl TrustPosture {
             && self.pii_redaction_enabled
             && self.human_takeover_gate_enabled
             && self.ce_plus_complete_pass
+    }
+
+    /// Returns `true` when both the `TRUST.md` charter AND console-level PQC posture hold.
+    #[inline]
+    pub const fn is_pqc_charter_compliant(self, pqc: PqcConsolePosture) -> bool {
+        self.is_charter_compliant() && pqc.is_pqc_ready()
     }
 }
 
@@ -1707,6 +1719,14 @@ mod tests {
                 control.title()
             );
         }
+        assert!(
+            spec.contains(&format!("\"id\": \"{CE_PQC_CONTROL_ID}\"")),
+            "controls-v3.3.1.json missing {CE_PQC_CONTROL_ID}"
+        );
+        assert!(
+            spec.contains(&format!("\"title\": \"{CE_PQC_CONTROL_TITLE}\"")),
+            "controls-v3.3.1.json missing {CE_PQC_CONTROL_TITLE}"
+        );
     }
 
     #[test]
