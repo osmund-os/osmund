@@ -20,6 +20,7 @@ echo "installed next to Quickshell: $(dpkg-query -W -f '${Package} ${Version}; '
 osmund-wm --version; osmund-shell --version
 grep -qx Hidden=true /usr/share/wayland-sessions/osmund-own.desktop
 [[ "$(readlink -f /usr/lib/osmund/own-session/qs)" == /usr/bin/osmund-shell ]]
+[[ -x /usr/lib/osmund/own-session/hyprctl ]]
 
 useradd -m tester; install -d -o tester -m 700 /run/test; cp -r /src/core /home/tester/core; chown -R tester /home/tester
 cat > /tmp/in.sh <<'IN'
@@ -30,6 +31,7 @@ osmund-wm --backend headless --width 1920 --height 1200 --scale 1.25 --config au
 for _ in $(seq 100); do W="$(find /run/test -maxdepth 1 -name 'wayland-?' -printf '%f\n' -quit)"; [ -n "$W" ] && break; sleep 0.2; done
 [ -n "${W:-}" ] || { echo "osmund-wm did not start:"; tail -n 5 /tmp/wm.log; exit 1; }
 export WAYLAND_DISPLAY="$W" HYPRLAND_INSTANCE_SIGNATURE="$(ls /run/test/hypr | head -n 1)"
+hyprctl monitors -j | jq -e 'length >= 1' >/dev/null || { echo "own-session hyprctl shim failed"; exit 1; }
 qml="$HOME/core/ui/quickshell/shell.qml"
 osmund-shell -p "$qml" >/tmp/shell.log 2>&1 & pid=$!
 for _ in $(seq 120); do
