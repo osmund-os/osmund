@@ -395,6 +395,14 @@ impl<'a, W: Write> Serve<'a, W> {
     pub fn run(&mut self, eye: &dyn Eye, commands: &Receiver<String>) -> Result<Next, String> {
         self.studio.auto.look_again();
         self.studio.balance = None;
+        self.studio.meter = None;
+        self.studio.dark = None;
+        self.studio.late = 0;
+        self.studio.motion_ring.clear();
+        self.studio.last_scan = None;
+        self.studio.scan_misses = 0;
+        self.studio.live_bgrx.clear();
+        self.studio.live_dim = (0, 0);
         self.studio.zoom = self.wish.zoom;
         self.studio.stabiliser.reset();
         let mut light = None;
@@ -845,7 +853,7 @@ impl<'a, W: Write> Serve<'a, W> {
                 }
             })?;
         } else {
-            let p = develop::develop_metered(raw, look, m, self.step);
+            let mut p = develop::develop_metered(raw, look, m, self.step);
             if need_analysis {
                 s.live_bgrx.clear();
                 s.live_bgrx.reserve(p.width * p.height * 4);
@@ -854,6 +862,9 @@ impl<'a, W: Write> Serve<'a, W> {
                         .extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
                 }
                 s.live_dim = (p.width, p.height);
+            }
+            if mirror {
+                p.mirror_horizontal();
             }
             self.show(&p)?;
         }

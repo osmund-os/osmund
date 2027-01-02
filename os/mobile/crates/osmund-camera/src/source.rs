@@ -1,7 +1,7 @@
 //! Where frames come from: a real lens, or a saved raw frame when there is no camera.
 
 use crate::develop::Look;
-use crate::exposure::{self, Exposure, Limits};
+use crate::exposure::{self, Exposure, GainCurve, Limits};
 use crate::lens::{Found, Lens};
 use crate::media;
 use crate::raw::{self, Bayer, Packing, Raw};
@@ -125,7 +125,7 @@ impl Camera {
         }
 
         let sensor = &self.parts.first().ok_or("no sensor")?.1;
-        let light = Light::set_up(sensor, size, carry, longest)?;
+        let light = Light::set_up(sensor, size, carry, longest, l.gain)?;
         if let Ok(Some(p)) = v4l2::control(sensor, v4l2::TEST_PATTERN) {
             v4l2::set(sensor, p, self.pattern).map_err(|e| format!("test picture: {e}"))?;
         }
@@ -183,6 +183,7 @@ struct Light<'a> {
     limits: Limits,
     lines: Control,
     codes: Control,
+    curve: GainCurve,
 }
 
 impl<'a> Light<'a> {
@@ -192,6 +193,7 @@ impl<'a> Light<'a> {
         size: (usize, usize),
         carry: Option<(f32, f32)>,
         longest: f32,
+        curve: GainCurve,
     ) -> Result<Option<Self>, String> {
         let bad = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
         let find = |id| v4l2::control(sensor, id).map_err(bad("the sensor's settings"));
@@ -216,7 +218,7 @@ impl<'a> Light<'a> {
 
         let limits = Limits {
             max_lines: lines.max as f32,
-            max_gain: exposure::sony_gain(codes.max),
+            max_gain: curve.gain(codes.max),
             flicker: FLICKER / line,
         };
         let (seconds, gain) = carry.unwrap_or((0.01, 2.0));
@@ -229,6 +231,7 @@ impl<'a> Light<'a> {
             limits,
             lines,
             codes,
+            curve,
         };
         light.apply(now)?;
         Ok(Some(light))
@@ -237,7 +240,7 @@ impl<'a> Light<'a> {
     fn apply(&mut self, e: Exposure) -> Result<(), String> {
         v4l2::set(self.sensor, self.lines, e.lines.round() as i32)
             .map_err(|e| format!("exposure: {e}"))?;
-        v4l2::set(self.sensor, self.codes, exposure::sony_code(e.gain))
+        v4l2::set(self.sensor, self.codes, self.curve.code(e.gain))
             .map_err(|e| format!("gain: {e}"))?;
         self.now = e;
         Ok(())
@@ -293,6 +296,8 @@ impl Source for Live<'_> {
 /// With `real`, it is as slow as the phone's sensor and answers like it: time to start, a few frames until a new light
 /// setting shows, pictures that get brighter and darker. So the program's waits can be measured without the phone.
 pub struct Saved {
+    name: String,
+    mirror: bool,
     full: Raw,
     live: Raw,
     pause: Duration,
@@ -314,11 +319,19 @@ impl Saved {
             full.clone()
         };
         Self {
+            name: "0.7x".to_owned(),
+            mirror: false,
             full,
             live,
             pause,
             real,
         }
+    }
+
+    pub fn with_lens(mut self, name: impl Into<String>, mirror: bool) -> Self {
+        self.name = name.into();
+        self.mirror = mirror;
+        self
     }
 
     pub fn read(
@@ -336,7 +349,10 @@ impl Saved {
 
 impl Eye for Saved {
     fn name(&self) -> &str {
-        "0.7x"
+        &self.name
+    }
+    fn mirror(&self) -> bool {
+        self.mirror
     }
     fn start(
         &self,

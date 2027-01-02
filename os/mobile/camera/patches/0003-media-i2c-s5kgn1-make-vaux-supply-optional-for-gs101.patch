@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Sat, 2 Jan 2027 17:30:00 +0000
+Subject: [PATCH] media: i2c: s5kgn1: make vaux supply optional for gs101
+
+The Pixel 6 Pro (raven, gs101) feeds its main S5KGN1 camera from three
+SLG51000 LDO rails (ldo1, ldo2, ldo3) rather than the Pixel 7 Pro's four
+rails (vio, vaux, vdig, vana). s5kgn1_power_on() already skips NULL
+regulators, so marking vaux (bit 3) optional lets raven describe its exact
+three-rail wiring without duplicating a regulator phandle.
+---
+ drivers/media/i2c/s5kgn1.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/media/i2c/s5kgn1.c b/drivers/media/i2c/s5kgn1.c
+index 1111111..2222222 100644
+--- a/drivers/media/i2c/s5kgn1.c
++++ b/drivers/media/i2c/s5kgn1.c
+@@ -185,7 +185,7 @@ static const struct s5kgn1_variant s5kgn1_variant = {
+ 	.chip_id = 0x08e1,
+ 	.supplies = s5kgn1_supplies,
+ 	.num_supplies = ARRAY_SIZE(s5kgn1_supplies),
+-	.optional = BIT(0) | BIT(1) | BIT(4),
++	.optional = BIT(0) | BIT(1) | BIT(3) | BIT(4),
+ 	.delay_supply = 3,
+ 	.delays_us = { 1000, 2000, 1000, 9000 },
+ 	.reset_before_clock = true,
+-- 
+2.47.0

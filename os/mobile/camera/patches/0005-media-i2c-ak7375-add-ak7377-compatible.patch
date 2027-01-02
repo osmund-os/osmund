@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Sat, 2 Jan 2027 17:32:00 +0000
+Subject: [PATCH] media: i2c: ak7375: add AK7377 compatible
+
+The Pixel 6 Pro (raven) main camera uses an AKM AK7377 voice-coil motor
+at 0x0c on hsi2c_1. It shares the AK7375's 12-bit position register
+(0x00) and active/standby control register (0x02).
+---
+ drivers/media/i2c/ak7375.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/media/i2c/ak7375.c b/drivers/media/i2c/ak7375.c
+index 1111111..2222222 100644
+--- a/drivers/media/i2c/ak7375.c
++++ b/drivers/media/i2c/ak7375.c
+@@ -371,6 +371,7 @@ static int __maybe_unused ak7375_vcm_resume(struct device *dev)
+ static const struct of_device_id ak7375_of_table[] = {
+ 	{ .compatible = "asahi-kasei,ak7345", .data = &ak7345_cdef, },
+ 	{ .compatible = "asahi-kasei,ak7375", .data = &ak7375_cdef, },
++	{ .compatible = "asahi-kasei,ak7377", .data = &ak7375_cdef, },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, ak7375_of_table);
+-- 
+2.47.0
