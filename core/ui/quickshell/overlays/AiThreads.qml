@@ -21,6 +21,7 @@ RowLayout {
     property bool composerOptionsOpen: false
     property bool threadDetailsOpen: false
     property bool showSubThreadsPanel: false
+    property bool rulesOpen: false
 
     readonly property var starterPrompts: [
         { icon: "󰈙", title: "Explain this codebase", prompt: "Explain the structure of this project and where the main entry points live." },
@@ -102,7 +103,7 @@ RowLayout {
     readonly property var curKids: (hub.threads || []).filter(x => x.parent === hub.threadSel)
     readonly property var curParent: cur.parent ? (hub.threads || []).find(x => x.id === cur.parent) || null : null
     readonly property var visibleEvents: (tab.cur.events || []).filter(
-        e => e.kind !== "tool" && !(e.kind === "status" && !/^(Working in a sandbox|pinned|unpinned)/.test(e.text))
+        e => e.kind !== "tool" && !(e.kind === "status" && !/^(Working in a sandbox|From here on it runs|pinned|unpinned)|didn't get/.test(e.text))
     ).slice(-60)
 
     readonly property string selectedProviderLabel: {
@@ -251,9 +252,9 @@ RowLayout {
         }
         tab.composerModelOpen = false;
         tab.composerOptionsOpen = false;
-        hub.threadAct(args, "Thread started", true);
+        hub.threadAct(args.concat(attach.args()), "Thread started", true);
     }
-    function clearNew() { composerInput.text = ""; }
+    function clearNew() { composerInput.text = ""; attach.clear(); }
     function startSub() {
         const p = String(subPrompt.text || "").trim();
         if (!p) { hub.statusKind = "error"; hub.statusToast = "Describe the sub-task first."; return; }
@@ -263,15 +264,30 @@ RowLayout {
     function sendReply(how) {
         const t = String(composerInput.text || "").trim();
         if (!t) return;
-        hub.threadAct([how, hub.threadSel, "--prompt", t, "--json"],
+        hub.threadAct([how, hub.threadSel, "--prompt", t, "--json"].concat(attach.args()),
                       how === "queue" ? "Queued: it is sent when the current run ends" : (how === "steer" ? "Steering" : "Sent"));
         composerInput.text = "";
+        attach.clear();
     }
     function submitComposer() {
         if (hub.threadSel === "") {
             tab.startNew();
         } else {
             tab.sendReply(tab.cur.running ? "queue" : "send");
+        }
+    }
+
+    // Offscreen smoke test only (OBUNTU_TESTING=1): qs ipc call aithreads act rules|saverules|attach|selection|send ARG
+    IpcHandler {
+        target: "aithreads"
+        function act(op: string, arg: string): string {
+            if (Quickshell.env("OBUNTU_TESTING") !== "1") return "no";
+            if (op === "rules") { tab.importing = false; tab.rulesOpen = true; }
+            else if (op === "saverules") { rulesPanel.write(arg); rulesPanel.save(); }
+            else if (op === "attach") attach.pick();
+            else if (op === "selection") attach.takeSelection();
+            else if (op === "send") { composerInput.text = arg; tab.submitComposer(); }
+            return "ok";
         }
     }
 
@@ -335,7 +351,7 @@ RowLayout {
         implicitHeight: 20
         radius: height / 2
         color: Theme.alpha(tone, 0.14)
-        Text { id: tagTxt; anchors.centerIn: parent; text: parent.text; color: parent.tone; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
+        Text { id: tagTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.text; color: parent.tone; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
     }
 
     component Heading: ColumnLayout {
@@ -579,12 +595,14 @@ RowLayout {
                                         Text {
                                             Layout.fillWidth: true; elide: Text.ElideRight
                                             text: row.t.title || "Untitled"
+                                            textFormat: Text.PlainText
                                             color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd
                                             font.weight: row.sel ? Font.DemiBold : Font.Medium
                                         }
                                         Text {
                                             Layout.fillWidth: true; elide: Text.ElideRight
                                             text: (row.t.needs_user ? "Needs you  ·  " : "") + tab.infoLine(row.t)
+                                            textFormat: Text.PlainText
                                             color: row.t.needs_user ? Theme.yellowText : Theme.c.muted
                                             font.family: Theme.font; font.pixelSize: Theme.textXs
                                         }
@@ -748,7 +766,7 @@ RowLayout {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 spacing: 1
-                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: modelData.title || ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Medium }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelData.title || ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Medium }
                                 Text {
                                     Layout.fillWidth: true; elide: Text.ElideMiddle
                                     text: [tab.projectName(modelData.project), hub.fmtAgo(modelData.updated) ? hub.fmtAgo(modelData.updated) + " ago" : "",
@@ -819,6 +837,7 @@ RowLayout {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             text: tab.cur.title || "Thread"
+                            textFormat: Text.PlainText
                             color: Theme.c.fg
                             font.family: Theme.font
                             font.pixelSize: Theme.textLg
@@ -843,6 +862,7 @@ RowLayout {
                     }
                 }
 
+                TTag { visible: !!tab.cur.walled; text: "Phone sandbox" }
                 TTag { text: tab.stateText(tab.cur); tone: tab.dotColor(tab.cur) }
 
                 ObButton {
@@ -854,7 +874,7 @@ RowLayout {
                     icon: "󰉋"
                     label: "Folder"
                     accessibleName: "Open project folder"
-                    onClicked: Quickshell.execDetached(["xdg-open", tab.cur.sandbox_path || tab.cur.project || ""])
+                    onClicked: Quickshell.execDetached(["xdg-open", (tab.cur.walled ? "" : tab.cur.sandbox_path) || tab.cur.project || ""])   // for a phone's thread the project: its copy is looked at here
                 }
                 IconPill {
                     icon: "󰘍"
@@ -874,6 +894,13 @@ RowLayout {
 
             // New chat header spacer
             Item { visible: hub.threadSel === ""; Layout.fillWidth: true }
+            IconPill {
+                icon: "󰈙"
+                label: "Rules" + ((tab.cur.rules || []).length && hub.threadSel !== "" ? " (" + tab.cur.rules.length + ")" : "")
+                active: tab.rulesOpen
+                accessibleName: "Rules for the AI"
+                onClicked: tab.rulesOpen = !tab.rulesOpen
+            }
             TTag {
                 visible: hub.threadSel === ""
                 text: hub.newThreadSandbox ? "Sandbox" : "Direct"
@@ -980,6 +1007,15 @@ RowLayout {
             }
         }
 
+        AiRules {
+            id: rulesPanel
+            visible: tab.rulesOpen && !tab.importing
+            Layout.fillWidth: true
+            thread: hub.threadSel !== "" ? tab.cur : ({})
+            group: newGroup.text.trim()
+            onChanged: hub.refreshThreads()
+        }
+
         // Collapsible sub-threads drawer
         Rectangle {
             visible: hub.threadSel !== "" && tab.showSubThreadsPanel
@@ -1025,7 +1061,7 @@ RowLayout {
                             anchors.leftMargin: Theme.space2; anchors.rightMargin: Theme.space2
                             spacing: Theme.space2
                             StateDot { t: krow.modelData; Layout.alignment: Qt.AlignVCenter }
-                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: krow.modelData.title || ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                            Text { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: krow.modelData.title || ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
                             Text { text: tab.infoLine(krow.modelData); color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textXs; elide: Text.ElideRight; Layout.maximumWidth: 240 }
                         }
                     }
@@ -1246,6 +1282,7 @@ RowLayout {
                         anchors.fill: parent; anchors.margins: Theme.space2
                         wrapMode: Text.Wrap
                         text: "Needs you: " + (tab.cur.needs_user || "")
+                        textFormat: Text.PlainText
                         color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
                     }
                 }
@@ -1256,6 +1293,7 @@ RowLayout {
                     visible: !!tab.cur.reason && !tab.cur.needs_user
                     horizontalAlignment: Text.AlignHCenter
                     text: tab.cur.reason || ""
+                    textFormat: Text.PlainText
                     color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                 }
                 Text {
@@ -1286,13 +1324,15 @@ RowLayout {
                             note: "Your folder stays untouched until you press Apply."
                         }
                         Repeater {
-                            model: hub.threadDiff ? (hub.threadDiff.files || []).slice(0, 20) : []
+                            model: hub.threadDiff ? (hub.threadDiff.files || []) : []
                             delegate: Text {
                                 required property var modelData
                                 Layout.fillWidth: true; elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
                                 text: modelData.status.charAt(0).toUpperCase() + "  " + modelData.path
                                       + (modelData.add != null ? "   +" + modelData.add + " −" + modelData.del : "")
-                                color: Theme.c.fg; font.family: Theme.mono; font.pixelSize: Theme.textSm
+                                      + (modelData.runs ? "   can run something: read it first" : "")
+                                color: modelData.runs ? Theme.yellowText : Theme.c.fg; font.family: Theme.mono; font.pixelSize: Theme.textSm
                             }
                         }
                         Rectangle {
@@ -1387,6 +1427,20 @@ RowLayout {
                                         textColor: Theme.c.fg
                                         textSize: Theme.text
                                         compact: true
+                                    }
+                                }
+                                Flow {
+                                    visible: atts.count > 0
+                                    Layout.alignment: Qt.AlignRight
+                                    Layout.maximumWidth: Math.min(chatCol.width * 0.72, 560)
+                                    spacing: 4
+                                    Repeater {
+                                        id: atts
+                                        model: (msgWrap.modelData.data || {}).attachments || []
+                                        delegate: TTag {
+                                            required property var modelData
+                                            text: (modelData.kind === "picture" ? "󰋩 " : modelData.kind === "text" ? "󰒅 " : "󰈔 ") + modelData.name
+                                        }
                                     }
                                 }
                             }
@@ -1791,6 +1845,13 @@ RowLayout {
                             }
                         }
 
+                        AiAttach {
+                            id: attach
+                            Layout.fillWidth: true
+                            onTrouble: words => { hub.statusKind = "error"; hub.statusToast = words; }
+                            DropArea { parent: composerCard; anchors.fill: parent; keys: ["text/uri-list"]; onDropped: d => attach.addUrls(d.urls) }
+                        }
+
                         // Inline composer toolbar: Model pill, Workspace/context hint, Send/Stop/Steer
                         RowLayout {
                             Layout.fillWidth: true
@@ -1818,6 +1879,7 @@ RowLayout {
                                 Layout.maximumWidth: 220
                                 elide: Text.ElideMiddle
                                 text: "󰉋 " + tab.projectName(tab.cur.project)
+                                textFormat: Text.PlainText
                                 color: Theme.c.muted
                                 font.family: Theme.font
                                 font.pixelSize: Theme.textXs

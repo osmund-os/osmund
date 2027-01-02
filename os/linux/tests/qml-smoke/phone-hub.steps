@@ -1,0 +1,9 @@
+! echo '{"enabled": true, "devices": []}' > "$HOME/phone-state.json"
+panel open phone
+phonehub act toggle x
+phonehub act phone "00000000000000aa on"
+phonehub act phone "00000000000000aa add /home/demo/app"
+phonehub act phone "00000000000000aa level sandbox"
+phonehub act open 00000000000000aa
+# phone-hub
+phonehub act log x

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for zenity in the offscreen QML smoke test: picks made-up files at once.
+case "$*" in *--directory*) echo /home/demo/app ;; *) printf "/home/demo/a shot.png\n/home/demo/notes.md\n" ;; esac

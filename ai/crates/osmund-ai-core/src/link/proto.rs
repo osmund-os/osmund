@@ -63,8 +63,6 @@ pub struct Permissions {
     /// May answer "needs you": apply, discard, and carry on a thread that waits for a person.
     /// Writing to a finished thread this phone started itself needs no permission.
     pub answer: bool,
-    /// May change global and group rules, which reach threads this phone can't see.
-    pub rules: bool,
 }
 
 /// One request. On the wire: `{"op": "...", ...}`.
@@ -126,7 +124,13 @@ pub enum Request {
     },
     Rename { id: String, title: String },
     Diff { id: String },
-    Apply { id: String },
+    /// Puts the changes into the project folder. `seen` is the `id` of the diff the person was shown, every name in it:
+    /// other changes than those are refused, and so are changes with a file that can run something.
+    Apply {
+        id: String,
+        #[serde(default)]
+        seen: String,
+    },
     Discard { id: String },
     Groups,
     Projects,
@@ -141,7 +145,7 @@ pub enum Request {
         #[serde(default)]
         target: String,
     },
-    /// "" removes it.
+    /// For a thread this phone started. "" removes it. Global and group rules are changed at the desk.
     RulesSet {
         scope: String,
         #[serde(default)]

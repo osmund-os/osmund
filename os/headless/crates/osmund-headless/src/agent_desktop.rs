@@ -159,10 +159,13 @@ pub fn build_dev_desktop_plan(cfg: &DevDesktopConfig) -> Result<DevDesktopPlan, 
     }
 
     // Validate every allowlisted domain against SSRF/internal hostname rules
-    let egress_policy = EgressPolicy::default();
     for domain in &cfg.allow_domains {
         let probe_host = domain.trim().trim_start_matches("*.");
         let probe_url = format!("https://{probe_host}/");
+        let egress_policy = EgressPolicy {
+            allowed_domains: vec![probe_host.to_string()],
+            ..EgressPolicy::default()
+        };
         let dec = validate_egress_static(&probe_url, &egress_policy);
         if !dec.allowed {
             return Err(format!(

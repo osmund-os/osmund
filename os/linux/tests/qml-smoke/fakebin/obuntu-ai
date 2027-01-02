@@ -57,19 +57,32 @@ THREADS = [
       imported={"from": "codex", "label": "OpenAI Codex", "messages": 12, "redacted": 1}, group="Imported"),
 ]
 cmd = a[1] if len(a) > 1 else ""
+with open(os.path.join(os.environ["HOME"], "threads-calls.log"), "a") as f:
+    f.write(json.dumps(a) + "\n")
+RULES = [{"scope": "global", "target": "", "text": "Answer in plain UK English.", "updated_at": ""},
+         {"scope": "group", "target": "Release 2.1", "text": "Never push to main.", "updated_at": ""},
+         {"scope": "thread", "target": "rel", "text": "Keep the old API working.", "updated_at": ""}]
 if cmd == "list":
     print(json.dumps(THREADS))
 elif cmd == "show":
     t = next((x for x in THREADS if x["id"] == a[2]), None)
     if not t:
         print(json.dumps({"error": "no such thread"})); sys.exit(1)
-    ev = [{"seq": 1, "ts": "2026-12-15T10:00:00Z", "kind": "user", "text": t["title"], "data": {}},
+    ev = [{"seq": 1, "ts": "2026-12-15T10:00:00Z", "kind": "user", "text": t["title"],
+           "data": {"attachments": [{"id": "a1", "name": "crash <b>log</b>.txt", "kind": "file"}, {"id": "a2", "name": "screen.png", "kind": "picture"}]}},
           {"seq": 2, "ts": "2026-12-15T10:01:00Z", "kind": "assistant",
            "text": "### Release summary\n\nDone. **Two files** changed with `safe` formatting:\n\n| Area | Status |\n| --- | --- |\n| Tests | **Pass** |\n| Notes | Ready |\n\n```html\n<div><strong>Preview OK</strong><script>alert(1)</script></div>\n```",
            "data": {"key": "claude-sub", "model": "sonnet"}}]
     if t["id"] == "rel":
         ev.append({"seq": 3, "ts": "2026-12-15T10:02:00Z", "kind": "child", "text": "Sub-thread “Fix the flaky test” finished:\nFixed.", "data": {"child": "tests"}})
-    print(json.dumps({**t, "events": ev, "last_seq": len(ev)}))
+    print(json.dumps({**t, "events": ev, "last_seq": len(ev),
+                      "rules": [r for r in RULES if r["scope"] == "global" or r["target"] in (t["group"], t["id"], t["parent"])]}))
+elif cmd == "rules":
+    if "--set=-" in a:
+        with open(os.path.join(os.environ["HOME"], "rules-set.txt"), "w") as f:
+            f.write(sys.stdin.read())
+    want = [r for r in RULES if ("--global" in a and r["scope"] == "global") or "--group=" + r["target"] in a or r["target"] in a[2:]]
+    print(json.dumps(want))
 elif cmd == "providers":
     print(json.dumps([{"id": "claude-sub", "provider": "claude-sub", "account": None, "label": "Claude Code", "ready": True,
                        "remaining_pct": 80, "limited": False},

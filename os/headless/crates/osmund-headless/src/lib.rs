@@ -19,6 +19,8 @@ pub mod llm;
 pub mod mcp;
 pub mod network;
 pub mod provision;
+#[cfg(target_os = "linux")]
+pub mod runs;
 pub mod sandbox;
 pub mod seccomp;
 pub mod semantic;

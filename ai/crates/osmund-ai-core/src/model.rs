@@ -681,10 +681,16 @@ pub struct Diff {
     pub files: Vec<DiffFile>,
     #[serde(deserialize_with = "de_bool_lenient")]
     pub truncated: bool,
-    /// Changed files that people's own tools run by themselves (.envrc, git hooks, editor tasks).
-    /// With any of these, changes can be applied at the desk only.
+    /// Names of changed files that can run something on the computer (build files, editor settings, programs). With
+    /// any of these, changes can be applied at the desk only. No such list is complete: show every name.
     #[serde(deserialize_with = "de_string_list")]
     pub look_at: Vec<String>,
+    /// Why these changes can't be applied from a phone, in words for a person; "" when they can. Show it in place of Apply.
+    #[serde(deserialize_with = "de_stringish")]
+    pub at_desk: String,
+    /// Stands for these changes exactly; what it is made of may change. [`crate::link::Request::Apply`] wants it back.
+    #[serde(deserialize_with = "de_stringish")]
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -696,6 +702,9 @@ pub struct DiffFile {
     pub status: String,
     #[serde(deserialize_with = "de_stringish")]
     pub patch: String,
+    /// It can run something on the computer.
+    #[serde(deserialize_with = "de_bool_lenient")]
+    pub runs: bool,
     /// Line counts when the backend sends them (`add`/`del`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub add: Option<usize>,

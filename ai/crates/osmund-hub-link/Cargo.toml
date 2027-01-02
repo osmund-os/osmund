@@ -1,0 +1,22 @@
+[package]
+name = "osmund-hub-link"
+description = "The AI Hub's threads for a paired phone, over Tailscale (ai/docs/HUB-LINK.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+osmund-ai-core = { path = "../osmund-ai-core", default-features = false, features = ["link"] }
+# Who may connect: the same check, and the same idea of a project, as `osmund-headless dev share`
+osmund-headless = { path = "../../../os/headless/crates/osmund-headless" }
+p256 = { version = "0.13", features = ["pem"] }
+serde = { version = "1", features = ["derive"] }
+# In the order they came: what an AI tool asks goes on as it was
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+p256 = { version = "0.13", features = ["pem"] }

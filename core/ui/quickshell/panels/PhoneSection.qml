@@ -288,12 +288,25 @@ ColumnLayout {
                 text: "This code works once, for " + ph.pairLeft + " more seconds."
                 color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textXs
             }
-            ObButton {
+            RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                kind: "secondary"
-                implicitHeight: 28
-                text: "Cancel"
-                onClicked: ph.endPair()
+                // For a phone that can't read a QR code: the same link, to send over Tailscale or paste
+                ObButton {
+                    id: copyLink
+                    property bool done: false
+                    onVisibleChanged: done = false
+                    kind: "secondary"
+                    implicitHeight: 28
+                    text: done ? "Copied" : "Copy the link"
+                    description: "For a phone that can't scan: send yourself this link and paste it there. It works once"
+                    onClicked: { Quickshell.execDetached(["wl-copy", "--", ph.pair.url]); done = true; }
+                }
+                ObButton {
+                    kind: "secondary"
+                    implicitHeight: 28
+                    text: "Cancel"
+                    onClicked: ph.endPair()
+                }
             }
         }
 
@@ -440,6 +453,9 @@ ColumnLayout {
                 color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
             }
         }
+
+        // ---------------- this computer's AI threads on the phone
+        PhoneHub { shown: ph.shown && !!ph.info.enabled; quantumOnly: !!ph.pq.required }
 
         // everything technical, out of the way until asked for
         ObButton {

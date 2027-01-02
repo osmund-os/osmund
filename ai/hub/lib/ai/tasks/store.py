@@ -144,6 +144,38 @@ def inbox_pop(tid: str) -> list[dict[str, Any]]:
     return out
 
 
+def client_seen(client_id: str | None, tid: str | None = None) -> dict[str, Any] | None:
+    """The thread that already has the message with this front end's id: anywhere (a new thread), or
+    in `tid`, where it may still wait in the inbox."""
+    if not client_id:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", client_id):
+        raise ValueError("a client id is 1 to 64 letters, digits, - and _")
+    if tid:
+        with contextlib.suppress(OSError):
+            for p in task_dir(tid).glob("inbox*"):
+                if any(json.loads(ln).get("client_id") == client_id for ln in p.read_text().splitlines() if ln.strip()):
+                    return load(tid)
+    for t in ([load(tid)] if tid else all_tasks()):
+        ev = [e for e in (t or {}).get("events", []) if e["kind"] == "user"]
+        if any(e["data"].get("client_id") == client_id for e in (ev if tid else ev[:1])):
+            return t
+    return None
+
+
+# That a thread runs only in the sandbox for phones is a file of its own: a helper that runs right now writes the whole
+# task.json from what it remembers. The file is made before a phone's words are written anywhere, and never goes away,
+# so whoever reads the words first and looks for it then can't miss it.
+def walled(tid: str) -> bool:
+    return os.path.lexists(task_dir(tid) / "walled")
+
+
+def set_walled(tid: str) -> None:
+    fd = os.open(task_dir(tid) / "walled", os.O_WRONLY | os.O_CREAT, 0o600)
+    os.fsync(fd)
+    os.close(fd)
+
+
 def pid_alive(pid: int | None, marker: str = "") -> bool:
     if not pid:
         return False
@@ -162,6 +194,18 @@ def pid_alive(pid: int | None, marker: str = "") -> bool:
         except OSError:
             return False
     return True
+
+
+# What a helper knows about, so that one from before an update isn't taken for one of ours. 1: threads from a phone.
+# It is written with the helper's own number, because a later, older one would leave it as it is.
+HELPER = 1
+
+
+def old_helper(t: dict[str, Any]) -> bool:
+    """A helper is at work that doesn't know what a phone's thread is: it was started before an update."""
+    h = t.get("helper")
+    knows = isinstance(h, list) and len(h) == 2 and h[0] == t.get("supervisor_pid") and isinstance(h[1], int) and h[1] >= HELPER
+    return supervisor_alive(t) and not knows
 
 
 def supervisor_alive(t: dict[str, Any]) -> bool:
@@ -192,8 +236,14 @@ def all_tasks() -> list[dict[str, Any]]:
     return out
 
 
+NEXT_HELPER = 120       # seconds it may take to start, on a busy computer
+
+
 def reap(t: dict[str, Any]) -> dict[str, Any]:
-    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running."""
+    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running. One that was just
+    queued again still names its last helper, until the next one has started."""
+    if t.get("status") == "queued" and time.time() - float(t.get("queued_again") or 0) < NEXT_HELPER:
+        return t
     if t.get("status") in ACTIVE and t.get("supervisor_pid") and not supervisor_alive(t) \
             and t.get("supervisor_pid") != os.getpid():
         why = "stopped unexpectedly (session ended or the helper crashed)"
