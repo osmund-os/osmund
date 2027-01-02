@@ -46,8 +46,12 @@ PanelWindow {
     readonly property bool autohide: bar.cfg.autohide === true
     property bool hovering: false
     readonly property bool shown: !autohide || hovering || kbActive || (bar.panel && bar.panel.section !== "")
-    readonly property int targetBarHeight: Theme.phone ? 40 : Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
+    readonly property int baseBarHeight: Theme.phone ? 40 : Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
     readonly property var safeInsets: DisplaySafeArea.barInsetsFor(bar.screen ? bar.screen.name : "", bar.screen ? bar.screen.width : 1920, bar.screen ? bar.screen.height : 1080)
+    readonly property var notchSplit: Theme.isBottomTaskbar
+        ? ({ has_notch: false, bar_height: bar.baseBarHeight, left: { x: 0, y: 0, width: bar.width, height: bar.baseBarHeight }, right: { x: bar.width, y: 0, width: 0, height: bar.baseBarHeight }, notch: { x: 0, y: 0, width: 0, height: 0 } })
+        : DisplaySafeArea.notchSplitFor(bar.screen ? bar.screen.name : "", bar.screen ? bar.screen.width : 1920, bar.screen ? bar.screen.height : 1080, bar.baseBarHeight)
+    readonly property int targetBarHeight: bar.notchSplit.has_notch ? Math.max(bar.baseBarHeight, bar.notchSplit.bar_height) : bar.baseBarHeight
     margins.top: safeInsets.top + ((!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 6 : 0)
     margins.bottom: safeInsets.bottom
     margins.left: safeInsets.left + ((!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0)
@@ -1254,9 +1258,14 @@ PanelWindow {
     Row {
         id: centerClock
         visible: bar.shown
-        // Centred on the screen while there is room; when the right side is long it slides left, just clear of it
+        // Centred on the screen while there is room; when a display has a top camera notch,
+        // clears the notch into the right wing (clamped left of rightRow) so it is never obscured.
         anchors.verticalCenter: parent.verticalCenter
-        x: Theme.phone ? 48 : Math.round(Math.min((bar.width - width) / 2, bar.width - 10 - rightRow.width - 16 - width))
+        readonly property real maxRightX: bar.width - 10 - rightRow.width - 16 - width
+        readonly property real notchRightX: bar.notchSplit.right.x - bar.margins.left + 12
+        x: Theme.phone ? 48
+            : bar.notchSplit.has_notch ? Math.round(Math.max(notchRightX, Math.min(maxRightX, notchRightX)))
+            : Math.round(Math.min((bar.width - width) / 2, maxRightX))
         height: 24
         spacing: 8
         z: 1
