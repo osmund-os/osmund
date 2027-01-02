@@ -5,6 +5,7 @@
 //! All hot-path contracts in this crate are static-dispatch friendly (zero `dyn`) and
 //! compiled with `#![forbid(unsafe_code)]`.
 
+pub mod biometric;
 pub mod cli;
 pub mod companion;
 pub mod glass;
@@ -23,6 +24,10 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
+pub use biometric::{
+    verify_with_gate, BiometricAuthenticator, BiometricGate, BiometricKind, BiometricPolicy,
+    BiometricState, BiometricVerifyResult, DEFAULT_MAX_BIOMETRIC_FAILS,
+};
 pub use cli::{
     is_canonical_or_legacy_cli, parse_cli_invocation, CliCommand, CliInvocation, CANONICAL_CLI_NAME,
     LEGACY_CLI_ALIASES,

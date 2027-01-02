@@ -233,21 +233,11 @@ Item {
             font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
-        Rectangle {
+        FingerprintIndicator {
             visible: lockRoot.fingerOn && !DisplaySafeArea.low
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 64
-            height: 64
-            radius: 32
-            color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
-            border.width: 2
-            border.color: Theme.c.accent
-            Glyph {
-                anchors.centerIn: parent
-                name: "finger"
-                size: 34
-                ink: Theme.c.fg
-            }
+            opticalSensor: true
+            state: lockRoot.message === "Finger not recognised" ? "error" : "scanning"
         }
         PinPad {
             anchors.horizontalCenter: parent.horizontalCenter
