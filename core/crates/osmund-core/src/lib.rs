@@ -13,6 +13,7 @@ pub mod json;
 pub mod layout;
 pub mod morphglass;
 pub mod paths;
+pub mod polish;
 pub mod pqc;
 pub mod privacy;
 pub mod safe_area;
@@ -59,6 +60,13 @@ pub use morphglass::{
     MIN_MORPH_WINDOW_W, MORPHGLASS_CONFIG_SCHEMA,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
+pub use polish::{
+    apply_builtin_cursor_theme, builtin_cursor_theme, find_locale, is_rtl_locale,
+    CursorThemeAdapter, CursorThemeSpec, LocaleEntry, ScreensaverConfig, ScreensaverPreset,
+    SecureBootPosture, BUILTIN_CURSOR_THEMES, DEFAULT_CURSOR_SIZE_PX, DEFAULT_CURSOR_THEME_ID,
+    DEFAULT_LOCALE_CODE, DEFAULT_SCREENSAVER_IDLE_SECS, MAX_SCREENSAVER_IDLE_SECS,
+    MIN_SCREENSAVER_IDLE_SECS, SUPPORTED_LOCALES,
+};
 pub use pqc::{
     audit_pqc_posture, parse_ssh_config_ml_kem, parse_tls_groups_ml_kem,
     validate_pqc_update_manifest, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm,
