@@ -31,6 +31,7 @@
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
 | [`docs/MODEM.md`](./docs/MODEM.md) | How calls, texts, mobile data and sound work on the Pixel 6 Pro: our own Rust services, how the modem's memory is kept safe, and how to move a phone over |
+| [`docs/BLUETOOTH.md`](./docs/BLUETOOTH.md) | Pairing, headphones and keyboards, what the kernel lacks, and how calls could go to a headset |
 | [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
 | [`docs/GPU.md`](./docs/GPU.md) | The Pixel 6 Pro's graphics chip: what Mesa and the kernel need, the tests from harmless to heavy, and what comes after |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |

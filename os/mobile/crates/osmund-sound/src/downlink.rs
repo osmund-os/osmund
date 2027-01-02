@@ -19,7 +19,7 @@ const CALL: u32 = 4;
 /// A switch that leads the call's sound to a stream of its own. Recordings use another one first
 const TAP: (&str, u32) = ("Incall Capture Stream0", 20);
 
-fn card_in_call(root: &Path) -> io::Result<Card> {
+pub(crate) fn card_in_call(root: &Path) -> io::Result<Card> {
     let number = find_card(root).ok_or_else(|| wrong("There is no sound card"))?;
     let status = root.join(format!("proc/asound/card{number}/pcm{CALL}p/sub0/status"));
     if std::fs::read_to_string(status).is_ok_and(|t| t.starts_with("state: RUNNING")) {

@@ -8,6 +8,8 @@ repository.workspace = true
 description = "The assistant on OSmund's phone: simple commands with no AI, an AI of the owner's choice for the rest, and a gate every action goes through."
 
 [dependencies]
+# Our own D-Bus wire, to read what apps put on the screen
+osmund-bus = { path = "../osmund-bus" }
 # The time here, and the alarm rules
 osmund-clock = { path = "../osmund-clock" }
 # Our own Wayland wire and keymap, for using apps

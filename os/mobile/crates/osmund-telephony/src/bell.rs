@@ -15,7 +15,7 @@ fn gap(name: &str) -> Duration {
 
 pub struct Bell {
     folder: PathBuf,
-    playing: Option<Child>,
+    playing: Vec<Child>,
     next_ring: Option<Instant>,
     again: &'static str,
 }
@@ -24,7 +24,7 @@ impl Bell {
     pub fn new(folder: &Path) -> Self {
         Self {
             folder: folder.into(),
-            playing: None,
+            playing: Vec::new(),
             next_ring: None,
             again: "ring",
         }
@@ -75,7 +75,7 @@ impl Bell {
 
     pub fn stop(&mut self) {
         self.next_ring = None;
-        if let Some(mut child) = self.playing.take() {
+        for mut child in self.playing.drain(..) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -92,20 +92,40 @@ impl Bell {
             Some(p) => vec![p],
             None => vec!["pw-play", "paplay", "aplay"],
         };
-        self.playing = players.iter().find_map(|p| {
-            let mut player = Command::new(p);
-            if *p == "pw-play" {
-                player.arg(format!("--volume={:.3}", loudness(name)));
-            }
-            player
-                .arg(&path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok()
-        });
+        // With headphones on, a ring is heard in them and from the phone too
+        let mut places = vec![None];
+        if !matches!(name, "dial" | "far") {
+            places.extend(speakers(&self.folder).map(Some));
+        }
+        let play = |place: &Option<String>| {
+            players.iter().find_map(|p| {
+                let mut player = Command::new(p);
+                if *p == "pw-play" {
+                    player.arg(format!("--volume={:.3}", loudness(name)));
+                    if let Some(s) = place {
+                        player.args(["--target", s]);
+                    }
+                } else if place.is_some() {
+                    return None;
+                }
+                player
+                    .arg(&path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()
+            })
+        };
+        self.playing = places.iter().filter_map(play).collect();
     }
+}
+
+/// The phone's own speakers, by PipeWire's name, while headphones have the sound: osmund-bluetooth says so.
+fn speakers(runtime: &Path) -> Option<String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(&fs::read(runtime.join("bluetooth.json")).ok()?).ok()?;
+    Some(v["speakers"]["node"].as_str()?.into())
 }
 
 /// Where /usr/lib/osmund/volume keeps what people chose.

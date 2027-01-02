@@ -5,6 +5,7 @@ pub mod aoc;
 pub mod downlink;
 #[cfg(test)]
 mod fake;
+pub mod headset;
 pub mod marker;
 pub mod notify;
 pub mod speakers;

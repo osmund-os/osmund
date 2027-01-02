@@ -125,31 +125,32 @@ Rectangle {
         return k === "keyboard" ? shade.keyboardOn : k === "sun" ? shade.sun : k === "torch" ? shade.torch : k === "priv-cam" ? shade.camOn
             : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : k === "half" ? DisplaySafeArea.on : k === "quiet" ? !!shade.notes && shade.notes.quiet.on : false;
     }
-    // Bluetooth, and what is connected to it
+    // Bluetooth, and what is connected to it, from PhoneBluez
     property var bt: ({ present: false, on: false, devices: [] })
-    readonly property string btName: !shade.bt.present ? "Not found" : !shade.bt.on ? "Off" : shade.bt.devices.length === 0 ? "On, nothing connected" : shade.bt.devices.map(d => d.name + (d.battery !== null ? " " + d.battery + "%" : "")).join(", ")
+    readonly property var btDevices: shade.bt.devices.filter(d => d.connected)
+    readonly property string btName: !shade.bt.present ? "Not found" : !shade.bt.on ? "Off" : shade.btDevices.length === 0 ? "On, nothing connected" : shade.btDevices.map(d => d.name + (d.battery !== null ? " " + d.battery + "%" : "")).join(", ")
+    signal bluetoothRequested(bool on)
+    // Holding a switch opens its page. One timer for all: in our engine one inside a tile never goes off
+    property string pressing: ""
+    property bool wasHeld: false
+    function press(k) { shade.wasHeld = false; shade.pressing = k; if (k === "bluetooth") holdTimer.restart(); }
+    function letGo() { holdTimer.stop(); }
+    Timer { id: holdTimer; interval: 450; onTriggered: { shade.wasHeld = true; shade.panelRequested(shade.pressing); } }
     property var bat: ({ present: false })
-    Process {
-        id: btProc
-        command: ["/usr/lib/osmund/bluetooth", "get"]
-        stdout: StdioCollector { id: btOut }
-        onExited: (code, status) => { try { shade.bt = JSON.parse(btOut.text); } catch (e) {} }
-    }
     Process {
         id: batProc
         command: ["/usr/lib/osmund/battery"]
         stdout: StdioCollector { id: batOut }
         onExited: (code, status) => { try { shade.bat = JSON.parse(batOut.text); } catch (e) {} }
     }
-    function look() { batProc.running = true; if (!btProc.running) { btProc.command = ["/usr/lib/osmund/bluetooth", "get"]; btProc.running = true; } }
+    function look() { batProc.running = true; }
     Timer { interval: 5000; repeat: true; running: shade.visible && Theme.phone; onTriggered: shade.look() }
-    function flipBluetooth() { if (btProc.running) return; const want = !shade.bt.on; shade.bt = Object.assign({}, shade.bt, { on: want, devices: [] }); btProc.command = ["/usr/lib/osmund/bluetooth", want ? "on" : "off"]; btProc.running = true; }
     property bool online: false
     property string network: ""
     function go(k) {
         if (k === "look") Theme.saveLook(!Theme.dark);
         else if (k === "sun" || k === "torch") shade.flip(k);
-        else if (k === "bluetooth") shade.flipBluetooth();
+        else if (k === "bluetooth") shade.bluetoothRequested(!shade.bt.on);
         else if (k === "keyboard") shade.keyboardRequested();
         else if (k === "lock") shade.lockRequested();
         else if (k === "half") shade.halfRequested();
@@ -191,7 +192,7 @@ Rectangle {
             Repeater {
                 model: [
                     { key: "network", icon: "wifi", label: "Wi-Fi", sub: shade.online ? shade.network : "Off" },
-                    { key: "bluetooth", icon: "bluetooth", label: "Bluetooth", sub: !shade.bt.on ? "Off" : shade.bt.devices.length === 0 ? "On" : shade.bt.devices[0].name },
+                    { key: "bluetooth", icon: "bluetooth", label: "Bluetooth", sub: !shade.bt.on ? "Off" : shade.btDevices.length === 0 ? "On" : shade.btDevices[0].name },
                     { key: "audio", icon: "sound", label: "Sound" },
                     { key: "power", icon: "battery", label: "Battery" },
                     { key: "notifications", icon: "bell", label: shade.hasNotes ? "New: " + shade.notes.many : "Notices", name: "Notifications" },
@@ -261,10 +262,10 @@ Rectangle {
                         anchors.fill: parent
                         property real from: 0
                         property real moved: 0
-                        onPressed: m => { from = m.y; moved = 0; }
-                        onReleased: m => { moved = from - m.y; if (moved > shade.swipe) shade.closeRequested(); }
+                        onPressed: m => { from = m.y; moved = 0; shade.press(tile.modelData.key); }
+                        onReleased: m => { shade.letGo(); moved = from - m.y; if (moved > shade.swipe) shade.closeRequested(); }
                         // A drag that ends on the tile it began on is not a tap
-                        onClicked: if (Math.abs(moved) < 20) tile.go()
+                        onClicked: if (Math.abs(moved) < 20 && !shade.wasHeld) tile.go()
                     }
                 }
             }
