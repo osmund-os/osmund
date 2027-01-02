@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Fingerprint reader for the lock screen
+BindsTo=osmund-fingerprint.service
+After=osmund-fingerprint.service
+
+[Service]
+ExecStart=/usr/local/bin/osmund-fingerprint reader
+ExecStopPost=-/usr/bin/rm -f /run/osmund-finger.sock
+Restart=on-failure
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/run /var/lib/osmund/fingerprint
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=osmund-fingerprint.service

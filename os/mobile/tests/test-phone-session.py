@@ -81,6 +81,31 @@ def test_joined_network_is_marked():
     assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
 
 
+def test_haptics_helper():
+    haptics = load("phone-haptics")
+    eff = haptics.pack_rumble_effect(30, 0x6000, 0x8000)
+    assert len(eff) == 48, f"expected 48-byte ff_effect, got {len(eff)}"
+    ev = haptics.pack_play_event(0, 1)
+    assert len(ev) == 24, f"expected 24-byte input_event, got {len(ev)}"
+    with tempfile.TemporaryDirectory() as tmp:
+        assert haptics.find_vibrator(pathlib.Path(tmp), pathlib.Path(tmp)) is None
+        assert haptics.play_pattern("reject", dev_path=pathlib.Path(tmp) / "missing") is False
+
+
+def test_fingerprint_never_starts_by_itself():
+    """Its first start writes storage that can never be put back, so only the owner turns it on."""
+    units = OVERLAY / "etc/systemd/system"
+    assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in (units / "osmund-fingerprint.service").read_text()
+    image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
+    assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
+    blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()
+    assert {"blacklist sg", "blacklist goodix_fp"} <= set(blocked)
+    published = subprocess.run(["git", "ls-files", str(ROOT)], cwd=REPO, text=True, capture_output=True).stdout.split("\n")
+    for f in map(pathlib.Path, published):
+        assert f.suffix != ".app" and f.name not in ("fp-bridge", "standins.so"), f"{f} must not be published"
+
+
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
@@ -140,6 +165,29 @@ def test_assistant_asks_and_shows_itself():
         assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[assist.helper, "serve"]'} and "execDetached" not in text, name
     assert "pub struct Allowed(Step);" in (src / "gate.rs").read_text(), "only the gate can make one"
     assert not [f for f in src.glob("*.rs") if f.name != "gate.rs" and "Allowed(step" in f.read_text()]
+
+
+def test_notifications_are_other_peoples_words():
+    qml, src = REPO / "core/ui/quickshell", ROOT / "crates/osmund-notify/src"
+    session = (qml / "phone-session.qml").read_text()
+    for f in ("controls/PhoneNote.qml", "panels/PhoneLockNotes.qml", "panels/PhoneNoteSettings.qml"):
+        text = (qml / f).read_text()
+        for m in re.finditer(r"\btext: [^;\n]*(?:note\.(?:title|body|name)|modelData\.(?:title|line|name))", text):
+            if "PhoneChoice" not in text[max(0, m.start() - 200):m.start()].split("\n")[-1] and "hour." not in m.group():
+                assert "textFormat: Text.PlainText" in text[m.start():m.start() + 300], (f, m.group()[:80])
+    notes = (qml / "panels/PhoneNotes.qml").read_text()
+    assert set(re.findall(r"command: (\[.*?\])", notes)) == {'[notes.helper, "watch"]'} and "execDetached" not in notes
+    # Never over what matters more, and never on or through the lock screen
+    room = session[session.index("readonly property bool noteRoom"):].split("\n")[0]
+    for no in ("!root.locked", "!root.dark", '"incoming"', "!root.callShown", "!root.ringing", "!root.assistOpen", "!root.assistBusy", "root.sheet === null"):
+        assert no in room, no
+    assert "if (root.locked || !n) return;" in session[session.index("function noteOpen("):][:120]
+    lock = (qml / "panels/PhoneLockNotes.qml").read_text()
+    assert "act(" not in lock and "groups" not in lock, "the lock screen only has what the service made for it"
+    # What is said in the log
+    for f in src.glob("*.rs"):
+        for line in re.findall(r"e?println!\(.*", f.read_text()):
+            assert not re.search(r"title|body|name", line), (f.name, line)
 
 
 def test_labels_stay_out_of_the_process_list():

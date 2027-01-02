@@ -35,6 +35,7 @@
 | [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
 | [`docs/GPU.md`](./docs/GPU.md) | The Pixel 6 Pro's graphics chip: what Mesa and the kernel need, the tests from harmless to heavy, and what comes after |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
+| [`docs/FINGERPRINT-RAVEN.md`](./docs/FINGERPRINT-RAVEN.md) | Pixel 6 Pro under-screen fingerprint sensor: what it needs, what it would write to the phone, and the staged plan. Not run on a phone yet |
 | [`docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md`](./docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md) | Cryptographic reality of Play Integrity, Titan M2 `avb_custom_key`, UK banks, Curve Pay, Garmin Pay, Fidesmo, Linux `neard`/`libnfc`, and sandboxed NFC limits |
 
 ---
@@ -100,6 +101,8 @@ Apps pick text their own way. Firefox and web apps have handles and a menu, whic
 ## The assistant
 
 `crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md). The OSmund AI app, with threads on the phone and on your computer, is in the same program: [`docs/AI-APP.md`](./docs/AI-APP.md).
+
+`crates/osmund-notify` takes notifications from apps and from the phone itself, and says what the shell may show where: [`docs/NOTIFICATIONS.md`](./docs/NOTIFICATIONS.md).
 
 `crates/osmund-speech` turns speech into words on the phone, with our own engine and nothing sent. The model, its licence, how many mistakes it makes, and voice typing: [`docs/SPEECH.md`](./docs/SPEECH.md).
 
