@@ -108,9 +108,8 @@ pub fn kind(name: &str) -> &'static str {
         "mp4" | "webm" | "ogv" | "m4v" | "m4a" | "aac" => "video",
         "mkv" | "mov" | "avi" => "film",
         "txt" | "md" | "log" | "csv" | "json" | "xml" | "ini" | "conf" | "sh" | "py" | "rs"
-        | "js" | "css" | "toml" | "yaml" | "yml" | "c" | "h" | "vcf" | "ics" | "srt" | "tex" => {
-            "text"
-        }
+        | "js" | "css" | "toml" | "yaml" | "yml" | "c" | "h" | "vcf" | "srt" | "tex" => "text",
+        "ics" | "ical" | "ifb" => "dates",
         "pdf" => "pdf",
         "html" | "htm" | "xhtml" | "svg" => "web",
         "zip" | "tar" | "gz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "deb" | "apk" => "archive",

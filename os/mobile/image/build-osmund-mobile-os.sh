@@ -33,6 +33,7 @@ KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
 FILES_BIN=""
+EVERYDAY_BIN=""
 FLEA_DEB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
@@ -60,6 +61,7 @@ Options:
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
+  --everyday-bin <path>     Path to pre-built target-arch osmund-everyday binary (Calculator, Notes, Calendar, Weather)
   --flea-deb <path>         Flea's package for the target arch: its engine, for the Files app
   --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
@@ -89,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
     --files-bin) FILES_BIN="${2:?}"; shift 2 ;;
+    --everyday-bin) EVERYDAY_BIN="${2:?}"; shift 2 ;;
     --flea-deb) FLEA_DEB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
@@ -282,6 +285,10 @@ fi
 # licence and the notices of what is built into it: both must go wherever the program goes.
 if [[ -n "${FILES_BIN}" ]]; then
   install -m 0755 "${FILES_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-files"
+fi
+# Calculator, Notes, Calendar and Weather. /usr/lib/osmund/everyday starts it. Weather is made up until a source is set.
+if [[ -n "${EVERYDAY_BIN}" ]]; then
+  install -m 0755 "${EVERYDAY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-everyday"
 fi
 if [[ -n "${FLEA_DEB}" ]]; then
   flea="$(mktemp -d)"

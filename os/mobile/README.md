@@ -133,6 +133,10 @@ It goes to `/usr/local/bin/osmund-battery` (`build-osmund-mobile-os.sh --battery
 
 `crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).
 
+## The everyday apps
+
+`crates/osmund-everyday` is behind Calculator, Notes, Calendar and Weather; Photos uses `osmund-files`. What each keeps and where, what they don't do, and why a new page of ours is made only when it is opened: [`docs/EVERYDAY.md`](./docs/EVERYDAY.md). Where weather may come from: [`docs/WEATHER.md`](./docs/WEATHER.md).
+
 ## Quick Verification
 
 ```bash

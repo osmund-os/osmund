@@ -17,6 +17,7 @@ members = [
     "crates/osmund-text",
     "crates/osmund-files",
     "crates/osmund-speech",
+    "crates/osmund-everyday",
     "crates/osmund-notify",
     "crates/osmund-gpu",
 ]

@@ -43,7 +43,7 @@ Item {
         return Math.floor((y + list.at) / list.cellH) * list.columns + c;
     }
     function glyphOf(row) {
-        return row.d ? "folder" : ({ picture: "image", photo: "image", sound: "sound", video: "film", film: "film", text: "words", pdf: "words", web: "globe", archive: "box" })[row.k] || "file";
+        return row.d ? "folder" : ({ picture: "image", photo: "image", sound: "sound", video: "film", film: "film", text: "words", pdf: "words", dates: "calendar", web: "globe", archive: "box" })[row.k] || "file";
     }
 
     Item {
