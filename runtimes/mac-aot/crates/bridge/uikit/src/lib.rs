@@ -95,6 +95,13 @@ struct UIViewState {
     cell_detail_label: usize,
     cell_image_view: usize,
     cell_accessory_type: isize,
+    // UICollectionView & UICollectionViewCell
+    collection_layout: usize,
+    collection_data_source: usize,
+    collection_delegate: usize,
+    collection_registered_classes: HashMap<String, usize>,
+    collection_cells: Vec<(isize, isize, usize)>, // (section, item, cell_ptr)
+    cell_selected: bool,
     // Backing NSWindow for UIWindow instances
     ns_window: usize,
     root_vc: usize,
@@ -150,6 +157,12 @@ impl Default for UIViewState {
             cell_detail_label: 0,
             cell_image_view: 0,
             cell_accessory_type: 0,
+            collection_layout: 0,
+            collection_data_source: 0,
+            collection_delegate: 0,
+            collection_registered_classes: HashMap::new(),
+            collection_cells: Vec::new(),
+            cell_selected: false,
             ns_window: 0,
             root_vc: 0,
         }
@@ -250,6 +263,25 @@ struct UISceneConfigState {
     delegate_class: usize,
 }
 
+#[derive(Debug, Clone)]
+struct UICollectionFlowLayoutState {
+    item_size: CGSize,
+    min_line_spacing: f64,
+    min_interitem_spacing: f64,
+    scroll_direction: isize,
+}
+
+impl Default for UICollectionFlowLayoutState {
+    fn default() -> Self {
+        Self {
+            item_size: CGSize { width: 100.0, height: 100.0 },
+            min_line_spacing: 10.0,
+            min_interitem_spacing: 10.0,
+            scroll_direction: 0, // vertical
+        }
+    }
+}
+
 #[derive(Default)]
 struct UIKitStore {
     shared_app: usize,
@@ -272,6 +304,7 @@ struct UIKitStore {
     scenes: HashMap<usize, UISceneState>,
     scene_sessions: HashMap<usize, UISceneSessionState>,
     scene_configs: HashMap<usize, UISceneConfigState>,
+    flow_layouts: HashMap<usize, UICollectionFlowLayoutState>,
 }
 
 thread_local! {
@@ -2386,9 +2419,286 @@ pub fn dispatch_touch_point(window: Id, x: f64, y: f64, phase: isize) -> Id {
                 0,
             );
         }
+
+        // If the tapped view is a UICollectionViewCell (or subview of one), notify UICollectionView.delegate
+        let collection_selection = {
+            let st = store().lock().unwrap();
+            let mut cur_ptr = hit_ptr;
+            let mut cell_ptr = 0usize;
+            let mut cv_ptr = 0usize;
+            let mut depth = 0;
+            while cur_ptr != 0 && depth < 32 {
+                if cell_ptr == 0 && is_kind_of(cur_ptr as Id, "UICollectionViewCell") {
+                    cell_ptr = cur_ptr;
+                }
+                if is_kind_of(cur_ptr as Id, "UICollectionView") {
+                    cv_ptr = cur_ptr;
+                    break;
+                }
+                cur_ptr = st.views.get(&cur_ptr).map(|v| v.superview).unwrap_or(0);
+                depth += 1;
+            }
+            if cv_ptr != 0 && cell_ptr != 0 {
+                st.views.get(&cv_ptr).and_then(|cv| {
+                    if cv.collection_delegate == 0 {
+                        return None;
+                    }
+                    cv.collection_cells
+                        .iter()
+                        .find(|&&(_, _, c)| c == cell_ptr)
+                        .map(|&(sec, item, _)| (cv_ptr, cv.collection_delegate, cell_ptr, sec, item))
+                })
+            } else {
+                None
+            }
+        };
+        if let Some((cv_ptr, delegate_ptr, cell_ptr, sec, item)) = collection_selection {
+            {
+                let mut st = store().lock().unwrap();
+                if let Some(c) = st.views.get_mut(&cell_ptr) {
+                    c.cell_selected = true;
+                }
+            }
+            let ip = create_index_path(item, sec);
+            send(
+                delegate_ptr as Id,
+                "collectionView:didSelectItemAtIndexPath:",
+                cv_ptr,
+                ip as usize,
+                0,
+                0,
+            );
+        }
     }
 
     hit_view
+}
+
+// ---------------------------------------------------------------------------
+// UICollectionView, UICollectionViewCell & UICollectionViewFlowLayout
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_flow_item_size(obj: Id, _sel: Sel) -> CGSize {
+    store()
+        .lock()
+        .unwrap()
+        .flow_layouts
+        .get(&(obj as usize))
+        .map(|l| l.item_size)
+        .unwrap_or(CGSize { width: 100.0, height: 100.0 })
+}
+
+extern "C-unwind" fn ui_flow_set_item_size(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    st.flow_layouts.entry(obj as usize).or_default().item_size = CGSize {
+        width: fp[0].max(1.0),
+        height: fp[1].max(1.0),
+    };
+}
+
+extern "C-unwind" fn ui_flow_min_line_spacing(obj: Id, _sel: Sel) -> f64 {
+    store()
+        .lock()
+        .unwrap()
+        .flow_layouts
+        .get(&(obj as usize))
+        .map(|l| l.min_line_spacing)
+        .unwrap_or(10.0)
+}
+
+extern "C-unwind" fn ui_flow_set_min_line_spacing(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    st.flow_layouts.entry(obj as usize).or_default().min_line_spacing = fp[0].max(0.0);
+}
+
+extern "C-unwind" fn ui_flow_min_interitem_spacing(obj: Id, _sel: Sel) -> f64 {
+    store()
+        .lock()
+        .unwrap()
+        .flow_layouts
+        .get(&(obj as usize))
+        .map(|l| l.min_interitem_spacing)
+        .unwrap_or(10.0)
+}
+
+extern "C-unwind" fn ui_flow_set_min_interitem_spacing(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    st.flow_layouts.entry(obj as usize).or_default().min_interitem_spacing = fp[0].max(0.0);
+}
+
+extern "C-unwind" fn ui_flow_scroll_direction(obj: Id, _sel: Sel) -> isize {
+    store()
+        .lock()
+        .unwrap()
+        .flow_layouts
+        .get(&(obj as usize))
+        .map(|l| l.scroll_direction)
+        .unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_flow_set_scroll_direction(obj: Id, _sel: Sel, dir: isize) {
+    let mut st = store().lock().unwrap();
+    st.flow_layouts.entry(obj as usize).or_default().scroll_direction = dir;
+}
+
+extern "C-unwind" fn ui_cv_cell_selected(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.cell_selected).unwrap_or(false))
+}
+
+extern "C-unwind" fn ui_cv_cell_set_selected(obj: Id, _sel: Sel, sel: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).cell_selected = sel != 0;
+}
+
+extern "C-unwind" fn ui_cv_init_with_layout(obj: Id, _sel: Sel, layout: Id) -> Id {
+    if !obj.is_null() {
+        let (_, r) = take_app_msg_fp_and_rect();
+        let frame = CGRect::new(r[0], r[1], r[2], r[3]);
+        let mut st = store().lock().unwrap();
+        let v = ensure_view_state(&mut st, obj as usize);
+        if frame.size.width > 0.0 && frame.size.height > 0.0 {
+            v.frame = frame;
+            v.bounds = CGRect::new(0.0, 0.0, frame.size.width, frame.size.height);
+        }
+        v.collection_layout = layout as usize;
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_cv_data_source(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.collection_data_source as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_cv_set_data_source(obj: Id, _sel: Sel, ds: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).collection_data_source = ds as usize;
+}
+
+extern "C-unwind" fn ui_cv_delegate(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.collection_delegate as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_cv_set_delegate(obj: Id, _sel: Sel, del: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).collection_delegate = del as usize;
+}
+
+extern "C-unwind" fn ui_cv_register_class(obj: Id, _sel: Sel, cell_cls: Id, reuse_id: Id) {
+    let id_str = nsstring_to_string(reuse_id).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize)
+        .collection_registered_classes
+        .insert(id_str, cell_cls as usize);
+}
+
+extern "C-unwind" fn ui_cv_dequeue_cell(obj: Id, _sel: Sel, reuse_id: Id, _ip: Id) -> Id {
+    let id_str = nsstring_to_string(reuse_id).unwrap_or_default();
+    let registered_cls = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .and_then(|v| v.collection_registered_classes.get(&id_str).copied())
+        .unwrap_or(0);
+    let cell = if registered_cls != 0 {
+        class_createInstance(registered_cls as *mut ObjcClass, 0)
+    } else {
+        new_instance("UICollectionViewCell")
+    };
+    if !cell.is_null() {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, cell as usize).cell_reuse_id = id_str;
+    }
+    cell
+}
+
+extern "C-unwind" fn ui_cv_reload_data(obj: Id, _sel: Sel) {
+    let (ds, width, layout_cfg, old_cells) = {
+        let mut st = store().lock().unwrap();
+        let layout_ptr = st.views.get(&(obj as usize)).map(|v| v.collection_layout).unwrap_or(0);
+        let cfg = st.flow_layouts.get(&layout_ptr).cloned().unwrap_or_default();
+        let cv = ensure_view_state(&mut st, obj as usize);
+        let old = std::mem::take(&mut cv.collection_cells);
+        (cv.collection_data_source, cv.frame.size.width.max(1.0), cfg, old)
+    };
+    for (_, _, old_cell) in old_cells {
+        send(old_cell as Id, "removeFromSuperview", 0, 0, 0, 0);
+    }
+    if ds == 0 {
+        return;
+    }
+    let sections = {
+        let r = send(ds as Id, "numberOfSectionsInCollectionView:", obj as usize, 0, 0, 0) as isize;
+        if r > 0 { r } else { 1 }
+    };
+    let iw = layout_cfg.item_size.width.max(1.0);
+    let ih = layout_cfg.item_size.height.max(1.0);
+    let gap_x = layout_cfg.min_interitem_spacing;
+    let gap_y = layout_cfg.min_line_spacing;
+    let cols = (((width + gap_x) / (iw + gap_x)).floor() as usize).max(1);
+
+    let mut cur_y = 0.0;
+    let mut new_cells: Vec<(isize, isize, usize)> = Vec::new();
+    for sec in 0..sections {
+        let items = send(
+            ds as Id,
+            "collectionView:numberOfItemsInSection:",
+            obj as usize,
+            sec as usize,
+            0,
+            0,
+        ) as isize;
+        let mut col = 0usize;
+        for item in 0..items.max(0) {
+            let ip = create_index_path(item, sec);
+            let cell = send(
+                ds as Id,
+                "collectionView:cellForItemAtIndexPath:",
+                obj as usize,
+                ip as usize,
+                0,
+                0,
+            );
+            let x = (col as f64) * (iw + gap_x);
+            if !cell.is_null() {
+                {
+                    let mut st = store().lock().unwrap();
+                    let cs = ensure_view_state(&mut st, cell as usize);
+                    cs.frame = CGRect::new(x, cur_y, iw, ih);
+                    cs.bounds = CGRect::new(0.0, 0.0, iw, ih);
+                }
+                send(obj, "addSubview:", cell as usize, 0, 0, 0);
+                new_cells.push((sec, item, cell as usize));
+            }
+            col += 1;
+            if col >= cols {
+                col = 0;
+                cur_y += ih + gap_y;
+            }
+        }
+        if col > 0 {
+            cur_y += ih + gap_y;
+        }
+    }
+    let mut st = store().lock().unwrap();
+    let cv = ensure_view_state(&mut st, obj as usize);
+    cv.collection_cells = new_cells;
+    cv.content_size = CGSize { width, height: cur_y };
 }
 
 // ---------------------------------------------------------------------------
@@ -3117,6 +3427,10 @@ pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UIScrollView",
     "UITableView",
     "UITableViewCell",
+    "UICollectionView",
+    "UICollectionViewCell",
+    "UICollectionViewLayout",
+    "UICollectionViewFlowLayout",
     "UITextField",
     "UISwitch",
     "UISlider",
@@ -3338,6 +3652,32 @@ pub fn init_uikit_classes() {
         add_m(cell, "imageView", ui_cell_image_view as Imp);
         add_m(cell, "accessoryType", ui_cell_accessory_type as Imp);
         add_m(cell, "setAccessoryType:", ui_cell_set_accessory_type as Imp);
+
+        let _cv_layout = register_class("UICollectionViewLayout", "NSObject");
+        let flow = register_class("UICollectionViewFlowLayout", "UICollectionViewLayout");
+        add_m(flow, "itemSize", ui_flow_item_size as Imp);
+        add_m(flow, "setItemSize:", ui_flow_set_item_size as Imp);
+        add_m(flow, "minimumLineSpacing", ui_flow_min_line_spacing as Imp);
+        add_m(flow, "setMinimumLineSpacing:", ui_flow_set_min_line_spacing as Imp);
+        add_m(flow, "minimumInteritemSpacing", ui_flow_min_interitem_spacing as Imp);
+        add_m(flow, "setMinimumInteritemSpacing:", ui_flow_set_min_interitem_spacing as Imp);
+        add_m(flow, "scrollDirection", ui_flow_scroll_direction as Imp);
+        add_m(flow, "setScrollDirection:", ui_flow_set_scroll_direction as Imp);
+
+        let cv = register_class("UICollectionView", "UIScrollView");
+        add_m(cv, "initWithFrame:collectionViewLayout:", ui_cv_init_with_layout as Imp);
+        add_m(cv, "dataSource", ui_cv_data_source as Imp);
+        add_m(cv, "setDataSource:", ui_cv_set_data_source as Imp);
+        add_m(cv, "delegate", ui_cv_delegate as Imp);
+        add_m(cv, "setDelegate:", ui_cv_set_delegate as Imp);
+        add_m(cv, "registerClass:forCellWithReuseIdentifier:", ui_cv_register_class as Imp);
+        add_m(cv, "dequeueReusableCellWithReuseIdentifier:forIndexPath:", ui_cv_dequeue_cell as Imp);
+        add_m(cv, "reloadData", ui_cv_reload_data as Imp);
+
+        let cv_cell = register_class("UICollectionViewCell", "UIView");
+        add_m(cv_cell, "contentView", ui_cell_content_view as Imp);
+        add_m(cv_cell, "isSelected", ui_cv_cell_selected as Imp);
+        add_m(cv_cell, "setSelected:", ui_cv_cell_set_selected as Imp);
 
         let alert_act = register_class("UIAlertAction", "NSObject");
         add_cm(alert_act, "actionWithTitle:style:handler:", ui_alert_action_create as Imp);
@@ -4038,5 +4378,60 @@ mod tests {
         send(tab, "setSelectedIndex:", 1, 0, 0, 0);
         assert_eq!(send(tab, "selectedViewController", 0, 0, 0, 0), t2);
         assert_eq!(send(send(t2, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), tab_view);
+    }
+
+    #[test]
+    fn uikit_collection_view_flow_grid_layout_and_selection() {
+        static SELECTED_ITEM: AtomicUsize = AtomicUsize::new(999);
+
+        extern "C-unwind" fn cv_items(_self: Id, _sel: Sel, _cv: Id, _sec: isize) -> isize {
+            4
+        }
+        extern "C-unwind" fn cv_cell(_self: Id, _sel: Sel, cv: Id, ip: Id) -> Id {
+            send(
+                cv,
+                "dequeueReusableCellWithReuseIdentifier:forIndexPath:",
+                nsstring_from_str("tile") as usize,
+                ip as usize,
+                0,
+                0,
+            )
+        }
+        extern "C-unwind" fn cv_select(_self: Id, _sel: Sel, _cv: Id, ip: Id) {
+            let item = send(ip, "row", 0, 0, 0, 0) as usize;
+            SELECTED_ITEM.store(item, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let ds_cls = register_class("OsmundTestCollectionDS", "NSObject");
+        add_m(ds_cls, "collectionView:numberOfItemsInSection:", cv_items as Imp);
+        add_m(ds_cls, "collectionView:cellForItemAtIndexPath:", cv_cell as Imp);
+        add_m(ds_cls, "collectionView:didSelectItemAtIndexPath:", cv_select as Imp);
+        let ds = new_instance("OsmundTestCollectionDS");
+
+        let layout = new_instance("UICollectionViewFlowLayout");
+        set_app_msg_fp_and_rect([100.0, 80.0, 0.0, 0.0], [0.0; 4]);
+        send(layout, "setItemSize:", 0, 0, 0, 0);
+        set_app_msg_fp_and_rect([10.0, 0.0, 0.0, 0.0], [0.0; 4]);
+        send(layout, "setMinimumInteritemSpacing:", 0, 0, 0, 0);
+        set_app_msg_fp_and_rect([10.0, 0.0, 0.0, 0.0], [0.0; 4]);
+        send(layout, "setMinimumLineSpacing:", 0, 0, 0, 0);
+
+        let win = new_instance("UIWindow");
+        set_app_msg_fp_and_rect([0.0, 0.0, 220.0, 220.0], [0.0, 0.0, 220.0, 220.0]);
+        send(win, "initWithFrame:", 0, 0, 0, 0);
+
+        let cv = new_instance("UICollectionView");
+        set_app_msg_fp_and_rect([0.0, 0.0, 220.0, 220.0], [0.0, 0.0, 220.0, 220.0]);
+        send(cv, "initWithFrame:collectionViewLayout:", layout as usize, 0, 0, 0);
+        send(cv, "setDataSource:", ds as usize, 0, 0, 0);
+        send(cv, "setDelegate:", ds as usize, 0, 0, 0);
+        send(win, "addSubview:", cv as usize, 0, 0, 0);
+        send(cv, "reloadData", 0, 0, 0, 0);
+
+        // 220px wide with 100px items + 10px gap => 2 columns x 2 rows:
+        // item 0: (0, 0), item 1: (110, 0), item 2: (0, 90), item 3: (110, 90)
+        let _ = dispatch_touch_point(win, 140.0, 120.0, 3);
+        assert_eq!(SELECTED_ITEM.load(Ordering::SeqCst), 3);
     }
 }
