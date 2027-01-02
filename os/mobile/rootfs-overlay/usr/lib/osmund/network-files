@@ -14,6 +14,8 @@ Commands:
   network-files status
   network-files tailscale-up [--exit-node <node>]
   network-files tailscale-down
+  network-files dev-projects <peer>
+  network-files dev-join-cmd <peer> <project>
   network-files mount <smb://|sftp://|davs://|http://100.100.100.100:8080/...>
   network-files mounts
 """
@@ -23,6 +25,7 @@ import ipaddress
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +35,7 @@ STATE_DIR = pathlib.Path(os.environ.get("OSMUND_NETFILES_STATE_DIR", "/var/lib/o
 DRY_RUN = os.environ.get("OSMUND_NETFILES_DRY_RUN", "0") == "1"
 MOUNTS_FILE = STATE_DIR / "mounts.json"
 ALLOWED_SCHEMES = {"smb", "sftp", "ssh", "davs", "taildrive"}
+DEV_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
 
 
 def emit(payload: dict, code: int = 0) -> int:
@@ -71,33 +75,188 @@ def save_mounts(items: list) -> None:
     MOUNTS_FILE.write_text(json.dumps(items, indent=2) + "\n", encoding="utf-8")
 
 
+def dev_helper_bin() -> str | None:
+    override = os.environ.get("OSMUND_DEV_HELPER", "").strip()
+    if override:
+        return override if os.access(override, os.X_OK) else None
+    found = shutil.which("osmund-headless")
+    if found:
+        return found
+    default_bin = "/usr/local/bin/osmund-headless"
+    return default_bin if os.access(default_bin, os.X_OK) else None
+
+
+def is_valid_dev_name(name: str) -> bool:
+    return bool(DEV_NAME_RE.fullmatch(name))
+
+
 def tailscale_status() -> dict:
     if DRY_RUN or shutil.which("tailscale") is None:
         return {
             "installed": shutil.which("tailscale") is not None,
             "connected": False,
             "backend_state": "DryRun" if DRY_RUN else "NotInstalled",
+            "own_name": "osmund-phone",
             "tailscale_ip": None,
             "magic_dns_suffix": None,
             "taildrive_url": "http://100.100.100.100:8080",
+            "peers": [],
         }
     res = subprocess.run(["tailscale", "status", "--json"], text=True, capture_output=True)
     if res.returncode != 0:
-        return {"installed": True, "connected": False, "backend_state": "Stopped", "tailscale_ip": None, "magic_dns_suffix": None}
+        return {
+            "installed": True,
+            "connected": False,
+            "backend_state": "Stopped",
+            "own_name": "osmund-phone",
+            "tailscale_ip": None,
+            "magic_dns_suffix": None,
+            "peers": [],
+        }
     try:
         j = json.loads(res.stdout)
         self_node = j.get("Self") or {}
         ips = self_node.get("TailscaleIPs") or []
+        self_dns = str(self_node.get("DNSName") or "").split(".")[0] or "osmund-phone"
+        connected = j.get("BackendState") == "Running"
+        peers = []
+        if connected:
+            raw_peers = j.get("Peer") or {}
+            if isinstance(raw_peers, dict):
+                for key, info in raw_peers.items():
+                    if not isinstance(info, dict):
+                        continue
+                    dns = str(info.get("DNSName") or "").split(".")[0]
+                    peer_ips = info.get("TailscaleIPs") or []
+                    peers.append({
+                        "name": str(info.get("HostName") or dns or key),
+                        "dns": dns,
+                        "os": str(info.get("OS") or ""),
+                        "ip": str(peer_ips[0]) if peer_ips else "",
+                        "online": info.get("Online") is True,
+                    })
+                peers.sort(key=lambda item: (not item["online"], item["name"].lower()))
         return {
             "installed": True,
-            "connected": j.get("BackendState") == "Running",
+            "connected": connected,
             "backend_state": j.get("BackendState", "Unknown"),
-            "tailscale_ip": ips[0] if ips else None,
+            "own_name": self_dns,
+            "tailscale_ip": ips[0] if (connected and ips) else None,
             "magic_dns_suffix": j.get("MagicDNSSuffix"),
             "taildrive_url": "http://100.100.100.100:8080",
+            "peers": peers,
         }
     except Exception:
-        return {"installed": True, "connected": False, "backend_state": "Error", "tailscale_ip": None, "magic_dns_suffix": None}
+        return {
+            "installed": True,
+            "connected": False,
+            "backend_state": "Error",
+            "own_name": "osmund-phone",
+            "tailscale_ip": None,
+            "magic_dns_suffix": None,
+            "peers": [],
+        }
+
+
+def cmd_dev_projects(peer: str) -> int:
+    if not is_valid_dev_name(peer):
+        return emit({"ok": False, "error": "invalid-peer-name", "projects": []}, 2)
+    ts = tailscale_status()
+    if not ts.get("connected"):
+        return emit({
+            "ok": False,
+            "connected": False,
+            "peer": peer,
+            "projects": [],
+            "error": "tailscale-disconnected",
+        }, 1)
+    helper = dev_helper_bin()
+    if not helper:
+        return emit({
+            "ok": False,
+            "connected": True,
+            "peer": peer,
+            "projects": [],
+            "error": "dev-helper-missing",
+        }, 1)
+    own_name = ts.get("own_name") or "osmund-phone"
+    try:
+        res = subprocess.run([helper, "dev", "projects", peer], text=True, capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return emit({
+            "ok": False,
+            "connected": True,
+            "peer": peer,
+            "projects": [],
+            "reason": "peer-unreachable",
+            "error": "peer-unreachable",
+        }, 1)
+    combined = "\n".join(part for part in (res.stdout, res.stderr) if part)
+    projects: list[str] = []
+    if res.returncode == 0:
+        seen: set[str] = set()
+        for line in res.stdout.splitlines():
+            name = line.strip()
+            if is_valid_dev_name(name) and name not in seen:
+                seen.add(name)
+                projects.append(name)
+    if projects:
+        return emit({
+            "ok": True,
+            "connected": True,
+            "peer": peer,
+            "own_name": own_name,
+            "projects": projects,
+        })
+    if res.returncode == 0 or "nothing is shared" in combined:
+        return emit({
+            "ok": True,
+            "connected": True,
+            "peer": peer,
+            "own_name": own_name,
+            "projects": [],
+            "reason": "nothing-shared",
+            "hint": f"osmund-headless dev share <folder> --with {own_name}",
+        })
+    if "doesn't answer" in combined:
+        return emit({
+            "ok": False,
+            "connected": True,
+            "peer": peer,
+            "own_name": own_name,
+            "projects": [],
+            "reason": "peer-unreachable",
+            "error": "peer-unreachable",
+        }, 1)
+    return emit({
+        "ok": False,
+        "connected": True,
+        "peer": peer,
+        "own_name": own_name,
+        "projects": [],
+        "reason": "query-failed",
+        "error": "query-failed",
+    }, 1)
+
+
+def cmd_dev_join_cmd(peer: str, project: str) -> int:
+    if not is_valid_dev_name(peer):
+        return emit({"ok": False, "error": "invalid-peer-name"}, 2)
+    if not is_valid_dev_name(project):
+        return emit({"ok": False, "error": "invalid-project-name"}, 2)
+    ts = tailscale_status()
+    if not ts.get("connected"):
+        return emit({"ok": False, "connected": False, "error": "tailscale-disconnected"}, 1)
+    helper = dev_helper_bin()
+    if not helper:
+        return emit({"ok": False, "connected": True, "error": "dev-helper-missing"}, 1)
+    return emit({
+        "ok": True,
+        "connected": True,
+        "peer": peer,
+        "project": project,
+        "argv": [helper, "dev", "join", peer, project],
+    })
 
 
 def cmd_mount(uri: str) -> int:
@@ -141,6 +300,10 @@ def main() -> int:
         return emit({"ok": True, "mounts": load_mounts()})
     if cmd == "mount" and len(sys.argv) == 3:
         return cmd_mount(sys.argv[2])
+    if cmd == "dev-projects" and len(sys.argv) == 3:
+        return cmd_dev_projects(sys.argv[2])
+    if cmd == "dev-join-cmd" and len(sys.argv) == 4:
+        return cmd_dev_join_cmd(sys.argv[2], sys.argv[3])
     if cmd == "tailscale-up":
         if DRY_RUN:
             return emit({"ok": True, "action": "tailscale-up", "dry_run": True})
@@ -156,7 +319,7 @@ def main() -> int:
             return emit({"ok": False, "error": "tailscale not installed"}, 1)
         res = subprocess.run(["tailscale", "down"], text=True, capture_output=True)
         return emit({"ok": res.returncode == 0}, res.returncode)
-    return emit({"ok": False, "error": "usage: network-files status|mounts|mount <uri>|tailscale-up|tailscale-down"}, 2)
+    return emit({"ok": False, "error": "usage: network-files status|mounts|mount <uri>|dev-projects <peer>|dev-join-cmd <peer> <project>|tailscale-up|tailscale-down"}, 2)
 
 
 if __name__ == "__main__":

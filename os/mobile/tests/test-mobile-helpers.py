@@ -169,12 +169,122 @@ def test_ai_clis_helper() -> None:
         assert bad.returncode != 0
 
 
+def test_tailscale_dev_projects_helper() -> None:
+    """Verify `osmund-headless dev` project discovery and join-command validation in network-files."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        bindir = root / "bin"
+        bindir.mkdir()
+        ts_state = root / "ts-status.json"
+        dev_out = root / "dev-out.txt"
+        dev_code = root / "dev-code.txt"
+        dev_calls = root / "dev-calls.log"
+
+        ts_bin = bindir / "tailscale"
+        ts_bin.write_text(
+            f"#!/bin/sh\n"
+            f"if [ \"$1\" = status ] && [ \"$2\" = --json ]; then\n"
+            f"  cat {ts_state}\n"
+            f"  exit 0\n"
+            f"fi\n"
+            f"exit 1\n",
+            encoding="utf-8",
+        )
+        ts_bin.chmod(0o755)
+
+        dev_bin = bindir / "osmund-headless"
+        dev_bin.write_text(
+            f"#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> {dev_calls}\n"
+            f"cat {dev_out}\n"
+            f"exit $(cat {dev_code})\n",
+            encoding="utf-8",
+        )
+        dev_bin.chmod(0o755)
+
+        base_env = os.environ.copy()
+        base_env["PATH"] = f"{bindir}:{base_env.get('PATH', '')}"
+        base_env["OSMUND_NETFILES_STATE_DIR"] = str(root / "state")
+        base_env["OSMUND_NETFILES_DRY_RUN"] = "0"
+        base_env["OSMUND_DEV_HELPER"] = str(dev_bin)
+
+        # 1. Fail-closed on invalid peer or project names
+        for bad_peer in ("../escape", "--flag", "bad name", ""):
+            r = subprocess.run([str(NETFILES), "dev-projects", bad_peer], text=True, capture_output=True, env=base_env)
+            assert r.returncode == 2 and json.loads(r.stdout)["error"] == "invalid-peer-name", (bad_peer, r.stdout)
+
+        r_bad_proj = subprocess.run([str(NETFILES), "dev-join-cmd", "laptop", "../secret"], text=True, capture_output=True, env=base_env)
+        assert r_bad_proj.returncode == 2 and json.loads(r_bad_proj.stdout)["error"] == "invalid-project-name"
+
+        # 2. Fail-closed when Tailscale is disconnected
+        ts_state.write_text(json.dumps({
+            "BackendState": "Stopped",
+            "Self": {"DNSName": "pixel.tail.ts.net.", "TailscaleIPs": ["100.64.0.2"]},
+            "Peer": {"k1": {"HostName": "laptop", "DNSName": "laptop.tail.ts.net.", "TailscaleIPs": ["100.64.0.3"], "Online": True}},
+        }), encoding="utf-8")
+        r_off = subprocess.run([str(NETFILES), "dev-projects", "laptop"], text=True, capture_output=True, env=base_env)
+        off_json = json.loads(r_off.stdout)
+        assert r_off.returncode == 1 and off_json["ok"] is False and off_json["error"] == "tailscale-disconnected" and off_json["projects"] == []
+
+        r_join_off = subprocess.run([str(NETFILES), "dev-join-cmd", "laptop", "shop"], text=True, capture_output=True, env=base_env)
+        assert r_join_off.returncode == 1 and json.loads(r_join_off.stdout)["error"] == "tailscale-disconnected"
+
+        st_off = json.loads(subprocess.check_output([str(NETFILES), "status"], text=True, env=base_env))
+        assert st_off["tailscale"]["connected"] is False and st_off["tailscale"]["peers"] == []
+
+        # 3. Connected: discovers projects using exact `osmund-headless dev projects <peer>` grammar and filters unsafe names
+        ts_state.write_text(json.dumps({
+            "BackendState": "Running",
+            "Self": {"DNSName": "pixel.tail.ts.net.", "TailscaleIPs": ["100.64.0.2"]},
+            "CurrentTailnet": {"Name": "osmund.ts.net"},
+            "Peer": {
+                "k1": {"HostName": "laptop", "DNSName": "laptop.tail.ts.net.", "OS": "linux", "TailscaleIPs": ["100.64.0.3"], "Online": True},
+                "k2": {"HostName": "desk", "DNSName": "desk.tail.ts.net.", "OS": "linux", "TailscaleIPs": ["100.64.0.4"], "Online": False},
+            },
+        }), encoding="utf-8")
+        dev_out.write_text("shop\n../evil\napi_v2\nshop\n-bad\n", encoding="utf-8")
+        dev_code.write_text("0", encoding="utf-8")
+
+        r_ok = subprocess.run([str(NETFILES), "dev-projects", "laptop"], text=True, capture_output=True, env=base_env)
+        ok_json = json.loads(r_ok.stdout)
+        assert r_ok.returncode == 0 and ok_json["ok"] is True
+        assert ok_json["projects"] == ["shop", "api_v2"], ok_json
+        assert ok_json["own_name"] == "pixel"
+        assert dev_calls.read_text(encoding="utf-8").splitlines()[-1] == "dev projects laptop"
+
+        # 4. Connected: join-cmd produces exact `osmund-headless dev join <peer> <project>` argv
+        r_join = subprocess.run([str(NETFILES), "dev-join-cmd", "laptop", "shop"], text=True, capture_output=True, env=base_env)
+        join_json = json.loads(r_join.stdout)
+        assert r_join.returncode == 0 and join_json["ok"] is True
+        assert join_json["argv"] == [str(dev_bin), "dev", "join", "laptop", "shop"]
+
+        # 5. Connected: peer shares nothing -> returns clear share hint
+        dev_out.write_text("laptop: nothing is shared with this device\n", encoding="utf-8")
+        dev_code.write_text("1", encoding="utf-8")
+        r_none = subprocess.run([str(NETFILES), "dev-projects", "laptop"], text=True, capture_output=True, env=base_env)
+        none_json = json.loads(r_none.stdout)
+        assert r_none.returncode == 0 and none_json["projects"] == [] and none_json["reason"] == "nothing-shared"
+        assert "osmund-headless dev share <folder> --with pixel" in none_json["hint"]
+
+        # 6. Connected: peer doesn't answer -> fail-closed unreachable
+        dev_out.write_text("laptop: doesn't answer\n", encoding="utf-8")
+        dev_code.write_text("1", encoding="utf-8")
+        r_down = subprocess.run([str(NETFILES), "dev-projects", "laptop"], text=True, capture_output=True, env=base_env)
+        assert r_down.returncode == 1 and json.loads(r_down.stdout)["reason"] == "peer-unreachable"
+
+        # 7. Connected: missing osmund-headless binary -> fail-closed
+        missing_env = dict(base_env, OSMUND_DEV_HELPER=str(root / "missing-headless"))
+        r_miss = subprocess.run([str(NETFILES), "dev-projects", "laptop"], text=True, capture_output=True, env=missing_env)
+        assert r_miss.returncode == 1 and json.loads(r_miss.stdout)["error"] == "dev-helper-missing"
+
+
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_network_files_helper()
     test_privacy_switches_and_camera_helpers()
     test_ai_clis_helper()
+    test_tailscale_dev_projects_helper()
     print("OK: OSmund Mobile helpers (android-apps, bootloader, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
     return 0
 

@@ -763,8 +763,10 @@ ShellRoot {
     function openProject(computer, project) {
         const plain = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
         if (!plain.test(computer) || !plain.test(project)) return;
+        const helper = Quickshell.env("OSMUND_DEV_HELPER") || "/usr/local/bin/osmund-headless";
+        if (!/^[A-Za-z0-9_./-]+$/.test(helper)) return;
         root.panel = "";
-        root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " /usr/local/bin/osmund-headless dev join " + computer + " " + project);
+        root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " " + helper + " dev join " + computer + " " + project);
     }
     function openApp(id) {
         if (id === "install") root.install(root.apkPath);
