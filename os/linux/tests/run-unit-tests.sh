@@ -116,6 +116,7 @@ run "qml-smoke-share-picker" bash "$ROOT/tests/qml-smoke-share-picker.sh"
 run "qml-smoke-polkit" bash "$ROOT/tests/qml-smoke-polkit.sh"
 run "qml-smoke-lock" bash "$ROOT/tests/qml-smoke-lock.sh"
 run "test-desktop-lock-qml" bash "$ROOT/tests/test-desktop-lock-qml.sh"
+run "test-responsive-controls-qml" bash "$ROOT/tests/test-responsive-controls-qml.sh"
 run "qml-smoke-installer" bash "$ROOT/tests/qml-smoke-installer.sh"
 
 run "test-privacy-hwctl.sh" bash "$ROOT/tests/test-privacy-hwctl.sh"

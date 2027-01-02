@@ -67,6 +67,8 @@ Rectangle {
     MouseArea {
         id: ma
         anchors.fill: parent
+        anchors.topMargin: (Theme.phone && c.clickable) ? -Math.max(0, Math.ceil((Theme.controlH - parent.height) / 2)) : 0
+        anchors.bottomMargin: (Theme.phone && c.clickable) ? -Math.max(0, Math.ceil((Theme.controlH - parent.height) / 2)) : 0
         enabled: c.clickable
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
