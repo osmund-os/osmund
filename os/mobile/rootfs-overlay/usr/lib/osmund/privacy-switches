@@ -1,32 +1,49 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""OSmund Mobile Hardware Privacy Kill-Switches (/usr/lib/osmund/privacy-switches).
+"""OSmund Mobile Hardware & Per-App Privacy Kill-Switches (/usr/lib/osmund/privacy-switches).
 
-Controls system-wide Camera, Microphone, and Location (GPS/GNSS) access on Native Linux,
-enforcing changes across PipeWire/WirePlumber, ModemManager GNSS, GeoClue, libcamera,
-and isolated app sandboxes.
+Controls system-wide Camera, Microphone, Sensors, and Location (block/coarse/precise) access,
+auto-disable idle Wi-Fi/Bluetooth timeouts, and per-app Network/Camera/Microphone/Sensors
+kill-switches on Native Linux, enforcing changes across PipeWire/WirePlumber, ModemManager
+GNSS, GeoClue, libcamera, and isolated app sandboxes.
 
 Commands:
   privacy-switches status
-  privacy-switches set <camera|microphone|location> <on|off>
+  privacy-switches set <camera|microphone|sensors|location> <on|off>
+  privacy-switches location-mode <block|coarse|precise>
+  privacy-switches idle-radio <wifi|bluetooth> <minutes>
+  privacy-switches app-list
+  privacy-switches app-get <app-id>
+  privacy-switches app-set <app-id> <network|camera|microphone|sensors|location|clipboard> <on|off>
 """
 from __future__ import annotations
 
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 
 STATE_DIR = pathlib.Path(os.environ.get("OSMUND_PRIVACY_STATE_DIR", "/var/lib/osmund"))
 STATE_FILE = STATE_DIR / "privacy-switches.json"
+APP_DIR = STATE_DIR / "app-privacy"
 DRY_RUN = os.environ.get("OSMUND_PRIVACY_DRY_RUN", "0") == "1"
+
+APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+APP_PERMS = ("network", "camera", "microphone", "sensors", "location", "clipboard")
+LOCATION_MODES = ("block", "coarse", "precise")
 
 DEFAULTS = {
     "camera": True,
     "microphone": True,
+    "sensors": True,
     "location": False,  # Privacy-first: GPS/GNSS off by default until enabled by user
+    "location_mode": "block",
+    "wifi_idle_minutes": 5,
+    "bluetooth_idle_minutes": 5,
+    "mac_randomisation": True,
 }
 
 
@@ -35,15 +52,29 @@ def emit(payload: dict, code: int = 0) -> int:
     return code
 
 
+def valid_app_id(app_id: str) -> bool:
+    return bool(app_id) and len(app_id) <= 128 and app_id not in (".", "..") and ".." not in app_id and bool(APP_ID_RE.match(app_id))
+
+
 def load_state() -> dict:
     st = dict(DEFAULTS)
     if STATE_FILE.is_file():
         try:
             raw = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                for k in DEFAULTS:
+                for k in ("camera", "microphone", "sensors", "location", "mac_randomisation"):
                     if isinstance(raw.get(k), bool):
                         st[k] = raw[k]
+                mode = raw.get("location_mode")
+                if isinstance(mode, str) and mode in LOCATION_MODES:
+                    st["location_mode"] = mode
+                    st["location"] = mode != "block"
+                else:
+                    st["location_mode"] = "precise" if st["location"] else "block"
+                for k in ("wifi_idle_minutes", "bluetooth_idle_minutes"):
+                    val = raw.get(k)
+                    if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 1440:
+                        st[k] = val
         except Exception:
             pass
     return st
@@ -52,6 +83,65 @@ def load_state() -> dict:
 def save_state(st: dict) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+
+
+def default_app_policy(app_id: str) -> dict:
+    return {
+        "app_id": app_id,
+        "network": False,
+        "camera": False,
+        "microphone": False,
+        "sensors": False,
+        "location": False,
+        "clipboard": False,
+    }
+
+
+def load_app_policy(app_id: str) -> dict:
+    pol = default_app_policy(app_id)
+    path = APP_DIR / f"{app_id}.json"
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for p in APP_PERMS:
+                    if isinstance(raw.get(p), bool):
+                        pol[p] = raw[p]
+        except Exception:
+            pass
+    return pol
+
+
+def save_app_policy(pol: dict) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    path = APP_DIR / f"{pol['app_id']}.json"
+    path.write_text(json.dumps(pol, indent=2) + "\n", encoding="utf-8")
+
+
+def load_all_app_policies() -> dict[str, dict]:
+    apps: dict[str, dict] = {}
+    if not APP_DIR.is_dir():
+        return apps
+    for path in sorted(APP_DIR.glob("*.json")):
+        app_id = path.stem
+        if valid_app_id(app_id):
+            apps[app_id] = load_app_policy(app_id)
+    return apps
+
+
+def apply_location_mode(mode: str) -> list[str]:
+    if DRY_RUN:
+        return [f"dry-run:location_mode={mode}"]
+    actions: list[str] = []
+    if shutil.which("mmcli"):
+        flag = "--location-enable-gps-nmea" if mode == "precise" else "--location-disable-gps-nmea"
+        subprocess.run(["mmcli", "-m", "0", flag], capture_output=True)
+        actions.append(f"mmcli:{flag}")
+    if shutil.which("systemctl"):
+        verb = "stop" if mode == "block" else "start"
+        subprocess.run(["systemctl", verb, "geoclue.service"], capture_output=True)
+        actions.append(f"geoclue:{verb}")
+    return actions
 
 
 def apply_hardware_switch(sensor: str, enabled: bool) -> list[str]:
@@ -65,18 +155,14 @@ def apply_hardware_switch(sensor: str, enabled: bool) -> list[str]:
         actions.append(f"wpctl-source-mute={mute_val}")
 
     if sensor == "location":
-        if shutil.which("mmcli"):
-            flag = "--location-enable-gps-nmea" if enabled else "--location-disable-gps-nmea"
-            subprocess.run(["mmcli", "-m", "0", flag], capture_output=True)
-            actions.append(f"mmcli:{flag}")
-        if shutil.which("systemctl"):
-            verb = "start" if enabled else "stop"
-            subprocess.run(["systemctl", verb, "geoclue.service"], capture_output=True)
-            actions.append(f"geoclue:{verb}")
+        return apply_location_mode("precise" if enabled else "block")
 
     if sensor == "camera":
         # Enforced by osmund-camera (/usr/lib/osmund/camera) + PipeWire camera portal + sandbox policy
         actions.append(f"libcamera-gate:{'allow' if enabled else 'deny'}")
+
+    if sensor == "sensors":
+        actions.append(f"iio-sensors-gate:{'allow' if enabled else 'deny'}")
 
     return actions
 
@@ -86,22 +172,80 @@ def main() -> int:
     st = load_state()
 
     if cmd == "status":
-        return emit({"ok": True, **st, "dry_run": DRY_RUN})
+        return emit({"ok": True, **st, "apps": load_all_app_policies(), "dry_run": DRY_RUN})
 
     if cmd == "set" and len(sys.argv) == 4:
         sensor = sys.argv[2].strip().lower()
         val_raw = sys.argv[3].strip().lower()
-        if sensor not in DEFAULTS:
-            return emit({"ok": False, "error": f"unknown sensor '{sensor}' (expected camera|microphone|location)"}, 1)
+        if sensor not in ("camera", "microphone", "sensors", "location"):
+            return emit({"ok": False, "error": f"unknown sensor '{sensor}' (expected camera|microphone|sensors|location)"}, 1)
         if val_raw not in ("on", "off", "true", "false", "1", "0"):
             return emit({"ok": False, "error": f"invalid state '{val_raw}' (expected on|off)"}, 1)
         enabled = val_raw in ("on", "true", "1")
         st[sensor] = enabled
+        if sensor == "location":
+            st["location_mode"] = "precise" if enabled else "block"
         save_state(st)
         actions = apply_hardware_switch(sensor, enabled)
         return emit({"ok": True, "sensor": sensor, "enabled": enabled, "actions": actions, **st})
 
-    return emit({"ok": False, "error": "usage: privacy-switches status|set <camera|microphone|location> <on|off>"}, 2)
+    if cmd == "location-mode" and len(sys.argv) == 3:
+        mode = sys.argv[2].strip().lower()
+        if mode == "off":
+            mode = "block"
+        if mode not in LOCATION_MODES:
+            return emit({"ok": False, "error": f"invalid location mode '{mode}' (expected block|coarse|precise)"}, 1)
+        st["location_mode"] = mode
+        st["location"] = mode != "block"
+        save_state(st)
+        actions = apply_location_mode(mode)
+        return emit({"ok": True, "location_mode": mode, "actions": actions, **st})
+
+    if cmd == "idle-radio" and len(sys.argv) == 4:
+        radio = sys.argv[2].strip().lower()
+        if radio not in ("wifi", "bluetooth"):
+            return emit({"ok": False, "error": f"unknown radio '{radio}' (expected wifi|bluetooth)"}, 1)
+        try:
+            mins = int(sys.argv[3].strip())
+        except ValueError:
+            return emit({"ok": False, "error": f"invalid minutes '{sys.argv[3]}'"}, 1)
+        if mins < 0 or mins > 1440:
+            return emit({"ok": False, "error": "minutes must be between 0 and 1440"}, 1)
+        st[f"{radio}_idle_minutes"] = mins
+        save_state(st)
+        return emit({"ok": True, "radio": radio, "minutes": mins, **st})
+
+    if cmd == "app-list":
+        return emit({"ok": True, "apps": load_all_app_policies()})
+
+    if cmd == "app-get" and len(sys.argv) == 3:
+        app_id = sys.argv[2].strip()
+        if not valid_app_id(app_id):
+            return emit({"ok": False, "error": f"invalid app_id '{app_id}'"}, 1)
+        return emit({"ok": True, "policy": load_app_policy(app_id)})
+
+    if cmd == "app-set" and len(sys.argv) == 5:
+        app_id = sys.argv[2].strip()
+        perm = sys.argv[3].strip().lower()
+        val_raw = sys.argv[4].strip().lower()
+        if not valid_app_id(app_id):
+            return emit({"ok": False, "error": f"invalid app_id '{app_id}'"}, 1)
+        if perm not in APP_PERMS:
+            return emit({"ok": False, "error": f"unknown permission '{perm}'"}, 1)
+        if val_raw not in ("on", "off", "true", "false", "1", "0"):
+            return emit({"ok": False, "error": f"invalid state '{val_raw}' (expected on|off)"}, 1)
+        pol = load_app_policy(app_id)
+        pol[perm] = val_raw in ("on", "true", "1")
+        save_app_policy(pol)
+        return emit({"ok": True, "policy": pol})
+
+    return emit(
+        {
+            "ok": False,
+            "error": "usage: privacy-switches status|set|location-mode|idle-radio|app-list|app-get|app-set ...",
+        },
+        2,
+    )
 
 
 if __name__ == "__main__":

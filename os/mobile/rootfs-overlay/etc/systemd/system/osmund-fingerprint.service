@@ -4,7 +4,8 @@
 # storage, which cannot be undone.
 [Unit]
 Description=Fingerprint sensor (Google's service, in a private root)
-After=osmund-hardware.service osmund-touch.service
+Wants=osmund-hardware.service dev-trusty\x2dipc\x2ddev0.device
+After=osmund-hardware.service osmund-touch.service dev-trusty\x2dipc\x2ddev0.device
 ConditionPathExists=/var/lib/osmund/fingerprint-files/root
 ConditionPathExists=/var/lib/osmund/fingerprint/record
 ConditionPathExists=/dev/trusty-ipc-dev0

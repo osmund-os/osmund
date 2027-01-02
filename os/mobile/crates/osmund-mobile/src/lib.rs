@@ -17,6 +17,7 @@ pub mod nfcd;
 pub mod ota;
 pub mod payments;
 pub mod power;
+pub mod privacy;
 pub mod safe_area;
 pub mod sandbox;
 pub mod semantic_ui;

@@ -96,7 +96,12 @@ def test_fingerprint_never_starts_by_itself():
     """Its first start writes storage that can never be put back, so only the owner turns it on."""
     units = OVERLAY / "etc/systemd/system"
     assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
-    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in (units / "osmund-fingerprint.service").read_text()
+    fp_unit = (units / "osmund-fingerprint.service").read_text()
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in fp_unit
+    assert "Wants=osmund-hardware.service dev-trusty\\x2dipc\\x2ddev0.device\n" in fp_unit
+    assert "After=osmund-hardware.service osmund-touch.service dev-trusty\\x2dipc\\x2ddev0.device\n" in fp_unit
+    udev_gs101 = (OVERLAY / "etc/udev/rules.d/90-osmund-mobile-gs101.rules").read_text()
+    assert 'KERNEL=="trusty-ipc-dev0", TAG+="systemd"' in udev_gs101
     image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
     assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
     blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()

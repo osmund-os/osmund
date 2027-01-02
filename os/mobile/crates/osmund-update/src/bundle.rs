@@ -17,16 +17,27 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Signer as PqcSigner, Verifier as PqcVerifier};
 use serde::{Deserialize, Serialize};
 
 use crate::{disk, said, Problem, Result};
 
 pub const MAGIC: &[u8; 16] = b"OSMUND-UPDATE 1\n";
+/// Hybrid Ed25519 + NIST FIPS 204 ML-DSA-65 update bundle magic.
+pub const MAGIC_PQC: &[u8; 16] = b"OSMUND-UPDATE 2\n";
 /// What is signed begins with this, so the key's signatures can't be taken for anything else.
 const SIGNED: &[u8] = b"osmund-update 1\0";
+/// Domain-separation prefix & FIPS 204 context for hybrid ML-DSA-65 + Ed25519 bundles.
+const SIGNED_PQC: &[u8] = b"osmund-update 2\0";
 const MOST_KEYS: usize = 4;
+pub const ML_DSA_65_PK_LEN: usize = ml_dsa_65::PK_LEN;
+pub const ML_DSA_65_SIG_LEN: usize = ml_dsa_65::SIG_LEN;
+pub type PqcPublicKey = ml_dsa_65::PublicKey;
+pub type PqcPrivateKey = ml_dsa_65::PrivateKey;
 pub const LONGEST_LIST: usize = 8 << 20;
-pub const LONGEST_HEAD: u64 = (LONGEST_LIST + 24 + MOST_KEYS * 96) as u64;
+pub const LONGEST_HEAD: u64 =
+    (LONGEST_LIST + 28 + MOST_KEYS * (96 + ML_DSA_65_PK_LEN + ML_DSA_65_SIG_LEN)) as u64;
 pub const LARGEST: u64 = 2 << 30;
 
 const BROKEN: &str = "This is not an OSmund update, or it did not arrive whole";
@@ -297,23 +308,47 @@ pub fn keys(text: &str) -> Vec<VerifyingKey> {
         .collect()
 }
 
-fn unhex(s: &str) -> Option<[u8; 32]> {
+/// Post-quantum ML-DSA-65 (NIST FIPS 204) public keys this phone trusts:
+/// `ml-dsa-65:<3904 hex digits>` on a line, with `#` comments ignored.
+pub fn pqc_keys(text: &str) -> Vec<PqcPublicKey> {
+    text.lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter_map(|l| {
+            let hex_part = l.strip_prefix("ml-dsa-65:")?.trim();
+            let bytes = unhex_vec(hex_part, ML_DSA_65_PK_LEN)?;
+            let arr: [u8; ML_DSA_65_PK_LEN] = bytes.try_into().ok()?;
+            PqcPublicKey::try_from_bytes(arr).ok()
+        })
+        .take(MOST_KEYS)
+        .collect()
+}
+
+fn unhex_vec(s: &str, expected_len: usize) -> Option<Vec<u8>> {
     let b = s.as_bytes();
-    if b.len() != 64 || !b.iter().all(u8::is_ascii_hexdigit) {
+    if b.len() != expected_len * 2 || !b.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    let mut out = [0; 32];
-    for (o, two) in out.iter_mut().zip(b.chunks(2)) {
-        *o = u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok()?;
+    let mut out = Vec::with_capacity(expected_len);
+    for two in b.chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok()?);
     }
     Some(out)
+}
+
+fn unhex(s: &str) -> Option<[u8; 32]> {
+    let bytes = unhex_vec(s, 32)?;
+    bytes.try_into().ok()
 }
 
 fn words_to_sign(list: &[u8]) -> Vec<u8> {
     [SIGNED, list].concat()
 }
 
-/// The part before the packed files.
+fn words_to_sign_pqc(list: &[u8]) -> Vec<u8> {
+    [SIGNED_PQC, list].concat()
+}
+
+/// The part before the packed files (v1 Ed25519).
 pub fn head(list: &[u8], keys: &[SigningKey]) -> Vec<u8> {
     let len = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
     let mut out = MAGIC.to_vec();
@@ -327,23 +362,77 @@ pub fn head(list: &[u8], keys: &[SigningKey]) -> Vec<u8> {
     out
 }
 
+/// Hybrid v2 header signed with Ed25519 and NIST FIPS 204 ML-DSA-65 keys.
+pub fn head_hybrid(
+    list: &[u8],
+    ed_keys: &[SigningKey],
+    pqc_keys: &[PqcPrivateKey],
+) -> Result<Vec<u8>> {
+    if pqc_keys.is_empty() || pqc_keys.len() > MOST_KEYS || ed_keys.len() > MOST_KEYS {
+        return said("Hybrid update requires between 1 and 4 ML-DSA-65 keys");
+    }
+    let len = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+    let mut out = MAGIC_PQC.to_vec();
+    out.extend(len(ed_keys.len()));
+    let ed_words = words_to_sign_pqc(list);
+    for k in ed_keys {
+        out.extend(k.verifying_key().as_bytes());
+        out.extend(k.sign(&ed_words).to_bytes());
+    }
+    out.extend(len(pqc_keys.len()));
+    for sk in pqc_keys {
+        let pk_bytes = sk.get_public_key().into_bytes();
+        let sig_bytes = sk
+            .try_sign(list, SIGNED_PQC)
+            .map_err(|e| Problem(format!("ML-DSA-65 signing failed: {e}")))?;
+        out.extend(pk_bytes);
+        out.extend(sig_bytes);
+    }
+    out.extend(len(list.len()));
+    out.extend(list);
+    Ok(out)
+}
+
 /// A signed list, and how many bytes came before the packed files.
 pub struct Head {
     pub manifest: Manifest,
     pub length: u64,
 }
 
-/// Reads and checks everything before the packed files. What isn't signed by a key we know is never read as a list.
+/// Reads and checks everything before the packed files (classical v1 trust store).
 pub fn read_head(from: &mut impl Read, trusted: &[VerifyingKey]) -> Result<Head> {
-    if trusted.is_empty() {
+    read_head_hybrid(from, trusted, &[])
+}
+
+/// Reads and checks everything before the packed files, enforcing FIPS 204 ML-DSA-65
+/// whenever post-quantum keys are pinned on the phone (preventing downgrade to Ed25519-only).
+pub fn read_head_hybrid(
+    from: &mut impl Read,
+    trusted_ed: &[VerifyingKey],
+    trusted_pqc: &[PqcPublicKey],
+) -> Result<Head> {
+    if trusted_ed.is_empty() && trusted_pqc.is_empty() {
         return said("This phone has no key to check updates with yet, so it can't take any");
     }
     let broken = |_| Problem(BROKEN.into());
     let mut magic = [0; 16];
     from.read_exact(&mut magic).map_err(broken)?;
-    if &magic != MAGIC {
-        return said(BROKEN);
+    if &magic == MAGIC {
+        if !trusted_pqc.is_empty() {
+            return said(
+                "This update is missing a post-quantum ML-DSA-65 signature. It was not opened",
+            );
+        }
+        return read_head_v1(from, trusted_ed);
     }
+    if &magic == MAGIC_PQC {
+        return read_head_v2(from, trusted_ed, trusted_pqc);
+    }
+    said(BROKEN)
+}
+
+fn read_head_v1(from: &mut impl Read, trusted: &[VerifyingKey]) -> Result<Head> {
+    let broken = |_| Problem(BROKEN.into());
     let mut four = [0; 4];
     from.read_exact(&mut four).map_err(broken)?;
     let count = u32::from_le_bytes(four) as usize;
@@ -385,6 +474,94 @@ pub fn read_head(from: &mut impl Read, trusted: &[VerifyingKey]) -> Result<Head>
     })
 }
 
+fn read_head_v2(
+    from: &mut impl Read,
+    trusted_ed: &[VerifyingKey],
+    trusted_pqc: &[PqcPublicKey],
+) -> Result<Head> {
+    if trusted_pqc.is_empty() {
+        return said("This phone has no post-quantum ML-DSA-65 update key configured yet");
+    }
+    let broken = |_| Problem(BROKEN.into());
+    let mut four = [0; 4];
+    from.read_exact(&mut four).map_err(broken)?;
+    let ed_count = u32::from_le_bytes(four) as usize;
+    if ed_count > MOST_KEYS {
+        return said(BROKEN);
+    }
+    let mut ed_signed = Vec::with_capacity(ed_count);
+    for _ in 0..ed_count {
+        let (mut key, mut sig) = ([0; 32], [0; 64]);
+        from.read_exact(&mut key).map_err(broken)?;
+        from.read_exact(&mut sig).map_err(broken)?;
+        ed_signed.push((key, Signature::from_bytes(&sig)));
+    }
+
+    from.read_exact(&mut four).map_err(broken)?;
+    let pqc_count = u32::from_le_bytes(four) as usize;
+    if pqc_count == 0 || pqc_count > MOST_KEYS {
+        return said(BROKEN);
+    }
+    let mut pqc_signed = Vec::with_capacity(pqc_count);
+    for _ in 0..pqc_count {
+        let mut pk = vec![0u8; ML_DSA_65_PK_LEN];
+        let mut sig = vec![0u8; ML_DSA_65_SIG_LEN];
+        from.read_exact(&mut pk).map_err(broken)?;
+        from.read_exact(&mut sig).map_err(broken)?;
+        pqc_signed.push((pk, sig));
+    }
+
+    from.read_exact(&mut four).map_err(broken)?;
+    let n = u32::from_le_bytes(four) as usize;
+    if n > LONGEST_LIST {
+        return said(BROKEN);
+    }
+    let mut list = Vec::new();
+    from.take(n as u64).read_to_end(&mut list).map_err(broken)?;
+    if list.len() != n {
+        return said(BROKEN);
+    }
+
+    // Verify FIPS 204 ML-DSA-65 signature first.
+    let pqc_good = pqc_signed.iter().any(|(pk_bytes, sig_bytes)| {
+        let Ok(sig_arr): std::result::Result<[u8; ML_DSA_65_SIG_LEN], _> =
+            sig_bytes.as_slice().try_into()
+        else {
+            return false;
+        };
+        trusted_pqc.iter().any(|trusted_pk| {
+            trusted_pk.clone().into_bytes().as_slice() == pk_bytes.as_slice()
+                && trusted_pk.verify(&list, &sig_arr, SIGNED_PQC)
+        })
+    });
+    if !pqc_good {
+        return said("This update failed post-quantum ML-DSA-65 verification. It was not opened");
+    }
+
+    // When Ed25519 keys are also configured, enforce hybrid verification (both classical & PQC).
+    if !trusted_ed.is_empty() {
+        let ed_words = words_to_sign_pqc(&list);
+        let ed_good = ed_signed.iter().any(|(key, sig)| {
+            trusted_ed
+                .iter()
+                .any(|t| t.as_bytes() == key && t.verify_strict(&ed_words, sig).is_ok())
+        });
+        if !ed_good {
+            return said("This update failed hybrid Ed25519 verification. It was not opened");
+        }
+    }
+
+    let manifest: Manifest = serde_json::from_slice(&list)
+        .map_err(|_| Problem("This update was made wrongly (list)".into()))?;
+    manifest.check()?;
+    let header_len =
+        16 + 4 + ed_count * 96 + 4 + pqc_count * (ML_DSA_65_PK_LEN + ML_DSA_65_SIG_LEN) + 4 + n;
+    Ok(Head {
+        manifest,
+        length: header_len as u64,
+    })
+}
+
 /// Where a file of an update comes from.
 pub enum From<'a> {
     Packed(&'a mut dyn Read),
@@ -399,8 +576,16 @@ pub struct Checked {
 }
 
 pub fn check(path: &Path, trusted: &[VerifyingKey]) -> Result<Checked> {
+    check_hybrid(path, trusted, &[])
+}
+
+pub fn check_hybrid(
+    path: &Path,
+    trusted_ed: &[VerifyingKey],
+    trusted_pqc: &[PqcPublicKey],
+) -> Result<Checked> {
     let mut file = File::open(path)?;
-    let head = read_head(&mut file, trusted)?;
+    let head = read_head_hybrid(&mut file, trusted_ed, trusted_pqc)?;
     let packed = &head.manifest.packed;
     if file.metadata()?.len() != head.length + packed.size {
         return said(BROKEN);
@@ -508,5 +693,61 @@ mod tests {
         );
         assert!(keys(&"0".repeat(64)).is_empty(), "a weak key is no key");
         assert!(keys(&good[1..]).is_empty());
+    }
+
+    #[test]
+    fn hybrid_mldsa65_and_ed25519_verification_and_downgrade_protection() {
+        use fips204::traits::KeyGen;
+
+        let ed_sk = SigningKey::from_bytes(&[9; 32]);
+        let ed_pk = ed_sk.verifying_key();
+        let (pqc_pk, pqc_sk) = ml_dsa_65::KG::keygen_from_seed(&[42; 32]);
+        let (wrong_pqc_pk, _wrong_pqc_sk) = ml_dsa_65::KG::keygen_from_seed(&[99; 32]);
+
+        let manifest = Manifest {
+            format: 1,
+            phones: vec!["raven".into()],
+            number: 42,
+            name: "2027.01-pqc".into(),
+            from: 0,
+            made: 1_767_374_000,
+            notes: vec!["ML-DSA-65 hybrid signed A/B OTA".into()],
+            packed: Packed {
+                size: 0,
+                sha256: "a".repeat(64),
+            },
+            files: vec![],
+            folders: vec![],
+            start: vec![],
+            tries: vec![],
+        };
+        let list = serde_json::to_vec(&manifest).unwrap();
+
+        // Parse ml-dsa-65:<hex> key from update-keys format
+        let pqc_hex = disk::hex(&pqc_pk.clone().into_bytes());
+        let parsed_pqc = pqc_keys(&format!(
+            "# release keys\nml-dsa-65:{pqc_hex} # FIPS 204\nml-dsa-65:deadbeef\n"
+        ));
+        assert_eq!(parsed_pqc.len(), 1);
+
+        // Hybrid v2 header verifies with both Ed25519 and ML-DSA-65 trusted keys
+        let v2 = head_hybrid(&list, std::slice::from_ref(&ed_sk), &[pqc_sk]).unwrap();
+        let checked = read_head_hybrid(&mut v2.as_slice(), &[ed_pk], &parsed_pqc).unwrap();
+        assert_eq!(checked.manifest.number, 42);
+        assert_eq!(checked.length, v2.len() as u64);
+
+        // Tampering with a single manifest byte fails closed
+        let mut tampered = v2.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(read_head_hybrid(&mut tampered.as_slice(), &[ed_pk], &parsed_pqc).is_err());
+
+        // Wrong ML-DSA-65 public key fails closed
+        assert!(read_head_hybrid(&mut v2.as_slice(), &[ed_pk], &[wrong_pqc_pk]).is_err());
+
+        // Classical-only v1 bundle is rejected fail-closed when ML-DSA-65 keys are pinned (no downgrade)
+        let v1 = head(&list, &[ed_sk]);
+        let downgrade = read_head_hybrid(&mut v1.as_slice(), &[ed_pk], &parsed_pqc);
+        assert!(downgrade.is_err());
     }
 }
