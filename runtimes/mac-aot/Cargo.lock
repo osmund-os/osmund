@@ -63,6 +63,7 @@ dependencies = [
  "obuntu-bridge-surface",
  "obuntu-bridge-wayland",
  "obuntu-macho",
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
@@ -313,6 +314,9 @@ dependencies = [
 [[package]]
 name = "obuntu-platform"
 version = "0.1.0"
+dependencies = [
+ "osmund-abi-core",
+]
 
 [[package]]
 name = "obuntu-platform-windows"
@@ -330,3 +334,14 @@ version = "0.1.0"
 dependencies = [
  "obuntu-platform",
 ]
+
+[[package]]
+name = "osmund-abi-core"
+version = "0.1.0"
+dependencies = [
+ "osmund-core",
+]
+
+[[package]]
+name = "osmund-core"
+version = "0.1.0"
