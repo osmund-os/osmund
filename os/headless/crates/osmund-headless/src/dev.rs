@@ -30,6 +30,7 @@ use crate::seccomp;
 /// Where a program in the sandbox finds the proxy.
 const INSIDE_PORT: u16 = 3128;
 const INSIDE_SOCKET: &str = "/run/osmund/proxy.sock";
+const INSIDE_DESKTOP_MCP_SOCK: &str = "/run/osmund/osmund-desktop-mcp.sock";
 const INSIDE_SELF: &str = "/run/osmund/osmund-headless";
 const INSIDE_HOME: &str = "/home/dev";
 const INSIDE_PATH: &str = "/home/dev/.local/bin:/run/osmund/tools:/usr/local/bin:/usr/bin:/bin";
@@ -394,6 +395,7 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
             ("WLR_LIBINPUT_NO_DEVICES", "1".into()),
             ("WAYLAND_DISPLAY", "wayland-osmund-dev".into()),
             ("XDG_RUNTIME_DIR", "/run/osmund".into()),
+            ("OSMUND_DESKTOP_MCP_SOCK", INSIDE_DESKTOP_MCP_SOCK.into()),
             ("OSMUND_GPUI_HEADLESS", "1".into()),
             ("OSMUND_GPUI_BACKEND", "zero-display".into()),
         ]);
@@ -421,6 +423,9 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     add(&[&"--", &INSIDE_SELF, &"dev-inside"]);
     if o.offline {
         add(&[&"--offline"]);
+    }
+    if o.desktop {
+        add(&[&"--desktop"]);
     }
     add(&[&"--"]);
     a.extend(o.command.iter().map(OsString::from));
@@ -450,11 +455,59 @@ pub fn run_inside(words: &[String]) -> Result<ExitCode, String> {
             }
         });
     }
+    if words[..split].iter().any(|w| w == "--desktop") {
+        spawn_desktop_semantic_mcp(Path::new(INSIDE_DESKTOP_MCP_SOCK))?;
+    }
     let done = Command::new(first)
         .args(&command[1..])
         .status()
         .map_err(|e| format!("{first}: {e}"))?;
     Ok(code_of(done))
+}
+
+/// Spawns a live, zero-vision `osmund-ui` Semantic MCP JSON-RPC 2.0 server inside the
+/// Bubblewrap agent desktop at `/run/osmund/osmund-desktop-mcp.sock` (mode `0600`).
+/// Binds synchronously before returning so the socket is ready before the child command starts.
+fn spawn_desktop_semantic_mcp(socket_path: &Path) -> Result<(), String> {
+    use std::io::BufReader;
+    use std::os::unix::net::UnixListener;
+
+    if let Some(parent) = socket_path.parent() {
+        private_dir(parent)?;
+    }
+    if socket_path.exists() {
+        let _ = fs::remove_file(socket_path);
+    }
+
+    let policy = osmund_mcp::SafetyPolicy::default()
+        .with_grace_ms(0)
+        .with_idle_rearm_secs(3600);
+    let provider = crate::semantic::new_system_semantic_provider("dev-desktop", policy)?;
+    provider.arm_at(osmund_mcp::semantic::system_unix_secs());
+    let server =
+        osmund_mcp::McpJsonRpcServer::new(provider).with_server_version(env!("CARGO_PKG_VERSION"));
+
+    let listener = UnixListener::bind(socket_path).map_err(|e| {
+        format!(
+            "failed to bind desktop MCP socket {}: {e}",
+            socket_path.display()
+        )
+    })?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+        format!(
+            "failed to chmod 0600 on desktop MCP socket {}: {e}",
+            socket_path.display()
+        )
+    })?;
+
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Ok(reader_stream) = stream.try_clone() {
+                let _ = server.serve_stdio(BufReader::new(reader_stream), stream);
+            }
+        }
+    });
+    Ok(())
 }
 
 fn code_of(s: std::process::ExitStatus) -> ExitCode {

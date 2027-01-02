@@ -849,6 +849,39 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                 Ok(ExitCode::from(2))
             }
         }
+        "pqc-verify" => {
+            let manifest_path = rest.iter().find(|a| !a.starts_with('-')).ok_or_else(|| {
+                "usage: osmund-headless pqc-verify <manifest-file> [--json]".to_string()
+            })?;
+            let content = std::fs::read_to_string(manifest_path)
+                .map_err(|e| format!("failed to read '{manifest_path}': {e}"))?;
+            match osmund_core::validate_pqc_update_manifest(&content) {
+                Ok(alg) => {
+                    if as_json {
+                        println!(
+                            "{{\"valid\":true,\"algorithm\":\"{}\",\"fips_standard\":\"{}\"}}",
+                            alg.as_str(),
+                            alg.fips_standard()
+                        );
+                    } else {
+                        println!(
+                            "VALID PQC manifest: algorithm={} ({})",
+                            alg.as_str(),
+                            alg.fips_standard()
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(reason) => {
+                    if as_json {
+                        println!("{{\"valid\":false,\"error\":\"{}\"}}", json_escape(&reason));
+                    } else {
+                        eprintln!("INVALID PQC manifest: {reason}");
+                    }
+                    Ok(ExitCode::from(2))
+                }
+            }
+        }
         "agent-desktop" => {
             let sub = rest.first().map(String::as_str).unwrap_or("plan");
             let sub_rest = if rest.is_empty() { rest } else { &rest[1..] };
