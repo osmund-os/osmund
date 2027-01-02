@@ -228,6 +228,28 @@ struct UIEventState {
     timestamp: f64,
 }
 
+#[derive(Debug, Clone, Default)]
+struct UISceneState {
+    delegate: usize,
+    session: usize,
+    windows: Vec<usize>,
+    activation_state: isize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UISceneSessionState {
+    role: String,
+    configuration: usize,
+    scene: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UISceneConfigState {
+    name: String,
+    role: String,
+    delegate_class: usize,
+}
+
 #[derive(Default)]
 struct UIKitStore {
     shared_app: usize,
@@ -247,6 +269,9 @@ struct UIKitStore {
     gestures: HashMap<usize, UIGestureState>,
     alerts: HashMap<usize, UIAlertState>,
     alert_actions: HashMap<usize, UIAlertActionState>,
+    scenes: HashMap<usize, UISceneState>,
+    scene_sessions: HashMap<usize, UISceneSessionState>,
+    scene_configs: HashMap<usize, UISceneConfigState>,
 }
 
 thread_local! {
@@ -1021,6 +1046,7 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             .get(&v.image)
             .map(|img| img.cg_image)
             .unwrap_or(0);
+        let layer_ptr = v.layer;
         (
             v.frame,
             v.alpha,
@@ -1033,6 +1059,7 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             v.border_style,
             btn_title,
             cg_image,
+            layer_ptr,
             v.switch_on,
             v.slider_value,
             v.slider_min,
@@ -1053,6 +1080,7 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
         border_style,
         btn_title,
         cg_image,
+        layer_ptr,
         switch_on,
         slider_value,
         slider_min,
@@ -1070,6 +1098,17 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
             ctx.set_rgb_fill_color(c.r as f32, c.g as f32, c.b as f32, (c.a * alpha) as f32);
             ctx.fill_rect(rect);
+        }
+    }
+
+    // Native Metal -> SPIR-V -> Vulkan 1.3 CAMetalLayer compositing inside UIView
+    if layer_ptr != 0 {
+        if let Some((pw, ph, rgba)) = obuntu_bridge_gpu::metal::latest_presented_frame(layer_ptr) {
+            if pw > 0 && ph > 0 && rgba.len() >= (pw as usize) * (ph as usize) * 4 {
+                let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+                let gpu_img = CGImage { width: pw, height: ph, rgba };
+                ctx.draw_image(rect, &gpu_img);
+            }
         }
     }
 
@@ -1346,13 +1385,74 @@ extern "C-unwind" fn ui_vc_add_child(obj: Id, _sel: Sel, child: Id) {
     }
 }
 
+fn sync_nav_visible_view(nav_ptr: usize) {
+    let top_vc = store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&nav_ptr)
+        .and_then(|c| c.stack.last().copied())
+        .unwrap_or(0);
+    if top_vc == 0 {
+        return;
+    }
+    let nav_view = send(nav_ptr as Id, "view", 0, 0, 0, 0);
+    let top_view = send(top_vc as Id, "view", 0, 0, 0, 0);
+    if nav_view.is_null() || top_view.is_null() {
+        return;
+    }
+    // Detach previous children from nav_view and mount the active top VC's view below a 44px nav bar
+    let old_subs = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(nav_view as usize))
+        .map(|v| v.subviews.clone())
+        .unwrap_or_default();
+    for s in old_subs {
+        send(s as Id, "removeFromSuperview", 0, 0, 0, 0);
+    }
+    let nav_frame = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(nav_view as usize))
+        .map(|v| v.frame)
+        .unwrap_or_else(|| CGRect::new(0.0, 0.0, 390.0, 844.0));
+    let bar = new_instance("UILabel");
+    let title = store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&top_vc)
+        .map(|c| c.title.clone())
+        .unwrap_or_default();
+    {
+        let mut st = store().lock().unwrap();
+        let bs = ensure_view_state(&mut st, bar as usize);
+        bs.frame = CGRect::new(0.0, 0.0, nav_frame.size.width, 44.0);
+        bs.bounds = CGRect::new(0.0, 0.0, nav_frame.size.width, 44.0);
+        bs.text = title;
+        let tv = ensure_view_state(&mut st, top_view as usize);
+        tv.frame = CGRect::new(0.0, 44.0, nav_frame.size.width, (nav_frame.size.height - 44.0).max(0.0));
+        tv.bounds = CGRect::new(0.0, 0.0, nav_frame.size.width, (nav_frame.size.height - 44.0).max(0.0));
+    }
+    let bar_bg = send(cls_by_name("UIColor") as Id, "secondarySystemBackgroundColor", 0, 0, 0, 0);
+    send(bar, "setBackgroundColor:", bar_bg as usize, 0, 0, 0);
+    send(nav_view, "addSubview:", bar as usize, 0, 0, 0);
+    send(nav_view, "addSubview:", top_view as usize, 0, 0, 0);
+}
+
 extern "C-unwind" fn ui_nav_init_root(obj: Id, _sel: Sel, root: Id) -> Id {
     if !obj.is_null() && !root.is_null() {
-        let mut st = store().lock().unwrap();
-        ensure_vc_state(&mut st, root as usize).navigation_controller = obj as usize;
-        let nav = ensure_vc_state(&mut st, obj as usize);
-        nav.stack.clear();
-        nav.stack.push(root as usize);
+        {
+            let mut st = store().lock().unwrap();
+            ensure_vc_state(&mut st, root as usize).navigation_controller = obj as usize;
+            let nav = ensure_vc_state(&mut st, obj as usize);
+            nav.stack.clear();
+            nav.stack.push(root as usize);
+        }
+        sync_nav_visible_view(obj as usize);
     }
     obj
 }
@@ -1366,19 +1466,25 @@ extern "C-unwind" fn ui_nav_push(obj: Id, _sel: Sel, vc: Id, _animated: usize) {
         ensure_vc_state(&mut st, vc as usize).navigation_controller = obj as usize;
         ensure_vc_state(&mut st, obj as usize).stack.push(vc as usize);
     }
-    let _ = send(vc, "view", 0, 0, 0, 0);
+    sync_nav_visible_view(obj as usize);
     send(vc, "viewWillAppear:", 0, 0, 0, 0);
     send(vc, "viewDidAppear:", 0, 0, 0, 0);
 }
 
 extern "C-unwind" fn ui_nav_pop(obj: Id, _sel: Sel, _animated: usize) -> Id {
-    let mut st = store().lock().unwrap();
-    let nav = ensure_vc_state(&mut st, obj as usize);
-    if nav.stack.len() > 1 {
-        nav.stack.pop().unwrap_or(0) as Id
-    } else {
-        std::ptr::null_mut()
+    let popped = {
+        let mut st = store().lock().unwrap();
+        let nav = ensure_vc_state(&mut st, obj as usize);
+        if nav.stack.len() > 1 {
+            nav.stack.pop().unwrap_or(0) as Id
+        } else {
+            std::ptr::null_mut()
+        }
+    };
+    if !popped.is_null() {
+        sync_nav_visible_view(obj as usize);
     }
+    popped
 }
 
 extern "C-unwind" fn ui_nav_top(obj: Id, _sel: Sel) -> Id {
@@ -1389,6 +1495,35 @@ extern "C-unwind" fn ui_nav_top(obj: Id, _sel: Sel) -> Id {
         .get(&(obj as usize))
         .and_then(|c| c.stack.last().copied())
         .unwrap_or(0) as Id
+}
+
+fn sync_tab_visible_view(tab_ptr: usize) {
+    let active_vc = store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&tab_ptr)
+        .and_then(|c| c.children.get(c.selected_index).copied())
+        .unwrap_or(0);
+    if active_vc == 0 {
+        return;
+    }
+    let tab_view = send(tab_ptr as Id, "view", 0, 0, 0, 0);
+    let child_view = send(active_vc as Id, "view", 0, 0, 0, 0);
+    if tab_view.is_null() || child_view.is_null() {
+        return;
+    }
+    let old_subs = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(tab_view as usize))
+        .map(|v| v.subviews.clone())
+        .unwrap_or_default();
+    for s in old_subs {
+        send(s as Id, "removeFromSuperview", 0, 0, 0, 0);
+    }
+    send(tab_view, "addSubview:", child_view as usize, 0, 0, 0);
 }
 
 extern "C-unwind" fn ui_tab_selected_index(obj: Id, _sel: Sel) -> usize {
@@ -1402,8 +1537,226 @@ extern "C-unwind" fn ui_tab_selected_index(obj: Id, _sel: Sel) -> usize {
 }
 
 extern "C-unwind" fn ui_tab_set_selected_index(obj: Id, _sel: Sel, idx: usize) {
+    {
+        let mut st = store().lock().unwrap();
+        let tab = ensure_vc_state(&mut st, obj as usize);
+        if tab.children.is_empty() || idx < tab.children.len() {
+            tab.selected_index = idx;
+        }
+    }
+    sync_tab_visible_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_tab_view_controllers(obj: Id, _sel: Sel) -> Id {
+    let vcs = store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.children.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for vc in vcs {
+        send(arr, "addObject:", vc, 0, 0, 0);
+    }
+    arr
+}
+
+extern "C-unwind" fn ui_tab_set_view_controllers(obj: Id, _sel: Sel, ns_arr: Id) {
+    let mut vcs = Vec::new();
+    if !ns_arr.is_null() {
+        let count = send(ns_arr, "count", 0, 0, 0, 0) as usize;
+        for i in 0..count {
+            let vc = send(ns_arr, "objectAtIndex:", i, 0, 0, 0);
+            if !vc.is_null() {
+                vcs.push(vc as usize);
+            }
+        }
+    }
+    {
+        let mut st = store().lock().unwrap();
+        for &vc in &vcs {
+            ensure_vc_state(&mut st, vc).tab_bar_controller = obj as usize;
+        }
+        let tab = ensure_vc_state(&mut st, obj as usize);
+        tab.children = vcs;
+        if tab.selected_index >= tab.children.len() {
+            tab.selected_index = 0;
+        }
+    }
+    sync_tab_visible_view(obj as usize);
+}
+
+extern "C-unwind" fn ui_tab_selected_vc(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .and_then(|c| c.children.get(c.selected_index).copied())
+        .unwrap_or(0) as Id
+}
+
+// ---------------------------------------------------------------------------
+// UIScene, UIWindowScene, UISceneSession & UISceneConfiguration (iOS 13+)
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_scene_config_create(_cls: Id, _sel: Sel, name: Id, role: Id) -> Id {
+    let cfg = new_instance("UISceneConfiguration");
+    if !cfg.is_null() {
+        let name_s = nsstring_to_string(name).unwrap_or_else(|| "Default Configuration".to_string());
+        let role_s = nsstring_to_string(role)
+            .unwrap_or_else(|| "UIWindowSceneSessionRoleApplication".to_string());
+        store().lock().unwrap().scene_configs.insert(
+            cfg as usize,
+            UISceneConfigState {
+                name: name_s,
+                role: role_s,
+                delegate_class: 0,
+            },
+        );
+    }
+    cfg
+}
+
+extern "C-unwind" fn ui_scene_config_name(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .scene_configs
+        .get(&(obj as usize))
+        .map(|c| c.name.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_scene_config_role(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .scene_configs
+        .get(&(obj as usize))
+        .map(|c| c.role.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_scene_config_delegate_cls(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .scene_configs
+        .get(&(obj as usize))
+        .map(|c| c.delegate_class as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_scene_config_set_delegate_cls(obj: Id, _sel: Sel, cls: Id) {
     let mut st = store().lock().unwrap();
-    ensure_vc_state(&mut st, obj as usize).selected_index = idx;
+    st.scene_configs.entry(obj as usize).or_default().delegate_class = cls as usize;
+}
+
+extern "C-unwind" fn ui_scene_session_role(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .scene_sessions
+        .get(&(obj as usize))
+        .map(|s| s.role.clone())
+        .unwrap_or_else(|| "UIWindowSceneSessionRoleApplication".to_string());
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_scene_session_config(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .scene_sessions
+        .get(&(obj as usize))
+        .map(|s| s.configuration as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_scene_session_scene(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .scene_sessions
+        .get(&(obj as usize))
+        .map(|s| s.scene as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_scene_delegate(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .scenes
+        .get(&(obj as usize))
+        .map(|s| s.delegate as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_scene_set_delegate(obj: Id, _sel: Sel, del: Id) {
+    let mut st = store().lock().unwrap();
+    st.scenes.entry(obj as usize).or_default().delegate = del as usize;
+}
+
+extern "C-unwind" fn ui_scene_session(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .scenes
+        .get(&(obj as usize))
+        .map(|s| s.session as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_scene_activation_state(obj: Id, _sel: Sel) -> isize {
+    store()
+        .lock()
+        .unwrap()
+        .scenes
+        .get(&(obj as usize))
+        .map(|s| s.activation_state)
+        .unwrap_or(0) // UISceneActivationStateForegroundActive
+}
+
+extern "C-unwind" fn ui_window_scene_screen(_obj: Id, _sel: Sel) -> Id {
+    ui_screen_main(std::ptr::null_mut(), std::ptr::null())
+}
+
+extern "C-unwind" fn ui_window_scene_windows(obj: Id, _sel: Sel) -> Id {
+    let wins = store()
+        .lock()
+        .unwrap()
+        .scenes
+        .get(&(obj as usize))
+        .map(|s| s.windows.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for w in wins {
+        send(arr, "addObject:", w, 0, 0, 0);
+    }
+    arr
+}
+
+extern "C-unwind" fn ui_window_init_with_scene(obj: Id, _sel: Sel, scene: Id) -> Id {
+    if !obj.is_null() {
+        let mut st = store().lock().unwrap();
+        let v = ensure_view_state(&mut st, obj as usize);
+        v.frame = CGRect::new(0.0, 0.0, 390.0, 844.0);
+        v.bounds = CGRect::new(0.0, 0.0, 390.0, 844.0);
+        if !scene.is_null() {
+            let sc = st.scenes.entry(scene as usize).or_default();
+            if !sc.windows.contains(&(obj as usize)) {
+                sc.windows.push(obj as usize);
+            }
+        }
+    }
+    obj
 }
 
 // ---------------------------------------------------------------------------
@@ -2573,6 +2926,60 @@ pub extern "C-unwind" fn ui_application_main(
 
     if !del.is_null() {
         send(del, "application:didFinishLaunchingWithOptions:", app as usize, 0, 0, 0);
+
+        // iOS 13+ UIScene / UIWindowScene / UISceneDelegate connection lifecycle
+        let session = new_instance("UISceneSession");
+        let conn_opts = new_instance("UISceneConnectionOptions");
+        let cfg = send(
+            del,
+            "application:configurationForConnectingSceneSession:options:",
+            app as usize,
+            session as usize,
+            conn_opts as usize,
+            0,
+        );
+        if !cfg.is_null() {
+            let scene = new_instance("UIWindowScene");
+            let scene_del_cls = send(cfg, "delegateClass", 0, 0, 0, 0);
+            let scene_del = if !scene_del_cls.is_null() {
+                let d = class_createInstance(scene_del_cls as *const ObjcClass, 0);
+                send(d, "init", 0, 0, 0, 0)
+            } else {
+                std::ptr::null_mut()
+            };
+            {
+                let mut st = store().lock().unwrap();
+                st.scene_sessions.insert(
+                    session as usize,
+                    UISceneSessionState {
+                        role: "UIWindowSceneSessionRoleApplication".to_string(),
+                        configuration: cfg as usize,
+                        scene: scene as usize,
+                    },
+                );
+                st.scenes.insert(
+                    scene as usize,
+                    UISceneState {
+                        delegate: scene_del as usize,
+                        session: session as usize,
+                        windows: Vec::new(),
+                        activation_state: 0,
+                    },
+                );
+            }
+            if !scene_del.is_null() {
+                send(
+                    scene_del,
+                    "scene:willConnectToSession:options:",
+                    scene as usize,
+                    session as usize,
+                    conn_opts as usize,
+                    0,
+                );
+                send(scene_del, "sceneDidBecomeActive:", scene as usize, 0, 0, 0);
+            }
+        }
+
         send(del, "applicationDidBecomeActive:", app as usize, 0, 0, 0);
     }
 
@@ -2692,6 +3099,9 @@ pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UIApplication",
     "UIScene",
     "UIWindowScene",
+    "UISceneSession",
+    "UISceneConfiguration",
+    "UISceneConnectionOptions",
     "UIScreen",
     "UIDevice",
     "UIView",
@@ -2750,8 +3160,29 @@ pub fn init_uikit_classes() {
         add_m(app, "setIdleTimerDisabled:", ui_app_set_idle_timer_disabled as Imp);
         add_m(app, "statusBarOrientation", ui_app_status_bar_orientation as Imp);
 
-        let _scene = register_class("UIScene", "UIResponder");
-        let _win_scene = register_class("UIWindowScene", "UIScene");
+        let scene = register_class("UIScene", "UIResponder");
+        add_m(scene, "delegate", ui_scene_delegate as Imp);
+        add_m(scene, "setDelegate:", ui_scene_set_delegate as Imp);
+        add_m(scene, "session", ui_scene_session as Imp);
+        add_m(scene, "activationState", ui_scene_activation_state as Imp);
+
+        let win_scene = register_class("UIWindowScene", "UIScene");
+        add_m(win_scene, "screen", ui_window_scene_screen as Imp);
+        add_m(win_scene, "windows", ui_window_scene_windows as Imp);
+
+        let scene_sess = register_class("UISceneSession", "NSObject");
+        add_m(scene_sess, "role", ui_scene_session_role as Imp);
+        add_m(scene_sess, "configuration", ui_scene_session_config as Imp);
+        add_m(scene_sess, "scene", ui_scene_session_scene as Imp);
+
+        let scene_cfg = register_class("UISceneConfiguration", "NSObject");
+        add_cm(scene_cfg, "configurationWithName:sessionRole:", ui_scene_config_create as Imp);
+        add_m(scene_cfg, "name", ui_scene_config_name as Imp);
+        add_m(scene_cfg, "role", ui_scene_config_role as Imp);
+        add_m(scene_cfg, "delegateClass", ui_scene_config_delegate_cls as Imp);
+        add_m(scene_cfg, "setDelegateClass:", ui_scene_config_set_delegate_cls as Imp);
+
+        let _scene_opts = register_class("UISceneConnectionOptions", "NSObject");
 
         let screen = register_class("UIScreen", "NSObject");
         add_cm(screen, "mainScreen", ui_screen_main as Imp);
@@ -2809,7 +3240,7 @@ pub fn init_uikit_classes() {
         add_m(view, "hitTest:withEvent:", ui_view_hit_test as Imp);
 
         let win = register_class("UIWindow", "UIView");
-        add_m(win, "initWithWindowScene:", ui_view_init as Imp);
+        add_m(win, "initWithWindowScene:", ui_window_init_with_scene as Imp);
         add_m(win, "rootViewController", ui_window_root_vc as Imp);
         add_m(win, "setRootViewController:", ui_window_set_root_vc as Imp);
         add_m(win, "makeKeyAndVisible", ui_window_make_key_and_visible as Imp);
@@ -2842,6 +3273,9 @@ pub fn init_uikit_classes() {
         let tab = register_class("UITabBarController", "UIViewController");
         add_m(tab, "selectedIndex", ui_tab_selected_index as Imp);
         add_m(tab, "setSelectedIndex:", ui_tab_set_selected_index as Imp);
+        add_m(tab, "viewControllers", ui_tab_view_controllers as Imp);
+        add_m(tab, "setViewControllers:", ui_tab_set_view_controllers as Imp);
+        add_m(tab, "selectedViewController", ui_tab_selected_vc as Imp);
 
         let label = register_class("UILabel", "UIView");
         add_m(label, "text", ui_label_text as Imp);
@@ -3483,5 +3917,126 @@ mod tests {
         assert_eq!(nsstring_to_string(send(alert, "title", 0, 0, 0, 0)).as_deref(), Some("Confirm"));
         assert_eq!(nsstring_to_string(send(alert, "message", 0, 0, 0, 0)).as_deref(), Some("Proceed?"));
         assert_eq!(nsstring_to_string(send(ok_act, "title", 0, 0, 0, 0)).as_deref(), Some("OK"));
+    }
+
+    #[test]
+    fn uikit_scene_delegate_lifecycle_connects_window_scene() {
+        static SCENE_CONNECTED: AtomicUsize = AtomicUsize::new(0);
+
+        extern "C-unwind" fn app_scene_cfg(_self: Id, _sel: Sel, _app: Id, sess: Id, _opts: Id) -> Id {
+            let role = send(sess, "role", 0, 0, 0, 0);
+            let cfg = send(
+                cls_by_name("UISceneConfiguration") as Id,
+                "configurationWithName:sessionRole:",
+                nsstring_from_str("Main") as usize,
+                role as usize,
+                0,
+                0,
+            );
+            let del_cls = cls_by_name("OsmundTestSceneDelegate") as Id;
+            send(cfg, "setDelegateClass:", del_cls as usize, 0, 0, 0);
+            cfg
+        }
+        extern "C-unwind" fn scene_will_connect(_self: Id, _sel: Sel, scene: Id, _sess: Id, _opts: Id) {
+            let win = send(new_instance("UIWindow"), "initWithWindowScene:", scene as usize, 0, 0, 0);
+            assert!(!win.is_null());
+            let wins = send(scene, "windows", 0, 0, 0, 0);
+            assert_eq!(send(wins, "count", 0, 0, 0, 0) as usize, 1);
+            SCENE_CONNECTED.fetch_add(1, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let sdel_cls = register_class("OsmundTestSceneDelegate", "NSObject");
+        add_m(sdel_cls, "scene:willConnectToSession:options:", scene_will_connect as Imp);
+
+        let adel_cls = register_class("OsmundTestSceneAppDelegate", "NSObject");
+        add_m(
+            adel_cls,
+            "application:configurationForConnectingSceneSession:options:",
+            app_scene_cfg as Imp,
+        );
+
+        let rc = ui_application_main(
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            nsstring_from_str("OsmundTestSceneAppDelegate"),
+        );
+        assert_eq!(rc, 0);
+        assert_eq!(SCENE_CONNECTED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn uikit_cametallayer_composites_gpu_frame_into_uiview() {
+        extern "C-unwind" fn metal_layer_class(_cls: Id, _sel: Sel) -> Id {
+            cls_by_name("CAMetalLayer") as Id
+        }
+
+        init_uikit_classes();
+        let mv_cls = register_class("OsmundTestMetalUIView", "UIView");
+        add_cm(mv_cls, "layerClass", metal_layer_class as Imp);
+
+        let mv = new_instance("OsmundTestMetalUIView");
+        set_app_msg_fp_and_rect([8.0, 8.0, 32.0, 32.0], [8.0, 8.0, 32.0, 32.0]);
+        send(mv, "initWithFrame:", 0, 0, 0, 0);
+        let layer = send(mv, "layer", 0, 0, 0, 0);
+        assert!(!layer.is_null());
+        assert!(is_kind_of(layer, "CAMetalLayer"));
+
+        // Publish a solid cyan GPU frame on this CAMetalLayer and composite through render_uiview_tree
+        let mut gpu_rgba = vec![0u8; 16 * 16 * 4];
+        for px in gpu_rgba.chunks_exact_mut(4) {
+            px.copy_from_slice(&[0, 220, 255, 255]);
+        }
+        obuntu_bridge_gpu::metal::publish_presented_frame(layer as usize, 16, 16, gpu_rgba);
+
+        let mut ctx = CGContext::new(64, 64);
+        render_uiview_tree(mv as usize, &mut ctx as *mut CGContext as Id, 0.0, 0.0);
+        let px = ctx.pixels();
+        let inside = (20 * 64 + 20) * 4;
+        assert!(px[inside + 1] > 200 && px[inside + 2] > 240 && px[inside + 3] > 240);
+    }
+
+    #[test]
+    fn uikit_nav_and_tab_controllers_mount_active_views() {
+        init_uikit_classes();
+        let vc1 = new_instance("UIViewController");
+        send(vc1, "setTitle:", nsstring_from_str("Root") as usize, 0, 0, 0);
+        let vc2 = new_instance("UIViewController");
+        send(vc2, "setTitle:", nsstring_from_str("Detail") as usize, 0, 0, 0);
+
+        let nav = send(
+            new_instance("UINavigationController"),
+            "initWithRootViewController:",
+            vc1 as usize,
+            0,
+            0,
+            0,
+        );
+        let nav_view = send(nav, "view", 0, 0, 0, 0);
+        assert_eq!(send(send(vc1, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), nav_view);
+
+        send(nav, "pushViewController:animated:", vc2 as usize, 1, 0, 0);
+        assert_eq!(send(send(vc2, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), nav_view);
+        assert!(send(send(vc1, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0).is_null());
+
+        let _ = send(nav, "popViewControllerAnimated:", 1, 0, 0, 0);
+        assert_eq!(send(send(vc1, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), nav_view);
+
+        // UITabBarController switching
+        let t1 = new_instance("UIViewController");
+        let t2 = new_instance("UIViewController");
+        let arr = send(cls_by_name("NSMutableArray") as Id, "array", 0, 0, 0, 0);
+        send(arr, "addObject:", t1 as usize, 0, 0, 0);
+        send(arr, "addObject:", t2 as usize, 0, 0, 0);
+        let tab = new_instance("UITabBarController");
+        send(tab, "setViewControllers:", arr as usize, 0, 0, 0);
+        let tab_view = send(tab, "view", 0, 0, 0, 0);
+        assert_eq!(send(tab, "selectedViewController", 0, 0, 0, 0), t1);
+        assert_eq!(send(send(t1, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), tab_view);
+
+        send(tab, "setSelectedIndex:", 1, 0, 0, 0);
+        assert_eq!(send(tab, "selectedViewController", 0, 0, 0, 0), t2);
+        assert_eq!(send(send(t2, "view", 0, 0, 0, 0), "superview", 0, 0, 0, 0), tab_view);
     }
 }
