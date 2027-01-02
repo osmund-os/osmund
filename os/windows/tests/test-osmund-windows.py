@@ -29,6 +29,7 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "PRIVACY.md",
             OS_WIN_ROOT / "scripts/osmund-windows.ps1",
             OS_WIN_ROOT / "scripts/obuntu-windows.ps1",
+            OS_WIN_ROOT / "scripts/rollback-osmund-windows.ps1",
             OS_WIN_ROOT / "scripts/build-osmund-windows.sh",
             OS_WIN_ROOT / "scripts/build-obuntu-windows.sh",
             WIN_ROOT / "manifests/bloat-appx.json",
@@ -287,9 +288,16 @@ class OsmundWindowsTests(unittest.TestCase):
         for req in (
             "#ifndef MyAppName",
             "#ifndef MyInstallerPrefix",
+            "osmund-wm-win.exe",
+            "osmund-shell.exe",
+            "osmund-win-shell.exe",
             "osmund-win.exe",
             "osmund.exe",
             "obuntu-win.exe",
+            "flea-gui.exe",
+            "osmund-win-files.exe",
+            "rollback-osmund-windows.ps1",
+            "RestoreWinlogonShellSafe",
             "OSmundCredentialProvider.dll",
             r"core\brand\icons\osmund.ico",
             r"..\..\..\..\core\ui\quickshell\*",
@@ -298,6 +306,39 @@ class OsmundWindowsTests(unittest.TestCase):
             "shell restore",
         ):
             self.assertIn(req, iss, f"Inno Setup OSmund / Store hook missing: {req}")
+
+        rollback_ps1 = (OS_WIN_ROOT / "scripts/rollback-osmund-windows.ps1").read_text(encoding="utf-8")
+        for req in (
+            "Set-StrictMode -Version Latest",
+            "explorer.exe",
+            "osmund-wm-win",
+            "osmund-shell",
+            "osmund-win-shell",
+            "osmund-win-wm.exe",
+            "Winlogon",
+            "AutoRestartShell",
+            "Test-IsAdmin",
+            '-Mode',
+        ):
+            self.assertIn(req, rollback_ps1, f"rollback-osmund-windows.ps1 missing {req}")
+
+        readme = (OS_WIN_ROOT / "README.md").read_text(encoding="utf-8")
+        for req in (
+            "osmund-wm-win.exe",
+            "osmund-shell.exe",
+            "osmund-win-shell.exe",
+            "flea-gui.exe",
+            "osmund-win-files.exe",
+            "--ipc-token",
+            "osmund pqc apply|status",
+            "osmund audit --pqc",
+            "osmund audit --ce-plus",
+            "osmund privacy",
+            "flea-layout.json",
+            "Crash-to-Explorer",
+            "rollback-osmund-windows.ps1",
+        ):
+            self.assertIn(req, readme, f"os/windows/README.md missing documentation for: {req}")
 
         winget_inst = (
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.installer.yaml"

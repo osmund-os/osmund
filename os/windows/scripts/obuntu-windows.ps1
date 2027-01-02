@@ -23,17 +23,19 @@
     .\scripts\obuntu-windows.ps1 -Defaults -Profile workstation -Theme obuntu-obsidian
 
 .EXAMPLE
-    # Explorer-free shell replacement mode (boots directly into native Rust osmund-win-wm + osmund-win-shell + osmund-win-files):
-    .\scripts\obuntu-windows.ps1 -Defaults -ShellMode replace
+    # Explorer-free shell replacement mode (boots directly into Bloodlang osmund-wm-win.exe + osmund-shell.exe via osmund-win-shell.exe supervisor, plus Flea flea-gui.exe / osmund-win-files.exe):
+    .\scripts\osmund-windows.ps1 -Defaults -ShellMode replace
 
 .EXAMPLE
     # Read-only footprint & security check:
-    .\scripts\obuntu-windows.ps1 -Audit
+    .\scripts\osmund-windows.ps1 -Audit
 
 .EXAMPLE
-    # Instant rollback to stock Windows shell or full pre-change snapshot:
-    .\scripts\obuntu-windows.ps1 -RestoreShell
-    .\scripts\obuntu-windows.ps1 -Restore latest
+    # Instant UAC-safe rollback to stock Windows Explorer, legacy fallback, or pre-change snapshot:
+    .\scripts\rollback-osmund-windows.ps1
+    .\scripts\rollback-osmund-windows.ps1 -Mode legacy
+    .\scripts\osmund-windows.ps1 -RestoreShell
+    .\scripts\osmund-windows.ps1 -Restore latest
 #>
 [CmdletBinding()]
 param(
@@ -144,8 +146,10 @@ function Find-ObuntuWinRustExe {
     }
     if ($env:ProgramFiles) {
         $candidates += (Join-Path $env:ProgramFiles "OSmund\bin\osmund-win.exe")
+        $candidates += (Join-Path $env:ProgramFiles "OSmund\bin\osmund.exe")
         $candidates += (Join-Path $env:ProgramFiles "Obuntu\bin\obuntu-win.exe")
     }
+    $candidates += (Join-Path $env:LOCALAPPDATA "OSmund\bin\osmund-win.exe")
     $candidates += (Join-Path $env:LOCALAPPDATA "Obuntu\bin\osmund-win.exe")
     $candidates += (Join-Path $env:LOCALAPPDATA "Obuntu\bin\obuntu-win.exe")
     foreach ($c in $candidates) {

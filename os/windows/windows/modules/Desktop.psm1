@@ -1,6 +1,7 @@
-﻿﻿# Obuntu for Windows — Native Rust Desktop Wiring & Optional Dev Package Installer
-# Uses native Rust binaries (osmund-win-wm.exe, osmund-win-shell.exe, osmund-win-files.exe)
-# with zero third-party WebView2/Zebar/.NET desktop dependencies.
+﻿﻿# OSmund for Windows — Bloodlang-First Desktop Wiring & Optional Dev Package Installer
+# Uses Bloodlang WM/Shell (`osmund-wm-win.exe`, `osmund-shell.exe`) launched by the
+# native Rust supervisor (`osmund-win-shell.exe`), with legacy fallback (`osmund-win-wm.exe`,
+# `quickshell.exe`) and Flea (`flea-gui.exe` / `osmund-win-files.exe`).
 
 Set-StrictMode -Version Latest
 
@@ -51,12 +52,29 @@ function Install-ObuntuDesktopConfigs {
         [switch]$DryRun
     )
 
-    $binDir   = Join-Path $env:LOCALAPPDATA "Obuntu\bin"
+    $candidateDirs = @()
+    if ($env:ProgramFiles) {
+        $candidateDirs += (Join-Path $env:ProgramFiles "OSmund\bin")
+    }
+    if ($env:LOCALAPPDATA) {
+        $candidateDirs += (Join-Path $env:LOCALAPPDATA "OSmund\bin")
+        $candidateDirs += (Join-Path $env:LOCALAPPDATA "Obuntu\bin")
+    }
+    $binDir = ($candidateDirs | Where-Object { $_ -and (Test-Path (Join-Path $_ "osmund-win-shell.exe")) } | Select-Object -First 1)
+    if (-not $binDir) {
+        $binDir = Join-Path $env:LOCALAPPDATA "OSmund\bin"
+    }
     $shellExe = Join-Path $binDir "osmund-win-shell.exe"
-    $filesExe = Join-Path $binDir "osmund-win-files.exe"
+    $fleaGui  = Join-Path $binDir "flea-gui.exe"
+    $filesExe = if (Test-Path $fleaGui) { $fleaGui } else { Join-Path $binDir "osmund-win-files.exe" }
 
     if ($DryRun) {
-        Write-Host "[dry-run] Would configure native Rust Obuntu desktop ($ShellMode) using $shellExe & $filesExe" -ForegroundColor DarkGray
+        Write-Host "[dry-run] Would configure Bloodlang-first OSmund desktop ($ShellMode) using supervisor $shellExe & Flea $filesExe" -ForegroundColor DarkGray
+        return
+    }
+
+    if (-not (Test-Path $shellExe)) {
+        Write-Warning "[desktop] Supervisor binary not found at $shellExe; leaving stock Winlogon\Shell intact to avoid a broken desktop."
         return
     }
 
@@ -67,16 +85,18 @@ function Install-ObuntuDesktopConfigs {
     if ($ShellMode -eq "replace") {
         if (-not (Test-Path $winlogon)) { New-Item -Path $winlogon -Force | Out-Null }
         Set-ItemProperty -Path $winlogon -Name "Shell" -Value "`"$shellExe`" --supervisor"
-        if (-not (Test-Path $dirVerb)) { New-Item -Path $dirVerb -Force | Out-Null }
-        Set-ItemProperty -Path $dirVerb -Name "(Default)" -Value "`"$filesExe`" `"%1`""
+        if (Test-Path $filesExe) {
+            if (-not (Test-Path $dirVerb)) { New-Item -Path $dirVerb -Force | Out-Null }
+            Set-ItemProperty -Path $dirVerb -Name "(Default)" -Value "`"$filesExe`" `"%1`""
+        }
         Remove-ItemProperty -Path $runKey -Name "OSmundShell" -ErrorAction SilentlyContinue
-        Write-Host "[desktop] Configured Explorer-Free native Rust shell ($shellExe --supervisor)." -ForegroundColor Green
+        Write-Host "[desktop] Configured Explorer-Free OSmund supervisor ($shellExe --supervisor -> osmund-wm-win.exe + osmund-shell.exe)." -ForegroundColor Green
     } else {
         if (Test-Path $winlogon) {
             Remove-ItemProperty -Path $winlogon -Name "Shell" -ErrorAction SilentlyContinue
         }
         Set-ItemProperty -Path $runKey -Name "OSmundShell" -Value "`"$shellExe`" --supervisor"
-        Write-Host "[desktop] Configured Overlay native Rust shell mode." -ForegroundColor Green
+        Write-Host "[desktop] Configured Overlay OSmund supervisor mode." -ForegroundColor Green
     }
 }
 
