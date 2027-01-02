@@ -3200,7 +3200,16 @@ pub fn run_supervisor() -> Result<(), String> {
     let mut qs_child = if use_real_quickshell {
         shell_host_candidates
             .get(shell_host_idx)
-            .and_then(|exe| spawn_quickshell(exe, &qs_shell_qml))
+            .and_then(|exe| {
+                if exe
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("osmund-shell.exe"))
+                {
+                    crate::qs_pipe_bridge::ensure_started();
+                }
+                spawn_quickshell(exe, &qs_shell_qml)
+            })
     } else {
         None
     };
