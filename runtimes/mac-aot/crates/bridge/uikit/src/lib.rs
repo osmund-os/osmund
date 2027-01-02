@@ -102,6 +102,11 @@ struct UIViewState {
     collection_registered_classes: HashMap<String, usize>,
     collection_cells: Vec<(isize, isize, usize)>, // (section, item, cell_ptr)
     cell_selected: bool,
+    // UIProgressView, UIActivityIndicatorView, UISegmentedControl
+    progress: f32,
+    animating: bool,
+    segments: Vec<String>,
+    selected_segment: isize,
     // Backing NSWindow for UIWindow instances
     ns_window: usize,
     root_vc: usize,
@@ -163,6 +168,10 @@ impl Default for UIViewState {
             collection_registered_classes: HashMap::new(),
             collection_cells: Vec::new(),
             cell_selected: false,
+            progress: 0.0,
+            animating: false,
+            segments: Vec::new(),
+            selected_segment: 0,
             ns_window: 0,
             root_vc: 0,
         }
@@ -207,6 +216,9 @@ struct UIViewControllerState {
     // Navigation / tab stacks
     stack: Vec<usize>,
     selected_index: usize,
+    // UIHostingController (SwiftUI rootView)
+    hosting_root_view: usize,
+    hosting_sizing_options: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1097,6 +1109,10 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             v.slider_value,
             v.slider_min,
             v.slider_max,
+            v.progress,
+            v.animating,
+            v.segments.clone(),
+            v.selected_segment,
             v.content_offset,
             v.subviews.clone(),
         )
@@ -1118,6 +1134,10 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
         slider_value,
         slider_min,
         slider_max,
+        progress,
+        animating,
+        segments,
+        selected_segment,
         content_offset,
         subviews,
     ) = snap;
@@ -1132,6 +1152,16 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             ctx.set_rgb_fill_color(c.r as f32, c.g as f32, c.b as f32, (c.a * alpha) as f32);
             ctx.fill_rect(rect);
         }
+    } else if layer_ptr != 0 {
+        let layer_bg = send(layer_ptr as Id, "backgroundColor", 0, 0, 0, 0);
+        if !layer_bg.is_null() {
+            let cg = unsafe { &*(layer_bg as *const CGColor) };
+            if cg.a > 0.0 {
+                let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+                ctx.set_rgb_fill_color(cg.r, cg.g, cg.b, cg.a * (alpha as f32));
+                ctx.fill_rect(rect);
+            }
+        }
     }
 
     // Native Metal -> SPIR-V -> Vulkan 1.3 CAMetalLayer compositing inside UIView
@@ -1142,6 +1172,22 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
                 let gpu_img = CGImage { width: pw, height: ph, rgba };
                 ctx.draw_image(rect, &gpu_img);
             }
+        }
+        // CALayer borderWidth + borderColor rendering
+        let get_f64: extern "C-unwind" fn(Id, Sel) -> f64 =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        let bw = get_f64(layer_ptr as Id, intern_sel("borderWidth"));
+        if bw > 0.0 && bw.is_finite() {
+            let bc = send(layer_ptr as Id, "borderColor", 0, 0, 0, 0);
+            let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+            if !bc.is_null() {
+                let cg = unsafe { &*(bc as *const CGColor) };
+                ctx.set_rgb_stroke_color(cg.r, cg.g, cg.b, cg.a * (alpha as f32));
+            } else {
+                ctx.set_rgb_stroke_color(0.0, 0.0, 0.0, alpha as f32);
+            }
+            ctx.set_line_width(bw);
+            ctx.stroke_rect(rect);
         }
     }
 
@@ -1194,6 +1240,47 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
         ctx.set_rgb_stroke_color(0.45, 0.50, 0.60, alpha as f32);
         ctx.set_line_width(1.5);
         ctx.stroke_rect(rect);
+    } else if is_kind_of(obj, "UIProgressView") {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let w = frame.size.width.max(20.0);
+        let h = frame.size.height.clamp(4.0, 12.0);
+        let py = y + (frame.size.height - h) * 0.5;
+        ctx.set_rgb_fill_color(0.32, 0.34, 0.38, alpha as f32);
+        ctx.fill_rect(CGRect::new(x, py, w, h));
+        ctx.set_rgb_fill_color(0.04, 0.52, 1.0, alpha as f32);
+        ctx.fill_rect(CGRect::new(x, py, w * (progress.clamp(0.0, 1.0) as f64), h));
+    } else if is_kind_of(obj, "UIActivityIndicatorView") && animating {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let d = frame.size.width.min(frame.size.height).clamp(14.0, 36.0);
+        let cx = x + (frame.size.width - d) * 0.5;
+        let cy = y + (frame.size.height - d) * 0.5;
+        ctx.set_rgb_stroke_color(fg.r as f32, fg.g as f32, fg.b as f32, (fg.a * alpha) as f32);
+        ctx.set_line_width(2.5);
+        ctx.stroke_rect(CGRect::new(cx, cy, d, d));
+    } else if is_kind_of(obj, "UISegmentedControl") && !segments.is_empty() {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        ctx.set_rgb_fill_color(0.16, 0.18, 0.23, alpha as f32);
+        ctx.fill_rect(rect);
+        let seg_w = frame.size.width / (segments.len() as f64);
+        for (i, seg_title) in segments.iter().enumerate() {
+            let sx = x + (i as f64) * seg_w;
+            if i as isize == selected_segment {
+                ctx.set_rgb_fill_color(0.04, 0.52, 1.0, alpha as f32);
+                ctx.fill_rect(CGRect::new(sx + 2.0, y + 2.0, (seg_w - 4.0).max(2.0), (frame.size.height - 4.0).max(2.0)));
+            }
+            if !seg_title.is_empty() {
+                let baseline_y = y + ((frame.size.height + 14.0) * 0.5).min(frame.size.height - 4.0);
+                obuntu_bridge_cg::draw_text_in_context(
+                    ctx,
+                    seg_title,
+                    &font_family,
+                    14.0,
+                    [0.96, 0.97, 0.99, alpha as f32],
+                    sx + 8.0,
+                    baseline_y,
+                );
+            }
+        }
     }
 
     // Push CGContext onto the UIKit UIGraphics stack and invoke guest `drawRect:`!
@@ -2339,6 +2426,27 @@ pub fn dispatch_touch_point(window: Id, x: f64, y: f64, phase: isize) -> Id {
             }
             send(hit_view, "sendActionsForControlEvents:", 1 << 12, 0, 0, 0); // UIControlEventValueChanged
         }
+        if is_kind_of(hit_view, "UISegmentedControl") {
+            let changed = {
+                let mut st = store().lock().unwrap();
+                if let Some(v) = st.views.get_mut(&hit_ptr) {
+                    if !v.segments.is_empty() && v.frame.size.width > 0.0 {
+                        let idx = ((local_x / v.frame.size.width) * (v.segments.len() as f64))
+                            .floor()
+                            .clamp(0.0, (v.segments.len() - 1) as f64) as isize;
+                        v.selected_segment = idx;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if changed {
+                send(hit_view, "sendActionsForControlEvents:", 1 << 12, 0, 0, 0); // UIControlEventValueChanged
+            }
+        }
         if is_kind_of(hit_view, "UIControl") {
             send(hit_view, "sendActionsForControlEvents:", 1 << 6, 0, 0, 0); // UIControlEventTouchUpInside
         }
@@ -3403,6 +3511,112 @@ fn notif_addr(slot: &'static OnceLock<usize>, name: &str) -> usize {
     slot.get().unwrap() as *const usize as usize
 }
 
+// ---------------------------------------------------------------------------
+// UIHostingController, UIProgressView, UIActivityIndicatorView, UISegmentedControl
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_hosting_init_with_root(obj: Id, _sel: Sel, root_view: Id) -> Id {
+    if !obj.is_null() {
+        let mut st = store().lock().unwrap();
+        ensure_vc_state(&mut st, obj as usize).hosting_root_view = root_view as usize;
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_hosting_root_view(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.hosting_root_view as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_hosting_set_root_view(obj: Id, _sel: Sel, root_view: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_vc_state(&mut st, obj as usize).hosting_root_view = root_view as usize;
+}
+
+extern "C-unwind" fn ui_hosting_sizing_options(obj: Id, _sel: Sel) -> usize {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.hosting_sizing_options)
+        .unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_hosting_set_sizing_options(obj: Id, _sel: Sel, opts: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_vc_state(&mut st, obj as usize).hosting_sizing_options = opts;
+}
+
+extern "C-unwind" fn ui_progress_get(obj: Id, _sel: Sel) -> f32 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.progress).unwrap_or(0.0)
+}
+
+extern "C-unwind" fn ui_progress_set(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).progress = (fp[0] as f32).clamp(0.0, 1.0);
+}
+
+extern "C-unwind" fn ui_activity_start(obj: Id, _sel: Sel) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).animating = true;
+}
+
+extern "C-unwind" fn ui_activity_stop(obj: Id, _sel: Sel) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).animating = false;
+}
+
+extern "C-unwind" fn ui_activity_is_animating(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.animating).unwrap_or(false))
+}
+
+extern "C-unwind" fn ui_segmented_init_with_items(obj: Id, _sel: Sel, items: Id) -> Id {
+    if !obj.is_null() && !items.is_null() {
+        let count = send(items, "count", 0, 0, 0, 0) as usize;
+        let mut titles = Vec::with_capacity(count);
+        for i in 0..count {
+            let item = send(items, "objectAtIndex:", i, 0, 0, 0);
+            titles.push(nsstring_to_string(item).unwrap_or_default());
+        }
+        let mut st = store().lock().unwrap();
+        let v = ensure_view_state(&mut st, obj as usize);
+        v.segments = titles;
+        v.selected_segment = if v.segments.is_empty() { -1 } else { 0 };
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_segmented_count(obj: Id, _sel: Sel) -> usize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.segments.len()).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_segmented_selected(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.selected_segment).unwrap_or(-1)
+}
+
+extern "C-unwind" fn ui_segmented_set_selected(obj: Id, _sel: Sel, idx: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).selected_segment = idx;
+}
+
+extern "C-unwind" fn ui_segmented_title_at(obj: Id, _sel: Sel, idx: usize) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .and_then(|v| v.segments.get(idx).cloned())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
 /// All registered UIKit Objective-C class names.
 pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UIResponder",
@@ -3417,6 +3631,7 @@ pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UIView",
     "UIWindow",
     "UIViewController",
+    "UIHostingController",
     "UINavigationController",
     "UITabBarController",
     "UILabel",
@@ -3434,6 +3649,9 @@ pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UITextField",
     "UISwitch",
     "UISlider",
+    "UIProgressView",
+    "UIActivityIndicatorView",
+    "UISegmentedControl",
     "UIStackView",
     "UIAlertController",
     "UIAlertAction",
@@ -3577,6 +3795,13 @@ pub fn init_uikit_classes() {
         add_m(vc, "presentViewController:animated:completion:", ui_vc_present as Imp);
         add_m(vc, "dismissViewControllerAnimated:completion:", ui_vc_dismiss as Imp);
         add_m(vc, "addChildViewController:", ui_vc_add_child as Imp);
+
+        let hosting = register_class("UIHostingController", "UIViewController");
+        add_m(hosting, "initWithRootView:", ui_hosting_init_with_root as Imp);
+        add_m(hosting, "rootView", ui_hosting_root_view as Imp);
+        add_m(hosting, "setRootView:", ui_hosting_set_root_view as Imp);
+        add_m(hosting, "sizingOptions", ui_hosting_sizing_options as Imp);
+        add_m(hosting, "setSizingOptions:", ui_hosting_set_sizing_options as Imp);
 
         let nav = register_class("UINavigationController", "UIViewController");
         add_m(nav, "initWithRootViewController:", ui_nav_init_root as Imp);
@@ -3730,6 +3955,25 @@ pub fn init_uikit_classes() {
         add_m(slider, "setMinimumValue:", ui_slider_set_min_value as Imp);
         add_m(slider, "maximumValue", ui_slider_max_value as Imp);
         add_m(slider, "setMaximumValue:", ui_slider_set_max_value as Imp);
+
+        let prog = register_class("UIProgressView", "UIView");
+        add_m(prog, "progress", ui_progress_get as Imp);
+        add_m(prog, "setProgress:", ui_progress_set as Imp);
+        add_m(prog, "setProgress:animated:", ui_progress_set as Imp);
+
+        let act = register_class("UIActivityIndicatorView", "UIView");
+        add_m(act, "startAnimating", ui_activity_start as Imp);
+        add_m(act, "stopAnimating", ui_activity_stop as Imp);
+        add_m(act, "isAnimating", ui_activity_is_animating as Imp);
+        add_m(act, "color", ui_label_text_color as Imp);
+        add_m(act, "setColor:", ui_label_set_text_color as Imp);
+
+        let seg = register_class("UISegmentedControl", "UIControl");
+        add_m(seg, "initWithItems:", ui_segmented_init_with_items as Imp);
+        add_m(seg, "numberOfSegments", ui_segmented_count as Imp);
+        add_m(seg, "selectedSegmentIndex", ui_segmented_selected as Imp);
+        add_m(seg, "setSelectedSegmentIndex:", ui_segmented_set_selected as Imp);
+        add_m(seg, "titleForSegmentAtIndex:", ui_segmented_title_at as Imp);
 
         let color = register_class("UIColor", "NSObject");
         add_cm(color, "colorWithRed:green:blue:alpha:", ui_color_rgba as Imp);
@@ -4433,5 +4677,77 @@ mod tests {
         // item 0: (0, 0), item 1: (110, 0), item 2: (0, 90), item 3: (110, 90)
         let _ = dispatch_touch_point(win, 140.0, 120.0, 3);
         assert_eq!(SELECTED_ITEM.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn uikit_hosting_calayer_border_progress_activity_and_segmented_control() {
+        static SEG_EVENTS: AtomicUsize = AtomicUsize::new(0);
+        extern "C-unwind" fn on_seg(_self: Id, _sel: Sel, _sender: Id) {
+            SEG_EVENTS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let target_cls = register_class("OsmundTestSegTarget", "NSObject");
+        add_m(target_cls, "onSeg:", on_seg as Imp);
+        let target = new_instance("OsmundTestSegTarget");
+
+        // UIHostingController
+        let root_obj = new_instance("UIView");
+        let hc = send(new_instance("UIHostingController"), "initWithRootView:", root_obj as usize, 0, 0, 0);
+        assert_eq!(send(hc, "rootView", 0, 0, 0, 0), root_obj);
+
+        let win = new_instance("UIWindow");
+        set_app_msg_fp_and_rect([0.0, 0.0, 300.0, 260.0], [0.0, 0.0, 300.0, 260.0]);
+        send(win, "initWithFrame:", 0, 0, 0, 0);
+
+        // CALayer borderWidth + borderColor on UIView
+        let card = new_instance("UIView");
+        set_app_msg_fp_and_rect([10.0, 10.0, 120.0, 50.0], [10.0, 10.0, 120.0, 50.0]);
+        send(card, "initWithFrame:", 0, 0, 0, 0);
+        let layer = send(card, "layer", 0, 0, 0, 0);
+        let green = send(cls_by_name("UIColor") as Id, "greenColor", 0, 0, 0, 0);
+        let green_cg = send(green, "CGColor", 0, 0, 0, 0);
+        send(layer, "setBackgroundColor:", green_cg as usize, 0, 0, 0);
+        send(win, "addSubview:", card as usize, 0, 0, 0);
+
+        // UIProgressView + UIActivityIndicatorView + UISegmentedControl
+        let prog = new_instance("UIProgressView");
+        set_app_msg_fp_and_rect([10.0, 80.0, 200.0, 10.0], [10.0, 80.0, 200.0, 10.0]);
+        send(prog, "initWithFrame:", 0, 0, 0, 0);
+        set_app_msg_fp_and_rect([0.75, 0.0, 0.0, 0.0], [0.0; 4]);
+        send(prog, "setProgress:", 0, 0, 0, 0);
+        send(win, "addSubview:", prog as usize, 0, 0, 0);
+
+        let act = new_instance("UIActivityIndicatorView");
+        set_app_msg_fp_and_rect([220.0, 70.0, 30.0, 30.0], [220.0, 70.0, 30.0, 30.0]);
+        send(act, "initWithFrame:", 0, 0, 0, 0);
+        send(act, "startAnimating", 0, 0, 0, 0);
+        assert_eq!(send(act, "isAnimating", 0, 0, 0, 0) as usize, 1);
+        send(win, "addSubview:", act as usize, 0, 0, 0);
+
+        let items = send(cls_by_name("NSMutableArray") as Id, "array", 0, 0, 0, 0);
+        send(items, "addObject:", nsstring_from_str("One") as usize, 0, 0, 0);
+        send(items, "addObject:", nsstring_from_str("Two") as usize, 0, 0, 0);
+        send(items, "addObject:", nsstring_from_str("Three") as usize, 0, 0, 0);
+        let seg = send(new_instance("UISegmentedControl"), "initWithItems:", items as usize, 0, 0, 0);
+        set_app_msg_fp_and_rect([10.0, 120.0, 240.0, 36.0], [10.0, 120.0, 240.0, 36.0]);
+        send(seg, "setFrame:", 0, 0, 0, 0);
+        send(seg, "addTarget:action:forControlEvents:", target as usize, intern_sel("onSeg:") as usize, 1 << 12, 0);
+        send(win, "addSubview:", seg as usize, 0, 0, 0);
+
+        assert_eq!(send(seg, "numberOfSegments", 0, 0, 0, 0) as usize, 3);
+        assert_eq!(send(seg, "selectedSegmentIndex", 0, 0, 0, 0) as isize, 0);
+        // Tap 3rd segment (x = 10 + 200 = 210)
+        assert_eq!(dispatch_touch_point(win, 210.0, 138.0, 3), seg);
+        assert_eq!(send(seg, "selectedSegmentIndex", 0, 0, 0, 0) as isize, 2);
+        assert_eq!(SEG_EVENTS.load(Ordering::SeqCst), 1);
+
+        let mut ctx = CGContext::new(300, 260);
+        render_uiview_tree(win as usize, &mut ctx as *mut CGContext as Id, 0.0, 0.0);
+        let px = ctx.pixels();
+        let card_px = (30 * 300 + 50) * 4;
+        let prog_px = (85 * 300 + 50) * 4;
+        assert!(px[card_px + 1] > 180 && px[card_px + 3] > 200, "CALayer backgroundColor must paint");
+        assert!(px[prog_px + 2] > 200 && px[prog_px + 3] > 200, "UIProgressView blue bar must paint");
     }
 }
