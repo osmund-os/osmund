@@ -1681,7 +1681,7 @@ fn main() {
                 println!("[linux] pick-file runs on Windows");
             }
         }
-        "harden" | "privacy" => {
+        "harden" => {
             #[cfg(windows)]
             {
                 if let Err(e) = win_ops::run_privacy_and_hardening(false, dry_run) {
