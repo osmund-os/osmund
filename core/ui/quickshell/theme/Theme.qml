@@ -383,7 +383,8 @@ Singleton {
         titlebar_buttons: "right-icons",
         gaps_in_px: 6,
         gaps_out_px: 10,
-        border_px: 1
+        border_px: 1,
+        flea_layout: "osmund"
     })
     property var layout: t.defaultLayout
     readonly property string barPosition: String((t.layout && t.layout.bar) || "top")
@@ -394,6 +395,18 @@ Singleton {
     readonly property string titlebarButtons: String((t.layout && t.layout.titlebar_buttons) || "right-icons")
     readonly property bool isBottomTaskbar: t.barPosition === "bottom"
     readonly property bool isLeftDock: t.dockMode === "left-rail"
+    function _fleaLayoutForId(id) {
+        const s = String(id || "").trim().toLowerCase();
+        if (s === "macos" || s === "mac" || s === "apple" || s === "ios" || s === "finder") return "finder";
+        if (s === "windows-11" || s === "win11" || s === "windows" || s === "explorer") return "explorer";
+        if (s === "ubuntu" || s === "android" || s === "files") return "files";
+        if (s === "omarchy" || s === "commander") return "commander";
+        return "osmund";
+    }
+    // Active cross-platform Flea / Mobile Files layout mode: osmund | finder | explorer | files | commander.
+    readonly property string fleaLayout: t.phone
+        ? (t.phoneIos ? "finder" : t.phoneAndroid ? "files" : "osmund")
+        : String((t.layout && t.layout.flea_layout) || t._fleaLayoutForId(t.layout && t.layout.id))
 
     function _applyLayout(raw) {
         try {
