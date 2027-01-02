@@ -86,9 +86,9 @@ fn observable() -> u64 {
     })
 }
 
-extern "sysv64" fn registrar_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn registrar_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().metadata as *const c_void, state: 0 }
-}
+} }
 // ObservationRegistrar(): the type is resilient, so its result is indirect
 extern "C" fn body_init(f: &mut SwiftFrame) {
     wr64(f.indirect, types().extent.make(Arc::default()));

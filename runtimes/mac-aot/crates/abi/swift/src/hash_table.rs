@@ -41,28 +41,28 @@ impl Table {
         let is_set = value == 0;
         let ext = crate::stdlib::external_stdlib();
         let class = if is_set {
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if ext.ma_set_storage != 0 {
-                let f: extern "sysv64" fn(usize, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
+                let f: crate::swift_abi_ty!(fn(usize, *const c_void, *const c_void) -> crate::metadata::MetadataResponse )=
                     unsafe { std::mem::transmute(ext.ma_set_storage as usize) };
                 f(0, key as *const c_void, hashable as *const c_void).value
             } else {
                 collections::ma_set_storage(0, key as *const c_void).value
             }
-            #[cfg(not(target_arch = "x86_64"))]
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
             {
                 collections::ma_set_storage(0, key as *const c_void).value
             }
         } else {
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if ext.ma_dict_storage != 0 {
-                let f: extern "sysv64" fn(usize, *const c_void, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
+                let f: crate::swift_abi_ty!(fn(usize, *const c_void, *const c_void, *const c_void) -> crate::metadata::MetadataResponse )=
                     unsafe { std::mem::transmute(ext.ma_dict_storage as usize) };
                 f(0, key as *const c_void, value as *const c_void, hashable as *const c_void).value
             } else {
                 collections::ma_dict_storage(0, key as *const c_void, value as *const c_void).value
             }
-            #[cfg(not(target_arch = "x86_64"))]
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
             {
                 collections::ma_dict_storage(0, key as *const c_void, value as *const c_void).value
             }
@@ -1015,7 +1015,7 @@ pub fn register_symbols(syms: &mut std::collections::HashMap<&'static str, usize
         ("_$sSh7_nativeShyxGs10_NativeSetVyxGn_tcfC", addr!(obuntu_aot_collection_identity_arg0)),
         ("_$sSh11subtractingyShyxGABF", addr!(obuntu_aot_set_subtracting)),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         syms.insert("_$ss10_HashTableV12previousHole6beforeAB6BucketVAF_tF", addr!(obuntu_aot_hash_table_prev_hole));
         syms.insert("_$ss10_HashTableV8nextHole9atOrAfterAB6BucketVAF_tF", addr!(obuntu_aot_hash_table_next_hole));
@@ -1024,7 +1024,7 @@ pub fn register_symbols(syms: &mut std::collections::HashMap<&'static str, usize
 
 /// `_HashTable.previousHole(before: Bucket) -> Bucket`:
 /// `arg0 = before.offset`, `arg1 = self.words`, `arg2 = self.bucketMask`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_hash_table_prev_hole(f: &mut crate::swiftcc::SwiftFrame) {
     let before = f.arg(0) as usize;
     let words = f.arg(1) as *const u64;
@@ -1045,12 +1045,12 @@ extern "C" fn body_hash_table_prev_hole(f: &mut crate::swiftcc::SwiftFrame) {
     }
     f.ret1(idx as u64);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_hash_table_prev_hole, body_hash_table_prev_hole);
 
 /// `_HashTable.nextHole(atOrAfter: Bucket) -> Bucket`:
 /// `arg0 = bucket.offset`, `arg1 = self.words`, `arg2 = self.bucketMask`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_hash_table_next_hole(f: &mut crate::swiftcc::SwiftFrame) {
     let start = f.arg(0) as usize;
     let words = f.arg(1) as *const u64;
@@ -1071,7 +1071,7 @@ extern "C" fn body_hash_table_next_hole(f: &mut crate::swiftcc::SwiftFrame) {
     }
     f.ret1(idx as u64);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_hash_table_next_hole, body_hash_table_next_hole);
 
 #[cfg(test)]

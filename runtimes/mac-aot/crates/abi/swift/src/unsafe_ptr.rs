@@ -71,30 +71,30 @@ fn ptr_types() -> &'static PtrTypes {
     })
 }
 
-pub extern "sysv64" fn ma_unsafe_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unsafe_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sp_desc)
-}
+} }
 
-pub extern "sysv64" fn ma_unsafe_mut_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unsafe_mut_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().spm_desc)
-}
+} }
 
-pub extern "sysv64" fn ma_unsafe_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unsafe_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sr_desc)
-}
+} }
 
-pub extern "sysv64" fn ma_unsafe_mut_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unsafe_mut_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().srm_desc)
-}
+} }
 
-pub extern "sysv64" fn ma_unsafe_buf_iter(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unsafe_buf_iter(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sr_iter_desc)
-}
+} }
 
 // --- UnsafePointer / UnsafeMutablePointer / UnsafeRawPointer methods ---
 
@@ -464,78 +464,78 @@ extern "C" fn body_buf_wt_distance(f: &mut SwiftFrame) {
     f.ret1(b.wrapping_sub(a) as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ptr_hash_value, body_ptr_hash_value);
 crate::swift_entry!(obuntu_aot_ptr_hash_into, body_ptr_hash_into);
 crate::swift_entry!(obuntu_aot_ptr_deallocate, body_deallocate);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_deinit, body_sp_deinitialize);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_move, body_sp_move);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_init_rep, body_sp_init_repeating);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_init_from, body_sp_init_from);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_move_init_from, body_sp_move_init_from);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_raw_load, body_raw_load);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_pair, body_buf_pair);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_empty, body_buf_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_alloc, body_buf_allocate);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_init_rep, body_buf_init_repeating);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_swap_at, body_buf_swap_at);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_slice_sub, body_buf_slice_sub);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_sub_modify, body_buf_sub_modify);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_copy_contents, body_buf_copy_contents);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_eq, body_sp_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_lt, body_sp_lt);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_le, body_sp_le);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_ge, body_sp_ge);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_gt, body_sp_gt);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sw_with_bytes, body_sw_with_unsafe_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_make_iter, body_buf_wt_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_iter_next, body_buf_iter_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_start_index, body_buf_wt_start_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_end_index, body_buf_wt_end_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_count, body_buf_wt_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_is_empty, body_buf_wt_is_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_sub_read, body_buf_wt_sub_read);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_sub_set, body_buf_wt_sub_set);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_sub_modify, body_buf_wt_sub_modify);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_index_after, body_buf_wt_index_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_index_before, body_buf_wt_index_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_index_offset, body_buf_wt_index_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_buf_wt_distance, body_buf_wt_distance);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_sp_cmp(ty: u64) -> Vec<(usize, u64)> {
     use crate::swift_entry_addr as addr;
     let eq_wt = lookup_known_protocol("SQ").map(|sq| conforms(ty, sq as u64)).unwrap_or(0);
@@ -548,7 +548,7 @@ fn wt_sp_cmp(ty: u64) -> Vec<(usize, u64)> {
     ]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_buf_st(ty: u64) -> Vec<(usize, u64)> {
     use crate::swift_entry_addr as addr;
     let elem = generic_arg(ty, 0);
@@ -563,7 +563,7 @@ fn wt_buf_st(ty: u64) -> Vec<(usize, u64)> {
     ]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_buf_sl(ty: u64) -> Vec<(usize, u64)> {
     use crate::swift_entry_addr as addr;
     let int_ty = known_type("Si");
@@ -584,7 +584,7 @@ fn wt_buf_sl(ty: u64) -> Vec<(usize, u64)> {
     ]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_buf_sk_bi(ty: u64) -> Vec<(usize, u64)> {
     use crate::swift_entry_addr as addr;
     let coll_wt = conforms(ty, protocol("Sl") as u64);
@@ -594,13 +594,13 @@ fn wt_buf_sk_bi(ty: u64) -> Vec<(usize, u64)> {
     ]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_buf_sk_ra(ty: u64) -> Vec<(usize, u64)> {
     let bi_wt = conforms(ty, protocol("SK") as u64);
     vec![(slot("_$sSkSKTb"), bi_wt)]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn wt_buf_sm(ty: u64) -> Vec<(usize, u64)> {
     use crate::swift_entry_addr as addr;
     let coll_wt = conforms(ty, protocol("Sl") as u64);
@@ -611,7 +611,7 @@ fn wt_buf_sm(ty: u64) -> Vec<(usize, u64)> {
     ]
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn register_conformances(syms: &mut HashMap<&'static str, usize>) {
     use crate::swift_entry_addr as addr;
     let pt = ptr_types();
@@ -690,7 +690,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$sSrMa", ma_unsafe_mut_buf_ptr as *const () as usize),
         ("_$sSR8IteratorVMa", ma_unsafe_buf_iter as *const () as usize),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

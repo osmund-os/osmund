@@ -216,12 +216,12 @@ pub fn dispatch_types() -> &'static DispatchTypes {
 
 macro_rules! def_dispatch_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { pub fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: dispatch_types().$field.meta,
                 state: 0,
             }
-        }
+        } }
     };
 }
 
@@ -267,7 +267,7 @@ fn specific_key_descriptor() -> u64 {
     })
 }
 
-pub extern "sysv64" fn ma_specific_key(_request: usize, val_meta: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_specific_key(_request: usize, val_meta: *const c_void) -> MetadataResponse {
     if val_meta.is_null() {
         return MetadataResponse {
             value: dispatch_types().t_specific_key.meta,
@@ -275,7 +275,7 @@ pub extern "sysv64" fn ma_specific_key(_request: usize, val_meta: *const c_void)
         };
     }
     crate::gtype::access(specific_key_descriptor(), [val_meta as usize, 0, 0])
-}
+} }
 
 // --- Enum case tag constants (*FWC) ---
 
@@ -448,7 +448,7 @@ extern "C" fn body_queue_after(f: &mut SwiftFrame) {
     dispatch_after_f(deadline, queue, ctx, run_block_job);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 struct SyncClosureCtx {
     func: u64,
     context: u64,
@@ -458,7 +458,7 @@ struct SyncClosureCtx {
     err: u64,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn run_sync_closure(ctx_ptr: *mut c_void) {
     let ctx = unsafe { &mut *(ctx_ptr as *mut SyncClosureCtx) };
     let (r0, r1, err) = crate::swiftcc::call_swift_closure(ctx.func, ctx.context, ctx.indirect, 0);
@@ -467,7 +467,7 @@ extern "C" fn run_sync_closure(ctx_ptr: *mut c_void) {
     ctx.err = err;
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn run_queue_sync(f: &mut SwiftFrame, func: u64, context: u64, barrier: bool) {
     let mut ctx = SyncClosureCtx {
         func,
@@ -489,24 +489,24 @@ fn run_queue_sync(f: &mut SwiftFrame, func: u64, context: u64, barrier: bool) {
 }
 
 extern "C" fn body_queue_sync(f: &mut SwiftFrame) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     run_queue_sync(f, f.arg(0), f.arg(1), false);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = f;
 }
 
 extern "C" fn body_queue_sync_flags(f: &mut SwiftFrame) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let barrier = (rd64(f.arg(0)) & ITEM_BARRIER) != 0;
         run_queue_sync(f, f.arg(1), f.arg(2), barrier);
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = f;
 }
 
 extern "C" fn body_concurrent_perform(f: &mut SwiftFrame) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         extern "C" fn each(closure: *mut c_void, i: usize) {
             let [func, context] = unsafe { *(closure as *const [u64; 2]) };
@@ -515,7 +515,7 @@ extern "C" fn body_concurrent_perform(f: &mut SwiftFrame) {
         let closure = [f.arg(1), f.arg(2)];
         queues::dispatch_apply_f((f.arg(0) as isize).max(0) as usize, std::ptr::null_mut(), closure.as_ptr() as *mut c_void, each);
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = f;
 }
 
@@ -959,141 +959,141 @@ extern "C" fn body_sched_time_init(f: &mut SwiftFrame) {
 
 // --- x86_64 `swiftcc` Assembly Entries ---
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_bg, body_qos_preset::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_util, body_qos_preset::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_def, body_qos_preset::<2>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_ui_init, body_qos_preset::<3>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_ui_inter, body_qos_preset::<4>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqos_unspec, body_qos_preset::<5>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwif_barrier, body_option::<ITEM_BARRIER>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwif_inherit, body_option::<ITEM_INHERIT_QOS>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dqa_concurrent, body_option::<ATTR_CONCURRENT>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dfs_delete, body_option::<0x1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dfs_write, body_option::<0x2>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dfs_rename, body_option::<0x20>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dmp_normal, body_option::<0x1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dmp_warning, body_option::<0x2>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dmp_critical, body_option::<0x4>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dmp_all, body_option::<0x7>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dopt_raw, body_option_raw_value);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dopt_init_raw, body_option_init_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_now, body_time_now);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_future, body_time_distant_future);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_init_uptime, body_time_init_uptime);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_uptime, body_time_uptime);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwall_now, body_walltime_now);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwall_ts, body_walltime_timespec);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_plus_int, body_time_plus_interval);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtime_plus_dbl, body_time_plus_double);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dtimeout_eq, body_timeout_result_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_main, body_queue_main);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_global, body_queue_global);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_init, body_queue_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_async, body_queue_async);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_after, body_queue_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_sync, body_queue_sync);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_sync_flags, body_queue_sync_flags);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_cperform, body_concurrent_perform);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dprecond, body_precondition);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_serial_exec, body_serial_executor);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dspec_init, body_specific_key_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_set_spec, body_set_specific);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_get_spec, body_get_specific);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_get_spec_inst, body_queue_get_specific);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_init_qos, body_work_item_init_qos);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_init, body_work_item_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_cancel, body_work_item_cancel);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_is_cancelled, body_work_item_is_cancelled);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_perform, body_work_item_perform);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_wait, body_work_item_wait);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dwi_wait_to, body_work_item_wait_timeout);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_async_item, body_queue_async_item);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dq_after_item, body_queue_after_item);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dg_wait, body_group_wait_forever);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dg_wait_to, body_group_wait_timeout);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dg_notify, body_group_notify);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_wait, body_sema_wait_forever);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_wait_to, body_sema_wait_timeout);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_signal, body_sema_signal);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_timer, body_make_timer_source);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_vnode, body_make_vnode_source);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_ev, body_source_set_event_handler);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_on_cancel, body_source_set_cancel_handler);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_resume, body_source_resume);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_suspend, body_source_suspend);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_cancel, body_source_cancel);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_sched_int, body_timer_schedule_interval);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_sched_dbl, body_timer_schedule_double);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ddata_empty, body_data_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ddata_count, body_data_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsched_time, body_sched_time_init);
 
 
@@ -1178,7 +1178,7 @@ pub fn register_dispatch_overlay_symbols(syms: &mut HashMap<&'static str, usize>
 
     // Protocol conformance descriptors (*Mc)
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let funcs: &[(&'static str, usize)] = &[
         // DispatchQoS presets
         ("_$s8Dispatch0A3QoSV10backgroundACvgZ", crate::swift_entry_addr!(obuntu_aot_dqos_bg)),
@@ -1268,7 +1268,7 @@ pub fn register_dispatch_overlay_symbols(syms: &mut HashMap<&'static str, usize>
         ("_$sSo17OS_dispatch_queueC8DispatchE17SchedulerTimeTypeVyAeC0dF0VcfC", crate::swift_entry_addr!(obuntu_aot_dsched_time)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let funcs: &[(&'static str, usize)] = &[];
 
     for &(k, v) in funcs {
@@ -1276,7 +1276,7 @@ pub fn register_dispatch_overlay_symbols(syms: &mut HashMap<&'static str, usize>
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_dsrc_vnode_data(f: &mut SwiftFrame) {
     let data = if f.self_ >= 0x1000 {
         sync::dispatch_source_get_data(f.self_ as *mut c_void) as u64
@@ -1285,7 +1285,7 @@ extern "C" fn body_dsrc_vnode_data(f: &mut SwiftFrame) {
     };
     f.ret1(data);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dsrc_vnode_data, body_dsrc_vnode_data);
 
 #[cfg(test)]

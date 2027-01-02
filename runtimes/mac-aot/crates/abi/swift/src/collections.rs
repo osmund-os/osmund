@@ -328,7 +328,7 @@ pub fn collection_types() -> &'static CollectionTypes {
     })
 }
 
-pub extern "sysv64" fn ma_contiguous_array_storage(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_contiguous_array_storage(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_contiguous_array_storage.meta,
@@ -341,14 +341,14 @@ pub extern "sysv64" fn ma_contiguous_array_storage(req: usize, elem: *const c_vo
         args.as_ptr(),
         collection_types().t_contiguous_array_storage.desc as *const c_void,
     )
-}
+} }
 
-pub extern "sysv64" fn ma_contiguous_array_storage_base(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_contiguous_array_storage_base(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_contiguous_array_storage_base.meta,
         state: 0,
     }
-}
+} }
 
 extern "C" fn body_array_storage_static_element_type(f: &mut SwiftFrame) {
     let storage = f.self_;
@@ -361,7 +361,7 @@ extern "C" fn body_array_storage_static_element_type(f: &mut SwiftFrame) {
 }
 crate::swift_entry!(obuntu_aot_arr_storage_static_elem, body_array_storage_static_element_type);
 
-pub extern "sysv64" fn ma_dict_storage(
+crate::swift_abi_fn! { pub fn ma_dict_storage(
     req: usize,
     k: *const c_void,
     v: *const c_void,
@@ -378,9 +378,9 @@ pub extern "sysv64" fn ma_dict_storage(
         args.as_ptr(),
         collection_types().t_dict_storage.desc as *const c_void,
     )
-}
+} }
 
-pub extern "sysv64" fn ma_set_storage(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_set_storage(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_set_storage.meta,
@@ -393,23 +393,23 @@ pub extern "sysv64" fn ma_set_storage(req: usize, elem: *const c_void) -> Metada
         args.as_ptr(),
         collection_types().t_set_storage.desc as *const c_void,
     )
-}
+} }
 
-pub extern "sysv64" fn ma_raw_dict_storage(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_raw_dict_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_raw_dict_storage.meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_raw_set_storage(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_raw_set_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_raw_set_storage.meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_native_dict(
+crate::swift_abi_fn! { pub fn ma_native_dict(
     req: usize,
     k: *const c_void,
     v: *const c_void,
@@ -426,9 +426,9 @@ pub extern "sysv64" fn ma_native_dict(
         args.as_ptr(),
         collection_types().t_native_dict.desc as *const c_void,
     )
-}
+} }
 
-pub extern "sysv64" fn ma_native_set(req: usize, elem: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_native_set(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_native_set.meta,
@@ -441,9 +441,9 @@ pub extern "sysv64" fn ma_native_set(req: usize, elem: *const c_void) -> Metadat
         args.as_ptr(),
         collection_types().t_native_set.desc as *const c_void,
     )
-}
+} }
 
-pub extern "sysv64" fn ma_managed_buffer(
+crate::swift_abi_fn! { pub fn ma_managed_buffer(
     _req: usize,
     hdr: *const c_void,
     elem: *const c_void,
@@ -464,9 +464,9 @@ pub extern "sysv64" fn ma_managed_buffer(
         value: meta as *const c_void,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_managed_buffer_ptr(
+crate::swift_abi_fn! { pub fn ma_managed_buffer_ptr(
     req: usize,
     hdr: *const c_void,
     elem: *const c_void,
@@ -483,7 +483,7 @@ pub extern "sysv64" fn ma_managed_buffer_ptr(
         args.as_ptr(),
         collection_types().t_managed_buffer_ptr.desc as *const c_void,
     )
-}
+} }
 
 // --- Darwin x86_64 `swiftcc` Bodies ---
 
@@ -983,29 +983,29 @@ extern "C" fn body_cocoa_array_slice(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_create_new_anyobj, body_array_create_new_buf::<8>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_create_new_str, body_array_create_new_buf::<16>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_create_new_gen, body_array_create_new_buf::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_buf_consume_new, body_array_buf_consume_new);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_buf_get_slow, body_array_buf_get_slow);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_buf_type_check, body_array_buf_type_check_slow);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_buf_copy_contents, body_array_buf_copy_contents);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cocoa_arr_end, body_cocoa_array_end_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cocoa_arr_start, body_cocoa_array_start_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cocoa_arr_sub, body_cocoa_array_subscript);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cocoa_arr_copy_buf, body_cocoa_array_copy_buffer);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cocoa_arr_slice, body_cocoa_array_slice);
 
 // --- ManagedBuffer<Header, Element> & ManagedBufferPointer<Header, Element> ---
@@ -1123,7 +1123,7 @@ extern "C" fn body_managed_buffer_create(f: &mut SwiftFrame) {
             capacity: min_cap,
         },
     );
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if fn_ptr >= 0x1000 && fn_ptr < 0x0000_8000_0000_0000 {
         let hdr_ptr = (obj as usize + header_off) as u64;
         let (_r0, _r1, err) =
@@ -1622,91 +1622,91 @@ extern "C" fn body_array_append_assume_unique<const ELEM_SIZE: usize>(f: &mut Sw
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_make_unique_gen, body_array_make_unique::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_make_unique_u8, body_array_make_unique::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_make_unique_8, body_array_make_unique::<8>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_make_unique_16, body_array_make_unique::<16>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_res_uniq_gen, body_array_reserve_assuming_unique::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_res_uniq_u8, body_array_reserve_assuming_unique::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_res_uniq_8, body_array_reserve_assuming_unique::<8>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_res_uniq_16, body_array_reserve_assuming_unique::<16>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_app_uniq_gen, body_array_append_assume_unique::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_app_uniq_u8, body_array_append_assume_unique::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_app_uniq_8, body_array_append_assume_unique::<8>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_app_uniq_16, body_array_append_assume_unique::<16>);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mb_create, body_managed_buffer_create);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mb_header_addr, body_managed_buffer_header_addr);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mb_elem_addr, body_managed_buffer_elem_addr);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mb_capacity, body_managed_buffer_capacity);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mb_deinit, body_managed_buffer_deinit);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mbp_init, body_managed_buffer_ptr_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mbp_header_addr, body_managed_buffer_ptr_header_addr);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mbp_elem_addr, body_managed_buffer_ptr_elem_addr);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mbp_is_unique, body_managed_buffer_ptr_is_unique);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_append, body_array_append);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_append_contents, body_array_append_contents_of);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_alloc_buf_uninit, body_array_alloc_buf_uninit);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_alloc_uninit, body_array_alloc_uninit);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_adopt_storage, body_array_adopt_storage);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_arr_reserve_cap, body_array_reserve_capacity);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dict_storage_alloc, body_dict_storage_alloc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dict_storage_resize, body_dict_storage_resize);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dict_storage_copy, body_dict_storage_copy);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dict_storage_convert, body_dict_storage_convert);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_set_storage_alloc, body_set_storage_alloc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_set_storage_resize, body_set_storage_resize);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_set_storage_copy, body_set_storage_copy);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_set_storage_convert, body_set_storage_convert);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ndict_cap, body_native_dict_cap);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nset_cap, body_native_set_cap);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ndict_empty, body_native_dict_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ndict_from_raw, body_native_dict_from_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_native_keys, body_native_keys);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_native_values, body_native_values);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_native_dict_remove_all, body_native_remove_all::<false>);
 crate::swift_entry!(obuntu_aot_native_set_remove_all, body_native_remove_all::<true>);
 
@@ -1751,7 +1751,7 @@ pub fn register_collection_storage_symbols(syms: &mut HashMap<&'static str, usiz
         crate::swift_entry_addr!(obuntu_aot_arr_storage_static_elem),
     );
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let entries: &[(&'static str, usize)] = &[
         // _DictionaryStorage
         ("_$ss18_DictionaryStorageC8allocate8capacityAByxq_GSi_tFZ", crate::swift_entry_addr!(obuntu_aot_dict_storage_alloc)),
@@ -1836,7 +1836,7 @@ pub fn register_collection_storage_symbols(syms: &mut HashMap<&'static str, usiz
         ("_$ss20ManagedBufferPointerV17isUniqueReferenceSbyF", crate::swift_entry_addr!(obuntu_aot_mbp_is_unique)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let entries: &[(&'static str, usize)] = &[];
 
     for &(k, v) in entries {

@@ -425,7 +425,7 @@ macro_rules! swift_async_entry {
     };
 }
 
-/// Define a `swiftcc` x86_64 assembly entry `$entry` forwarding into `extern "C" fn(&mut SwiftFrame)`.
+// Define a `swiftcc` aarch64 assembly entry forwarding into `extern "C" fn(&mut SwiftFrame)`.
 #[cfg(target_arch = "aarch64")]
 std::arch::global_asm!(
     ".text",
@@ -906,6 +906,39 @@ pub fn swift_entry_body(addr: usize) -> Option<extern "C" fn(&mut SwiftFrame)> {
         fn obuntu_aot_swift_inbound();
     }
     if jmp_target != obuntu_aot_swift_inbound as *const () as usize {
+        return None;
+    }
+    Some(unsafe { std::mem::transmute::<usize, extern "C" fn(&mut SwiftFrame)>(body) })
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn swift_entry_body(addr: usize) -> Option<extern "C" fn(&mut SwiftFrame)> {
+    if addr < 0x1000 || (addr & 3) != 0 {
+        return None;
+    }
+    let words = unsafe { std::slice::from_raw_parts(addr as *const u32, 3) };
+    let (w0, w1, w2) = (words[0], words[1], words[2]);
+    // adrp x9, {f}; add x9, x9, :lo12:{f}; b obuntu_aot_swift_inbound
+    if (w0 & 0x9f00_001f) != 0x9000_0009
+        || (w1 & 0xffc0_03ff) != 0x9100_0129
+        || (w2 >> 26) != 0b000101
+    {
+        return None;
+    }
+    let immlo = (w0 >> 29) & 0x3;
+    let immhi = (w0 >> 5) & 0x7_ffff;
+    let imm21 = ((immhi << 2) | immlo) as i32;
+    let page_off = (((imm21 << 11) >> 11) as isize) * 4096;
+    let lo12 = ((w1 >> 10) & 0xfff) as usize;
+    let body = (addr & !0xfffusize).wrapping_add_signed(page_off).wrapping_add(lo12);
+
+    let imm26 = (w2 & 0x03ff_ffff) as i32;
+    let b_off = (((imm26 << 6) >> 6) as isize) * 4;
+    let b_target = (addr + 8).wrapping_add_signed(b_off);
+    extern "C" {
+        fn obuntu_aot_swift_inbound();
+    }
+    if b_target != obuntu_aot_swift_inbound as *const () as usize {
         return None;
     }
     Some(unsafe { std::mem::transmute::<usize, extern "C" fn(&mut SwiftFrame)>(body) })

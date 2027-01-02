@@ -103,12 +103,12 @@ pub fn os_types() -> &'static OSTypes {
 
 macro_rules! def_os_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { pub fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: os_types().$field.meta,
                 state: 0,
             }
-        }
+        } }
     };
 }
 
@@ -122,7 +122,7 @@ def_os_accessor!(ma_signpost_id, t_signpost_id);
 def_os_accessor!(ma_signpost_error, t_signpost_error);
 def_os_accessor!(ma_signpost_state, t_signpost_state);
 
-pub extern "sysv64" fn ma_unfair_lock(request: usize, state_meta: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_unfair_lock(request: usize, state_meta: *const c_void) -> MetadataResponse {
     if state_meta.is_null() {
         return MetadataResponse {
             value: os_types().t_unfair_lock.meta,
@@ -135,7 +135,7 @@ pub extern "sysv64" fn ma_unfair_lock(request: usize, state_meta: *const c_void)
         args.as_ptr(),
         os_types().t_unfair_lock.desc as *const c_void,
     )
-}
+} }
 
 // --- Direct Rust-callable Helpers ---
 
@@ -330,57 +330,57 @@ extern "C" fn body_log_msg_init_interp(f: &mut SwiftFrame) {
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_logger_init_default, body_logger_init_default);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_logger_init_sub_cat, body_logger_init_sub_cat);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_logger_from_log, body_logger_from_log);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_logger_object, body_logger_object);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signposter_from_logger, body_signposter_from_logger);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_id_new, body_signpost_id_new);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_id_object, body_signpost_id_object);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_id_raw, body_signpost_id_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_id_exclusive, body_signpost_id_exclusive);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_state_init, body_signpost_state_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_state_id, body_signpost_state_id);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_signpost_consume, body_signpost_consume);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_noop, body_os_log_noop);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_default, body_os_log_default);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_create_objc, body_os_log_create_objc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_const_0, body_const::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_const_1, body_const::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_const_2, body_const::<2>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_const_16, body_const::<16>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_const_17, body_const::<17>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_privacy_auto, body_const_indirect::<0>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_privacy_public, body_const_indirect::<1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_privacy_private, body_const_indirect::<2>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_interp_init, body_log_interp_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_interp_append, body_log_interp_append_literal);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_os_log_msg_init, body_log_msg_init_interp);
 
 static SIGNPOST_ERR_NO_ERROR_TAG: u32 = 0;
@@ -425,7 +425,7 @@ pub fn register_os_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
     // Misc helper
     syms.insert("_$s2os21_osLogTestHelperFlagsyyF", swift_os_log_test_helper_flags as *const () as usize);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let entries: &[(&'static str, usize)] = &[
         // os.Logger
         ("_$s2os6LoggerVACycfC", crate::swift_entry_addr!(obuntu_aot_os_logger_init_default)),
@@ -472,7 +472,7 @@ pub fn register_os_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$sSo9OS_os_logC0B0E16signpostsEnabledSbvg", crate::swift_entry_addr!(obuntu_aot_os_const_0)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let entries: &[(&'static str, usize)] = &[
         ("_$s2os6LoggerVACycfC", swift_os_logger_init_default as *const () as usize),
         ("_$s2os6LoggerV9subsystem8categoryACSS_SStcfC", swift_os_logger_init as *const () as usize),
