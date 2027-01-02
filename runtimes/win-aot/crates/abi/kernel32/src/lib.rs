@@ -24,3 +24,59 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     ws2_32::register_symbols(reg);
     bcrypt_crypt32::register_symbols(reg);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obuntu_win_runtime::WinRuntime;
+    use std::path::PathBuf;
+
+    #[test]
+    fn real_pipes_crt_pipe_and_token_information_work() {
+        let _rt = WinRuntime::init_global(PathBuf::from("/tmp/osmund-k32-test"), String::new(), Vec::new());
+
+        // 1. kernel32!CreatePipe -> WriteFile -> ReadFile
+        let mut hr: usize = 0;
+        let mut hw: usize = 0;
+        assert_eq!(kernel32_ext::CreatePipe(&mut hr, &mut hw, 0, 4096), 1);
+        let msg = b"OSmund-Pipe-OK";
+        let mut written = 0u32;
+        assert_eq!(
+            kernel32_impl::WriteFile(hw, msg.as_ptr(), msg.len() as u32, &mut written, std::ptr::null_mut()),
+            1
+        );
+        assert_eq!(written as usize, msg.len());
+        let mut buf = [0u8; 32];
+        let mut read_n = 0u32;
+        assert_eq!(
+            kernel32_impl::ReadFile(hr, buf.as_mut_ptr(), buf.len() as u32, &mut read_n, std::ptr::null_mut()),
+            1
+        );
+        assert_eq!(&buf[..read_n as usize], msg);
+        kernel32_impl::CloseHandle(hw);
+        kernel32_impl::CloseHandle(hr);
+
+        // 2. msvcrt!_pipe -> _write -> _read
+        let mut pfds = [-1i32; 2];
+        assert_eq!(crt::crt_pipe(pfds.as_mut_ptr(), 4096, 0), 0);
+        assert!(pfds[0] >= 3 && pfds[1] >= 3);
+        let payload = b"CRT-PIPE";
+        assert_eq!(crt::crt_write_fd(pfds[1], payload.as_ptr(), payload.len() as u32), payload.len() as i32);
+        let mut rbuf = [0u8; 16];
+        assert_eq!(crt::crt_read_fd(pfds[0], rbuf.as_mut_ptr(), rbuf.len() as u32), payload.len() as i32);
+        assert_eq!(&rbuf[..payload.len()], payload);
+        assert_eq!(crt::crt_close_fd(pfds[1]), 0);
+        assert_eq!(crt::crt_close_fd(pfds[0]), 0);
+
+        // 3. advapi32!GetTokenInformation(TokenUser) + DuplicateToken + GetProcessId
+        let mut need = 0u32;
+        assert_eq!(advapi32::GetTokenInformation(0x7001, 1, std::ptr::null_mut(), 0, &mut need), 0);
+        assert!(need >= 44);
+        let mut tok_buf = vec![0u8; need as usize];
+        assert_eq!(advapi32::GetTokenInformation(0x7001, 1, tok_buf.as_mut_ptr(), need, &mut need), 1);
+        let mut dup = 0usize;
+        assert_eq!(advapi32::DuplicateToken(0x7001, 2, &mut dup), 1);
+        assert_ne!(dup, 0);
+        assert_ne!(kernel32_ext::GetProcessId(usize::MAX), 0);
+    }
+}

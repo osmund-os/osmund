@@ -342,8 +342,33 @@ pub mod win_security {
 
 /// Native Windows audio (`winmm.dll`) adapter matching the `host_audio` interface.
 pub mod win_audio {
+    use crate::DynLib;
     use std::collections::HashMap;
+    use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
+
+    #[repr(C)]
+    struct WaveFormatEx {
+        w_format_tag: u16,
+        n_channels: u16,
+        n_samples_per_sec: u32,
+        n_avg_bytes_per_sec: u32,
+        n_block_align: u16,
+        w_bits_per_sample: u16,
+        cb_size: u16,
+    }
+
+    #[repr(C)]
+    struct WaveHdr {
+        lp_data: *mut u8,
+        dw_buffer_length: u32,
+        dw_bytes_recorded: u32,
+        dw_user: usize,
+        dw_flags: u32,
+        dw_loops: u32,
+        lp_next: *mut c_void,
+        reserved: usize,
+    }
 
     pub struct AudioStreamState {
         pub sample_rate: u32,
@@ -351,9 +376,11 @@ pub mod win_audio {
         pub bits_per_sample: u16,
         pub running: bool,
         pub frames_submitted: u64,
+        h_wave_out: usize,
     }
 
     pub struct PipeWireBackend {
+        winmm: Option<DynLib>,
         streams: Mutex<HashMap<u32, AudioStreamState>>,
         next_id: Mutex<u32>,
     }
@@ -363,12 +390,31 @@ pub mod win_audio {
     impl PipeWireBackend {
         pub fn global() -> Option<&'static Self> {
             Some(WIN_AUDIO.get_or_init(|| Self {
+                winmm: DynLib::open(&["winmm.dll"]),
                 streams: Mutex::new(HashMap::new()),
                 next_id: Mutex::new(1),
             }))
         }
 
         pub fn create_stream(&self, sample_rate: u32, channels: u16, bits_per_sample: u16) -> u32 {
+            let mut h_out: usize = 0;
+            if let Some(ref lib) = self.winmm {
+                if let Some(sym) = lib.symbol("waveOutOpen") {
+                    type FnOpen = unsafe extern "system" fn(*mut usize, u32, *const WaveFormatEx, usize, usize, u32) -> u32;
+                    let open: FnOpen = unsafe { std::mem::transmute(sym) };
+                    let block_align = channels.saturating_mul(bits_per_sample / 8).max(1);
+                    let fmt = WaveFormatEx {
+                        w_format_tag: 1, // WAVE_FORMAT_PCM
+                        n_channels: channels,
+                        n_samples_per_sec: sample_rate,
+                        n_avg_bytes_per_sec: sample_rate.saturating_mul(block_align as u32),
+                        n_block_align: block_align,
+                        w_bits_per_sample: bits_per_sample,
+                        cb_size: 0,
+                    };
+                    let _ = unsafe { open(&mut h_out, u32::MAX /* WAVE_MAPPER */, &fmt, 0, 0, 0) };
+                }
+            }
             let mut next = self.next_id.lock().unwrap();
             let id = *next;
             *next = next.wrapping_add(1).max(1);
@@ -380,6 +426,7 @@ pub mod win_audio {
                     bits_per_sample,
                     running: false,
                     frames_submitted: 0,
+                    h_wave_out: h_out,
                 },
             );
             id
@@ -397,6 +444,36 @@ pub mod win_audio {
         pub fn submit_pcm(&self, id: u32, pcm: &[u8]) -> u64 {
             let mut g = self.streams.lock().unwrap();
             if let Some(s) = g.get_mut(&id) {
+                if s.h_wave_out != 0 && !pcm.is_empty() {
+                    if let Some(ref lib) = self.winmm {
+                        if let (Some(s_prep), Some(s_write), Some(s_unprep)) = (
+                            lib.symbol("waveOutPrepareHeader"),
+                            lib.symbol("waveOutWrite"),
+                            lib.symbol("waveOutUnprepareHeader"),
+                        ) {
+                            type FnHdr = unsafe extern "system" fn(usize, *mut WaveHdr, u32) -> u32;
+                            let prep: FnHdr = unsafe { std::mem::transmute(s_prep) };
+                            let write: FnHdr = unsafe { std::mem::transmute(s_write) };
+                            let unprep: FnHdr = unsafe { std::mem::transmute(s_unprep) };
+                            let mut copy = pcm.to_vec();
+                            let mut hdr = WaveHdr {
+                                lp_data: copy.as_mut_ptr(),
+                                dw_buffer_length: copy.len() as u32,
+                                dw_bytes_recorded: 0,
+                                dw_user: 0,
+                                dw_flags: 0,
+                                dw_loops: 0,
+                                lp_next: std::ptr::null_mut(),
+                                reserved: 0,
+                            };
+                            let sz = std::mem::size_of::<WaveHdr>() as u32;
+                            if unsafe { prep(s.h_wave_out, &mut hdr, sz) } == 0 {
+                                let _ = unsafe { write(s.h_wave_out, &mut hdr, sz) };
+                                let _ = unsafe { unprep(s.h_wave_out, &mut hdr, sz) };
+                            }
+                        }
+                    }
+                }
                 let frame_bytes = (s.channels as usize * (s.bits_per_sample as usize / 8)).max(1);
                 let frames = (pcm.len() / frame_bytes) as u64;
                 s.frames_submitted = s.frames_submitted.saturating_add(frames);
@@ -414,9 +491,10 @@ pub mod win_audio {
 
 /// Native Windows display metrics & host windowing (`user32.dll` / `gdi32.dll`) matching `host_window`.
 pub mod win_window {
+    use crate::DynLib;
     use std::collections::VecDeque;
     use std::ffi::c_void;
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
 
     #[repr(C)]
     struct WinRect {
@@ -426,10 +504,77 @@ pub mod win_window {
         bottom: i32,
     }
 
+    #[repr(C)]
+    struct WinMsg {
+        hwnd: usize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt_x: i32,
+        pt_y: i32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels: i32,
+        bi_y_pels: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn GetSystemMetrics(index: i32) -> i32;
         fn SystemParametersInfoW(action: u32, param: u32, pv: *mut c_void, winini: u32) -> i32;
+        fn CreateWindowExW(
+            ex_style: u32,
+            class_name: *const u16,
+            window_name: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: usize,
+            menu: usize,
+            instance: usize,
+            param: *mut c_void,
+        ) -> usize;
+        fn ShowWindow(hwnd: usize, cmd: i32) -> i32;
+        fn SetWindowTextW(hwnd: usize, text: *const u16) -> i32;
+        fn GetDC(hwnd: usize) -> usize;
+        fn ReleaseDC(hwnd: usize, hdc: usize) -> i32;
+        fn DestroyWindow(hwnd: usize) -> i32;
+        fn PeekMessageW(msg: *mut WinMsg, hwnd: usize, min: u32, max: u32, remove: u32) -> i32;
+        fn TranslateMessage(msg: *const WinMsg) -> i32;
+        fn DispatchMessageW(msg: *const WinMsg) -> isize;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn StretchDIBits(
+            hdc: usize,
+            x_dest: i32,
+            y_dest: i32,
+            w_dest: i32,
+            h_dest: i32,
+            x_src: i32,
+            y_src: i32,
+            w_src: i32,
+            h_src: i32,
+            bits: *const u8,
+            bmi: *const BitmapInfoHeader,
+            usage: u32,
+            rop: u32,
+        ) -> i32;
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -447,9 +592,26 @@ pub mod win_window {
         pub refresh_hz: u32,
     }
 
+    fn live_windows_dpi() -> u32 {
+        static USER32: OnceLock<Option<DynLib>> = OnceLock::new();
+        if let Some(lib) = USER32.get_or_init(|| DynLib::open(&["user32.dll"])).as_ref() {
+            if let Some(sym) = lib.symbol("GetDpiForSystem") {
+                type FnDpi = unsafe extern "system" fn() -> u32;
+                let f: FnDpi = unsafe { std::mem::transmute(sym) };
+                let dpi = unsafe { f() };
+                if dpi >= 72 && dpi <= 480 {
+                    return dpi;
+                }
+            }
+        }
+        96
+    }
+
     pub fn host_display_metrics() -> HostDisplayMetrics {
         let w = (unsafe { GetSystemMetrics(0) }).max(800) as u32;
         let h = (unsafe { GetSystemMetrics(1) }).max(600) as u32;
+        let dpi = live_windows_dpi();
+        let scale_milli = (dpi * 1000 + 48) / 96;
         let mut work = WinRect { left: 0, top: 0, right: w as i32, bottom: (h as i32) - 40 };
         unsafe {
             SystemParametersInfoW(0x0030 /* SPI_GETWORKAREA */, 0, (&mut work as *mut WinRect) as *mut c_void, 0);
@@ -457,14 +619,14 @@ pub mod win_window {
         HostDisplayMetrics {
             physical_w: w,
             physical_h: h,
-            logical_w: w,
-            logical_h: h,
+            logical_w: (w * 96 / dpi.max(72)).max(1),
+            logical_h: (h * 96 / dpi.max(72)).max(1),
             work_left: work.left,
             work_top: work.top,
             work_right: work.right,
             work_bottom: work.bottom,
-            scale_milli: 1000,
-            dpi: 96,
+            scale_milli,
+            dpi,
             refresh_hz: 60,
         }
     }
@@ -491,6 +653,8 @@ pub mod win_window {
     }
 
     pub struct NativeWaylandWindow {
+        hwnd: usize,
+        bgra_scratch: Vec<u8>,
         pub width: u32,
         pub height: u32,
         pub closed: bool,
@@ -498,10 +662,35 @@ pub mod win_window {
     }
 
     impl NativeWaylandWindow {
-        pub fn open(_title: &str, _app_id: &str, width: u32, height: u32) -> Result<Self, String> {
+        pub fn open(title: &str, _app_id: &str, width: u32, height: u32) -> Result<Self, String> {
+            let cls: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let ttl: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+            let w = width.max(1);
+            let h = height.max(1);
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    0,
+                    cls.as_ptr(),
+                    ttl.as_ptr(),
+                    0x10CF_0000, // WS_OVERLAPPEDWINDOW | WS_VISIBLE
+                    100,
+                    100,
+                    w as i32,
+                    h as i32,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            if hwnd != 0 {
+                unsafe { ShowWindow(hwnd, 5 /* SW_SHOW */) };
+            }
             Ok(Self {
-                width: width.max(1),
-                height: height.max(1),
+                hwnd,
+                bgra_scratch: Vec::new(),
+                width: w,
+                height: h,
                 closed: false,
                 events: VecDeque::new(),
             })
@@ -511,17 +700,67 @@ pub mod win_window {
             -1
         }
 
-        pub fn set_title(&mut self, _title: &str) {}
+        pub fn set_title(&mut self, title: &str) {
+            if self.hwnd != 0 {
+                let ttl: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                unsafe { SetWindowTextW(self.hwnd, ttl.as_ptr()) };
+            }
+        }
 
         pub fn present_rgba_damaged(
             &mut self,
             width: u32,
             height: u32,
-            _rgba: &[u8],
+            rgba: &[u8],
             _damage: &osmund_abi_core::damage::DamageRegion,
         ) -> Result<(), String> {
             self.width = width.max(1);
             self.height = height.max(1);
+            let need = (self.width as usize).saturating_mul(self.height as usize).saturating_mul(4);
+            if self.hwnd == 0 || rgba.len() < need {
+                return Ok(());
+            }
+            self.bgra_scratch.resize(need, 0);
+            for (src, dst) in rgba[..need].chunks_exact(4).zip(self.bgra_scratch.chunks_exact_mut(4)) {
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
+                dst[3] = src[3];
+            }
+            let bmi = BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: self.width as i32,
+                bi_height: -(self.height as i32), // top-down DIB
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0, // BI_RGB
+                bi_size_image: need as u32,
+                bi_x_pels: 0,
+                bi_y_pels: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            };
+            let hdc = unsafe { GetDC(self.hwnd) };
+            if hdc != 0 {
+                unsafe {
+                    StretchDIBits(
+                        hdc,
+                        0,
+                        0,
+                        self.width as i32,
+                        self.height as i32,
+                        0,
+                        0,
+                        self.width as i32,
+                        self.height as i32,
+                        self.bgra_scratch.as_ptr(),
+                        &bmi,
+                        0,
+                        0x00CC_0020, // SRCCOPY
+                    );
+                    ReleaseDC(self.hwnd, hdc);
+                }
+            }
             Ok(())
         }
 
@@ -530,7 +769,30 @@ pub mod win_window {
             self.present_rgba_damaged(width, height, rgba, &full)
         }
 
-        pub fn pump_events(&mut self) {}
+        pub fn pump_events(&mut self) {
+            if self.hwnd == 0 {
+                return;
+            }
+            let mut msg = WinMsg { hwnd: 0, message: 0, wparam: 0, lparam: 0, time: 0, pt_x: 0, pt_y: 0 };
+            while unsafe { PeekMessageW(&mut msg, self.hwnd, 0, 0, 1 /* PM_REMOVE */) } != 0 {
+                if msg.message == 0x0010 /* WM_CLOSE */ || msg.message == 0x0012 /* WM_QUIT */ {
+                    self.closed = true;
+                    self.events.push_back(NativeWindowEvent::Close);
+                }
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+    }
+
+    impl Drop for NativeWaylandWindow {
+        fn drop(&mut self) {
+            if self.hwnd != 0 {
+                unsafe { DestroyWindow(self.hwnd) };
+            }
+        }
     }
 
     pub struct RasterGlyph {
