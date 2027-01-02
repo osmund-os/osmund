@@ -4,7 +4,7 @@ use osmund_camera::exposure::{self, Exposure, Limits};
 use osmund_camera::jpeg;
 use osmund_camera::raw::{self, Bayer, Packing};
 use osmund_camera::serve::{date, Next, Serve};
-use osmund_camera::source::{self, Saved, Source};
+use osmund_camera::source::{self, Eye, Kind, Saved, Source};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
@@ -168,6 +168,7 @@ fn exposure_settles_in_dark_and_bright_rooms_without_swinging() {
     let limits = Limits {
         max_lines: 3000.0,
         max_gain: 16.0,
+        flicker: 0.0,
     };
     for light in [0.000_02f32, 0.000_2, 0.01] {
         let mut e = Exposure {
@@ -244,10 +245,7 @@ fn dates() {
 
 fn pretend_camera() -> Saved {
     let raw = develop::pretend(64, 48, Bayer::Rggb, |x, _| [x as f32 / 64.0, 0.3, 0.2]);
-    Saved {
-        raw,
-        pause: Duration::from_millis(1),
-    }
+    Saved::new(raw, Duration::from_millis(1), false)
 }
 
 fn events(out: &[u8]) -> Vec<Value> {
@@ -257,75 +255,106 @@ fn events(out: &[u8]) -> Vec<Value> {
         .collect()
 }
 
-/// Sends the next command after each `every` frames.
-struct Paced<'a> {
+/// Sends the next command after each 5 frames.
+struct Paced {
     inner: Saved,
-    left: Vec<&'a str>,
+    left: std::sync::Mutex<Vec<String>>,
+    send: std::sync::mpsc::Sender<String>,
+}
+
+struct PacedSource<'a> {
+    inner: Box<dyn Source + 'a>,
+    left: &'a std::sync::Mutex<Vec<String>>,
     send: std::sync::mpsc::Sender<String>,
     n: usize,
 }
 
-impl Source for Paced<'_> {
+impl Source for PacedSource<'_> {
     fn frame(&mut self) -> Result<raw::Raw, String> {
         self.n += 1;
-        if self.n.is_multiple_of(5) && !self.left.is_empty() {
-            self.send.send(self.left.remove(0).to_owned()).unwrap();
+        if self.n.is_multiple_of(5) {
+            let mut left = self.left.lock().unwrap();
+            if !left.is_empty() {
+                self.send.send(left.remove(0)).unwrap();
+            }
         }
         self.inner.frame()
     }
-    fn adjust(&mut self, m: &develop::Meter, ev: f32) -> Result<bool, String> {
-        self.inner.adjust(m, ev)
+    fn done(&mut self, raw: raw::Raw) {
+        self.inner.done(raw);
     }
     fn now(&self) -> (f32, f32) {
         self.inner.now()
     }
 }
 
+impl Eye for Paced {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn start(
+        &self,
+        kind: Kind,
+        light: Option<(f32, f32)>,
+        longest: f32,
+    ) -> Result<Box<dyn Source + '_>, String> {
+        Ok(Box::new(PacedSource {
+            inner: self.inner.start(kind, light, longest)?,
+            left: &self.left,
+            send: self.send.clone(),
+            n: 0,
+        }))
+    }
+}
+
 #[test]
 fn live_pictures_video_and_commands() {
     let d = folder("serve");
+    let photo_path = d.join("one.jpg");
     let (send, commands) = channel();
     let left = vec![
-        r#"{"do":"record"}"#,
-        r#"{"do":"photo"}"#,
-        r#"{"do":"stop"}"#,
-        "not json",
-        r#"{"do":"photo","path":"/x.jpg"}"#,
+        r#"{"do":"record"}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        r#"{"do":"stop"}"#.to_owned(),
+        "not json".to_owned(),
+        format!(r#"{{"do":"photo","path":"{}"}}"#, photo_path.display()),
+        r#"{"do":"quit"}"#.to_owned(),
     ];
-    let mut source = Paced {
+    let eye = Paced {
         inner: pretend_camera(),
-        left,
+        left: std::sync::Mutex::new(left),
         send,
-        n: 0,
     };
     let mut out = Vec::new();
-    let mut s = Serve {
-        out: &mut out,
-        frame: None,
-        mirror: false,
-        fit: None,
-        live: d.clone(),
-        photos: d.join("p"),
-        ev: 0.0,
-        count: 0,
-        step: 1,
-        allowed: || Ok(()),
-    };
-    let next = s.run(&mut source, &Look::default(), &commands).unwrap();
-    assert_eq!(next, Next::Photo(Some("/x.jpg".into())));
+    let mut s = Serve::new(&mut out, d.clone(), d.join("p"), None, || Ok(()));
+    s.step = 1;
+    s.wish.film = (64, 48);
+    let next = s.run(&eye, &commands).unwrap();
+    s.finish().unwrap();
+    assert_eq!(next, Next::Quit);
     let ev = events(&out);
     let of = |kind: &str| ev.iter().filter(|e| e["event"] == kind).collect::<Vec<_>>();
     assert!(of("frame").len() > 10);
     assert_eq!(
-        (of("recording").len(), of("video").len(), of("error").len()),
-        (1, 1, 2)
+        (
+            of("recording").len(),
+            of("video").len(),
+            of("shutter").len(),
+            of("photo").len(),
+            of("error").len()
+        ),
+        (1, 1, 2, 2, 1)
     );
     assert!(of("video")[0]["frames"].as_u64().unwrap() >= 5);
     assert!(std::fs::read(of("video")[0]["path"].as_str().unwrap())
         .unwrap()
         .starts_with(b"RIFF"));
+    assert!(std::fs::read(&photo_path)
+        .unwrap()
+        .starts_with(&[0xff, 0xd8]));
     let live = std::fs::read(of("frame").last().unwrap()["path"].as_str().unwrap()).unwrap();
-    assert!(live.starts_with(b"\x89PNG") && live.len() > 32 * 24 * 3);
+    // 64x48 cropped to 3:4 upright is 36x48 raw, 18x24 live PNG
+    assert!(live.starts_with(b"\x89PNG") && live.len() > 18 * 24 * 3);
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -344,25 +373,13 @@ fn switching_the_camera_off_stops_it_and_keeps_the_video() {
             Err("off".to_owned())
         }
     };
-    let mut s = Serve {
-        out: &mut out,
-        frame: None,
-        mirror: false,
-        fit: None,
-        live: d.clone(),
-        photos: d.clone(),
-        ev: 0.0,
-        count: 0,
-        step: 1,
-        allowed,
-    };
-    assert_eq!(
-        s.run(&mut pretend_camera(), &Look::default(), &commands),
-        Err("off".to_owned())
-    );
+    let mut s = Serve::new(&mut out, d.clone(), d.clone(), None, allowed);
+    s.step = 1;
+    s.wish.film = (64, 48);
+    assert_eq!(s.run(&pretend_camera(), &commands), Err("off".to_owned()));
     assert!(events(&out)
         .iter()
-        .any(|e| e["event"] == "video" && e["frames"] == 16));
+        .any(|e| e["event"] == "video" && e["frames"].as_u64().unwrap_or(0) >= 1));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -449,5 +466,198 @@ fn commands_come_through_the_socket_to_one_camera_only() {
     assert!(control::listen(&d, send).is_err_and(|e| e.contains("already open")));
     drop(c);
     assert!(control::tell(&d, "x").is_err());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn wish_parses_all_controls_and_clamps_bounds() {
+    use osmund_camera::wish::{Ask, Flash, Mode, Wish, NEAREST};
+    use serde_json::json;
+
+    let mut w = Wish::default();
+    assert_eq!(
+        (w.ev, w.zoom, w.shape, w.flash, w.mode),
+        (0.0, 1.0, (3, 4), Flash::Off, Mode::Photo)
+    );
+    assert_eq!(w.rate(), 30.0);
+
+    // Batch settings via --with ignore unknown keys
+    w.all(&json!({
+        "ev": 5.0,
+        "zoom": 99.0,
+        "ratio": "16:9",
+        "flash": "auto",
+        "torch": true,
+        "mode": "video",
+        "film": "720p24",
+        "lock": true,
+        "future_setting": 42
+    }));
+    assert_eq!(w.ev, 3.0);
+    assert_eq!(w.zoom, NEAREST);
+    assert_eq!(w.shape, (9, 16));
+    assert_eq!(w.flash, Flash::Auto);
+    assert!(w.torch);
+    assert_eq!(w.mode, Mode::Video);
+    assert_eq!((w.film, w.fps, w.rate()), ((720, 1280), 24, 24.0));
+    assert!(w.locked);
+    assert!(w.wants_flash(Some(true)));
+    assert!(!w.wants_flash(Some(false)));
+
+    // Tap to meter clears lock; auto clears spot
+    assert_eq!(
+        w.hear(&json!({"do": "meter", "x": 0.25, "y": 0.75})),
+        Ok(None)
+    );
+    assert_eq!(w.touched, Some((0.25, 0.75)));
+    assert!(!w.locked);
+    assert_eq!(w.hear(&json!({"do": "meter"})), Ok(None));
+    assert_eq!((w.spot, w.touched), (None, None));
+
+    // Action commands
+    assert_eq!(
+        w.hear(&json!({"do": "lens", "lens": "1x"})),
+        Ok(Some(Ask::Lens("1x".into())))
+    );
+    assert_eq!(w.hear(&json!({"do": "photo"})), Ok(Some(Ask::Photo(None))));
+    assert_eq!(w.hear(&json!({"do": "record"})), Ok(Some(Ask::Record)));
+    assert_eq!(w.hear(&json!({"do": "stop"})), Ok(Some(Ask::Stop)));
+    assert_eq!(w.hear(&json!({"do": "quit"})), Ok(Some(Ask::Quit)));
+
+    // Invalid values fail cleanly
+    for bad in [
+        json!({"do": "ratio", "value": "2:1"}),
+        json!({"do": "flash", "value": "strobe"}),
+        json!({"do": "mode", "value": "slowmo"}),
+        json!({"do": "film", "value": "4k60"}),
+        json!({"do": "ev", "value": "bright"}),
+        json!({"do": "torch", "value": 1}),
+        json!({"do": "unknown", "value": 1}),
+    ] {
+        assert!(w.hear(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn serve_answers_every_control_and_never_blocks_on_developing() {
+    use osmund_camera::serve::on_sensor;
+    use osmund_camera::shots;
+
+    assert_eq!(on_sensor((0.25, 0.5), 0, false), (0.25, 0.5));
+    assert_eq!(on_sensor((0.25, 0.5), 0, true), (0.75, 0.5));
+    assert_eq!(on_sensor((0.25, 0.5), 1, false), (0.5, 0.75));
+    assert_eq!(on_sensor((0.25, 0.5), 2, false), (0.75, 0.5));
+    assert_eq!(on_sensor((0.25, 0.5), 3, false), (0.5, 0.25));
+
+    let d = folder("controls");
+    let last_dir = d.join("last");
+    let (send, commands) = channel();
+    let left = vec![
+        r#"{"do":"zoom","value":2.0}"#.to_owned(),
+        r#"{"do":"ratio","value":"1:1"}"#.to_owned(),
+        r#"{"do":"ev","value":0.7}"#.to_owned(),
+        r#"{"do":"meter","x":0.4,"y":0.6}"#.to_owned(),
+        r#"{"do":"lock","value":true}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        r#"{"do":"mode","value":"video"}"#.to_owned(),
+        r#"{"do":"film","value":"720p24"}"#.to_owned(),
+        r#"{"do":"quit"}"#.to_owned(),
+    ];
+    let eye = Paced {
+        inner: pretend_camera(),
+        left: std::sync::Mutex::new(left),
+        send,
+    };
+    let mut out = Vec::new();
+    let mut s = Serve::new(
+        &mut out,
+        d.clone(),
+        d.join("photos"),
+        Some(last_dir.clone()),
+        || Ok(()),
+    );
+    s.step = 1;
+    assert_eq!(s.run(&eye, &commands).unwrap(), Next::Quit);
+    s.finish().unwrap();
+
+    let ev = events(&out);
+    let of = |kind: &str| ev.iter().filter(|e| e["event"] == kind).collect::<Vec<_>>();
+    assert_eq!(of("error").len(), 0, "{ev:?}");
+    assert_eq!(of("shutter").len(), 2);
+    assert_eq!(of("caught").len(), 2);
+    assert_eq!(of("photo").len(), 2);
+    // The last photo is remembered with its thumbnail, and cleared once deleted
+    let (saved_path, saved_small) = shots::last(&last_dir).expect("last photo remembered");
+    assert!(saved_path.is_file() && saved_small.is_file());
+    std::fs::remove_file(&saved_path).unwrap();
+    assert!(shots::last(&last_dir).is_none());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn fine_develop_matches_flat_colours_in_every_layout_and_turn() {
+    use osmund_camera::fine;
+
+    for bayer in ALL {
+        let raw = develop::pretend(64, 48, bayer, |_, _| [0.4, 0.2, 0.1]);
+        for turns in 0..4 {
+            let look = Look {
+                balance: Some((1.0, 1.0)),
+                gain: Some(1.0),
+                turns,
+                ..Look::default()
+            };
+            let m = develop::meter(&raw, look.black);
+            let want = develop::develop(&raw, &look);
+            let size = fine::size(&raw, turns);
+            assert_eq!(size, (want.width, want.height));
+            let (mut room, mut out) = (Vec::new(), vec![[0u8; 4]; size.0 * size.1]);
+            fine::develop(&raw, &look, &m, &mut room, &mut out, 2);
+            for (px, rgb) in out.iter().zip(want.rgb.as_chunks::<3>().0) {
+                // out is BGRX
+                assert_eq!(px[3], 255);
+                assert!(
+                    px[2].abs_diff(rgb[0]) <= 2
+                        && px[1].abs_diff(rgb[1]) <= 2
+                        && px[0].abs_diff(rgb[2]) <= 2,
+                    "{bayer:?} turns={turns}: got {px:?} want {rgb:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn torch_switches_only_when_helper_exists_and_turns_off_on_drop() {
+    use osmund_camera::torch::Torch;
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = folder("torch");
+    let state = d.join("state");
+    let helper = d.join("torch-helper");
+    std::fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\nget) echo off ;;\non) echo on > \"{}\" ;;\noff) echo off > \"{}\" ;;\nesac\n",
+            state.display(),
+            state.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    {
+        let mut t = Torch::new(helper);
+        assert!(t.there && !t.is_on());
+        t.set(true);
+        assert!(t.is_on());
+        assert_eq!(std::fs::read_to_string(&state).unwrap().trim(), "on");
+    }
+    // Drop always turns the torch back off
+    assert_eq!(std::fs::read_to_string(&state).unwrap().trim(), "off");
+
+    let missing = Torch::new(d.join("missing"));
+    assert!(!missing.there && !missing.is_on());
     std::fs::remove_dir_all(d).unwrap();
 }

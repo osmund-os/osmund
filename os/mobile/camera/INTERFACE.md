@@ -5,13 +5,15 @@
 | Run | For |
 |---|---|
 | `camera list` | Which lenses work now, whether the Camera switch is on, and why not: `{"lenses":[{"lens":"0.7x","ready":true}],"camera_allowed":true,"error":null}` |
-| `camera serve --control --lens 0.7x` | Owns the camera while the app is open. One event a line |
+| `camera serve --control --lens 0.7x [--with SETTINGS] [--timing]` | Owns the camera while the app is open. One event a line. `--with` sets any `tell` settings at start; `--timing` logs frame pacing every two seconds |
 | the same with `--live-file $XDG_RUNTIME_DIR/osmund-camera.frame` | The live picture goes into that one file: see below |
-| `camera tell photo` | A full-size JPEG. The live picture pauses for a second or two |
-| `camera tell record`, `tell stop` | Video: 1008x754, AVI with JPEG frames, no sound yet |
-| `camera tell lens 1x`, `tell ev 0.7` | Another lens; brighter or darker, -3 to 3 |
+| `camera tell photo` | A full-size JPEG, developed in the background so the live picture never waits. During video, snaps a still without stopping the recording |
+| `camera tell record`, `tell stop` | Video: 1080p or 720p at 30 or 24 fps, AVI with JPEG frames packed on worker threads, no sound yet |
+| `camera tell lens 1x`, `tell ev 0.7`, `tell zoom 2.0` | Another lens; brighter or darker (-3 to 3); digital zoom (1 to 4.3) |
+| `camera tell ratio 4:3 \| 16:9 \| 1:1`, `tell mode photo \| video`, `tell film 1080p30 \| 1080p24 \| 720p30 \| 720p24` | Photo aspect ratio, camera mode, and video size/frame rate |
+| `camera tell flash off \| on \| auto`, `tell torch on \| off`, `tell lock on \| off`, `tell meter X Y \| auto` | Flash, video light, AE/AWB lock, and tap-to-meter (0 to 1 across and down) |
 | `camera tell size 1440x1920` | The live picture in exactly this size, from the next one on. Only with `--live-file` |
-| `camera tell quit` | Ends it. A running video is saved first |
+| `camera tell quit` | Ends it. A running video is saved first, and pending photos finish developing |
 
 `tell` reaches the running camera through a socket in the user's own runtime folder: the phone's shell can't write to a
 program it has started. Without `--control`, `serve` takes the same commands as JSON lines on its input
@@ -19,12 +21,17 @@ program it has started. Without `--control`, `serve` takes the same commands as 
 
 | Event | Meaning |
 |---|---|
+| `{"event":"lenses","lenses":[...],"torch":true,"last":{...}}` | Sent first at startup: available lenses, torch availability, and last saved photo thumbnail |
 | `{"event":"ready","lens":"0.7x"}` | Pictures follow |
 | `{"event":"frame","path":...}` | A new live picture (PNG, in memory, a new name each time; the last six are kept). Not with `--live-file` |
-| `{"event":"live","path":...}` | With `--live-file`, instead of all the `frame` events: the first picture is in the file. Again after each photo or change of lens |
-| `{"event":"photo","path":...}` | Saved |
-| `{"event":"recording","path":...}` | The video really started |
-| `{"event":"video","path":...,"seconds":...,"frames":...}` | Saved |
+| `{"event":"live","path":...,"after_ms":...}` | With `--live-file`, instead of all the `frame` events: the first picture is in the file. Again after each photo or change of lens |
+| `{"event":"shutter","photo":1,...}` | Sensor caught the photo; live view resumes immediately while it develops in the background |
+| `{"event":"caught","photo":1,"small":...}` | Quick small PNG preview ready for the corner thumbnail |
+| `{"event":"photo","photo":1,"path":...,"small":...}` | Full-size JPEG saved |
+| `{"event":"recording","path":...,"width":...,"height":...}` | The video really started |
+| `{"event":"video","path":...,"seconds":...,"frames":...,"missed":...}` | Saved |
+| `{"event":"light","dark":true}` | Scene crossed the auto-flash threshold |
+| `{"event":"pace",...}` | Frame pacing summary every two seconds when `--timing` is set |
 | `{"event":"error","message":...}` | Plain words to show. With `"stopped":true` it has ended |
 
 The Camera switch is checked at the start, about every eight frames and before each photo. A video cut off by a flat
@@ -92,5 +99,5 @@ four threads.
 
 ## Not there
 
-Flash, night, portrait and sound are not in the app, because nothing behind them exists. The old helper's `qr-scan`
+Night mode, portrait and sound are not in the app, because nothing behind them exists. The old helper's `qr-scan`
 command is gone with it; nothing used it (`mobile-wifi` has its own).

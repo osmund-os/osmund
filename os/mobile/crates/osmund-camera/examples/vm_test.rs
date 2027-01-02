@@ -102,7 +102,7 @@ fn vimc() {
         let camera = Camera::open(l, f).unwrap();
         // Three times: everything must be given back each time
         for _ in 0..3 {
-            let mut live = camera.start(SIZE, None, 0.04).unwrap();
+            let mut live = camera.begin(SIZE, None, 0.04).unwrap();
             for _ in 0..4 {
                 let frame = live.frame().unwrap();
                 assert_eq!((frame.width, frame.height), SIZE);
@@ -114,15 +114,15 @@ fn vimc() {
             l.sensor
         );
 
-        let first = camera.start(SIZE, None, 0.04).unwrap();
+        let first = camera.begin(SIZE, None, 0.04).unwrap();
         let e = camera
-            .start(SIZE, None, 0.04)
+            .begin(SIZE, None, 0.04)
             .err()
             .expect("two owners of one camera");
         println!("ok: a second owner is refused: {e}");
         drop(first);
         let e = camera
-            .start((8, 8), None, 0.04)
+            .begin((8, 8), None, 0.04)
             .err()
             .expect("a size it doesn't have");
         println!("ok: a wrong size is refused: {e}");
@@ -137,7 +137,7 @@ fn vimc() {
     .unwrap();
     println!(
         "ok: a format it doesn't have is refused: {}",
-        e.start(SIZE, None, 0.04).err().expect("pRAA")
+        e.begin(SIZE, None, 0.04).err().expect("pRAA")
     );
 
     // vimc's sensors read out a fixed rate: 64-bit and 32-bit settings

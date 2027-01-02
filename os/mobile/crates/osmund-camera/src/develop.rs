@@ -70,28 +70,54 @@ fn cell(raw: &Raw, x: usize, y: usize) -> (u16, u16, u16, u16) {
     )
 }
 
-/// Looks at one 2x2 cell in every 8x8 block.
+/// Looks at one 2x2 cell in every 8x8 block. The middle counts for more than the edges.
 pub fn meter(raw: &Raw, black: u16) -> Meter {
+    meter_at(raw, black, None)
+}
+
+/// The same, for the spot someone touched: where it is across and down the sensor's picture, 0 to 1. The colours
+/// still come from the whole picture, as one thing in it is rarely grey.
+pub fn meter_at(raw: &Raw, black: u16, spot: Option<(f32, f32)>) -> Meter {
     let span = WHITE - f32::from(black);
     let level = |v: u16| (f32::from(v.saturating_sub(black)) / span).min(1.0);
     let mut hist = [0u32; 256];
-    let (mut n, mut sum, mut clipped) = (0u32, 0.0f64, 0u32);
-    let (mut sr, mut sg, mut sb) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut n, mut all, mut sum, mut clipped) = (0u32, 0f32, 0f32, 0f32);
+    let (mut sr, mut sg, mut sb) = (0f32, 0f32, 0f32);
+    let (w, h) = (raw.width as f32, raw.height as f32);
+    let near = w.min(h) * 0.12;
+    let weigh = |x: usize, y: usize| match spot {
+        Some((sx, sy)) => {
+            let (dx, dy) = ((x as f32 - sx * w) / near, (y as f32 - sy * h) / near);
+            if dx * dx + dy * dy <= 1.0 {
+                1.0
+            } else {
+                0.002
+            }
+        }
+        None => {
+            let (dx, dy) = (2.0 * x as f32 / w - 1.0, 2.0 * y as f32 / h - 1.0);
+            1.5 - 0.5 * (dx * dx + dy * dy)
+        }
+    };
     for y in (0..raw.height - 1).step_by(8) {
+        let (mut rr, mut rg, mut rb) = (0f32, 0f32, 0f32);
         for x in (0..raw.width - 1).step_by(8) {
             let (r, g1, g2, b) = cell(raw, x, y);
             let (r, g, b) = (level(r), (level(g1) + level(g2)) / 2.0, level(b));
+            let weight = weigh(x, y);
             n += 1;
-            sum += f64::from(g);
+            all += weight;
+            sum += g * weight;
             hist[(g * 255.0) as usize] += 1;
             if r.max(g).max(b) > 0.97 {
-                clipped += 1;
+                clipped += weight;
             } else if g > 0.01 && (0.2..2.2).contains(&(r / g)) && (0.2..2.2).contains(&(b / g)) {
-                sr += f64::from(r);
-                sg += f64::from(g);
-                sb += f64::from(b);
+                rr += r;
+                rg += g;
+                rb += b;
             }
         }
+        (sr, sg, sb) = (sr + rr, sg + rg, sb + rb);
     }
     let n = n.max(1);
     let mut left = n / 200;
@@ -100,20 +126,30 @@ pub fn meter(raw: &Raw, black: u16) -> Meter {
         left -= hist[top];
         top -= 1;
     }
-    let ratio = |s: f64| {
+    let ratio = |s: f32| {
         if s > 0.0 {
-            ((sg / s) as f32).clamp(0.5, 4.0)
+            (sg / s).clamp(0.5, 4.0)
         } else {
             1.0
         }
     };
+    let all = all.max(0.001);
     Meter {
-        mean: (sum / f64::from(n)) as f32,
+        mean: sum / all,
         bright: top as f32 / 255.0,
-        clipped: clipped as f32 / n as f32,
+        clipped: clipped / all,
         red_gain: ratio(sr),
         blue_gain: ratio(sb),
     }
+}
+
+/// How much brighter a frame is made than the sensor saw it. `ev` is the user's own brighter or darker. With a
+/// spot chosen, what lies outside it may turn white.
+pub fn lift(m: &Meter, ev: f32, spot: bool) -> f32 {
+    let more = 2f32.powf(ev);
+    let want = 0.18 * more / m.mean.max(0.004);
+    let room = 0.95 / m.bright.max(0.02) * more.max(1.0);
+    if spot { want } else { want.min(room) }.clamp(1.0, 6.0)
 }
 
 /// The straight-line numbers a frame is developed with.
@@ -148,11 +184,7 @@ impl Recipe {
         let (r, b) = look.balance.unwrap_or((m.red_gain, m.blue_gain));
         // Every gain at least 1, so a sample at the top of its range comes out white, not tinted
         let low = r.min(b).min(1.0);
-        let lift = look.gain.unwrap_or_else(|| {
-            let want = 0.18 / m.mean.max(0.004);
-            let room = 0.95 / m.bright.max(0.02);
-            want.min(room.max(1.0)).clamp(1.0, 6.0)
-        });
+        let lift = look.gain.unwrap_or_else(|| lift(m, 0.0, false));
         Self {
             black: f32::from(look.black),
             scale: 1.0 / (WHITE - f32::from(look.black)),
@@ -303,7 +335,12 @@ pub fn develop(raw: &Raw, look: &Look) -> Picture {
 
 /// Quick and small, for the live picture and video: one pixel for each `2 * step` square.
 pub fn develop_small(raw: &Raw, look: &Look, step: usize) -> Picture {
-    let recipe = Recipe::new(&meter(raw, look.black), look);
+    develop_metered(raw, look, &meter(raw, look.black), step)
+}
+
+/// The same, when it is known what the frame looks like.
+pub fn develop_metered(raw: &Raw, look: &Look, m: &Meter, step: usize) -> Picture {
+    let recipe = Recipe::new(m, look);
     let step = step.max(1);
     let (w, h) = (raw.width / (2 * step), raw.height / (2 * step));
     let level = |v: f32| (v - recipe.black).max(0.0) * recipe.scale;
