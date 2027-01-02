@@ -35,11 +35,12 @@ Every surface on Linux, Windows, Mobile, and Web draws from `core/themes/manifes
 
 - Build UI from `core/ui/quickshell/controls/` (`ObButton`, `ObChip`, `ObField`, `ObRow`, `ObSection`, `ObSlider`, `ObState`, `ObToggle`, `GlassRim`, `RichMessage`, `FixFlow`, `PinPad`, `DisplaySafeArea`).
 - **Consolidate duplicate phone widgets:** Where `Phone*` controls duplicate desktop `Ob*` controls (`PhoneSwitch` vs `ObToggle`, `PhoneSlider` vs `ObSlider`, `PhoneEntry` vs `ObField`, `PhoneRich` vs `RichMessage`, `PhoneRowList` vs `ObRow`), converge them into responsive shared controls driven by `Theme.phone` so visual fixes and accessibility improvements land on every OS at once.
-- **Consistent interaction grammar:**
-  - **Settings & Quick Panel / Control Centre:** Same section order, labels, toggles, sliders, and status badges on desktop and phone.
-  - **AI & "Let AI fix it":** Same consent card ("what is shared and where it goes, nothing sent before Send"), same plan-then-approve flow (`FixFlow`), same local-first privacy posture.
-  - **Files:** Same Flea engine, same search/selection/Taildrop sharing concepts.
-  - **Window & workspace grammar:** Consistent MorphGlass, tiling/snap layouts, and familiar layout presets (OSmund, Windows 11, macOS on desktop; OSmund, Android, iOS gesture styles on phone).
+- **Consistent interaction grammar & shared functionality:**
+  - **Same functionality everywhere:** Choosing a different OS or layout mode never removes features. Every OS shares the same Settings capabilities, Quick Panel / Control Centre controls, AI consent & "Let AI fix it" flow (`FixFlow`), Flea file engine, and Tailscale P2P sharing / remote dev (`osmund-headless dev`).
+  - **Layout Mode (including Flea):** Driven by `core/layouts/` and `core/crates/osmund-core/src/layout.rs` (`flea_layout` is now an active cross-platform contract, no longer a reserved no-op):
+    - **Desktop layout modes:** `osmund` (default), `macos` (Apple — top menu bar, bottom dock, left traffic-light controls, Finder-style Flea), `windows-11` (Windows — bottom centred taskbar, Start menu, right window controls, Explorer-style Flea), plus `ubuntu` and `omarchy`.
+    - **Mobile layout modes:** `osmund` (default), `ios` (Apple — bottom pill/gestures, iOS Control Centre & Files-style Flea), and `android` (Android — 3-button or gesture nav, Android shade & Files-style Flea).
+    - **Flea (`osmund-os/flea` & Mobile Files):** Honours the active layout mode (`flea_layout`) across desktop and mobile — adapting toolbar, sidebar, breadcrumb/column view, window controls, and touch chrome for OSmund, Apple (Finder / iOS Files), Windows (Explorer), and Android while keeping the exact same Flea backend and full feature set.
 
 ---
 
