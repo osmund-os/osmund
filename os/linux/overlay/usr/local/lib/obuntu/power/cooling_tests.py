@@ -408,6 +408,41 @@ class Daemon(unittest.TestCase):
             c._write = real_write
             f.close()
 
+    def test_recovers_stuck_no_turbo_and_low_rapl_when_cool_on_ac(self):
+        f = Fake()
+        w(f.root, c.POWER_SUPPLY + "/AC/type", "Mains")
+        w(f.root, c.POWER_SUPPLY + "/AC/online", "1")
+        w(f.root, c.THERMAL + "/thermal_zone0/type", "x86_pkg_temp")
+        w(f.root, c.THERMAL + "/thermal_zone0/temp", "59000")
+        w(f.root, c.INTEL_NO_TURBO, "1")
+        w(f.root, c.INTEL_MAX_PERF, "100")
+        w(f.root, c.RAPL_DOMAINS[0] + "/constraint_0_max_power_uw", "55000000")
+        w(f.root, c.RAPL_DOMAINS[0] + "/constraint_0_power_limit_uw", "20000000")
+        w(f.root, c.RAPL_DOMAINS[0] + "/constraint_1_power_limit_uw", "25000000")
+
+        # Quiet mode never raises turbo or RAPL
+        q_out = c.thermal_step(f.env, "quiet")
+        self.assertNotIn("turbo:on", q_out)
+        self.assertNotIn("rapl:", q_out)
+        self.assertEqual((f.root / c.INTEL_NO_TURBO.lstrip("/")).read_text().strip(), "1")
+        w(f.root, c.INTEL_MAX_PERF, "100")
+
+        # Balanced on AC at 59 C recovers turbo + PL1/PL2
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = c.thermal_step(f.env, "balanced")
+        self.assertIn("turbo:on", out)
+        self.assertIn("rapl:45W", out)
+        self.assertEqual((f.root / c.INTEL_NO_TURBO.lstrip("/")).read_text().strip(), "0")
+        self.assertEqual(int((f.root / (c.RAPL_DOMAINS[0] + "/constraint_0_power_limit_uw").lstrip("/")).read_text()), 45_100_000)
+        self.assertEqual(int((f.root / (c.RAPL_DOMAINS[0] + "/constraint_1_power_limit_uw").lstrip("/")).read_text()), 55_000_000)
+
+        # On battery, never raises
+        w(f.root, c.POWER_SUPPLY + "/AC/online", "0")
+        w(f.root, c.INTEL_NO_TURBO, "1")
+        self.assertEqual(c.thermal_step(f.env, "balanced"), "")
+        self.assertEqual((f.root / c.INTEL_NO_TURBO.lstrip("/")).read_text().strip(), "1")
+        f.close()
+
     def test_rapl_untouched_when_tcc_limit_works(self):
         f = Fake()
         tcc = self._intel(f, offset="0", crit="100000")

@@ -502,6 +502,33 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "sched" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("apply");
+            match sub {
+                "apply" => {
+                    let summary = osmund_linux::sched::apply_once(&paths.proc_dir);
+                    if as_json {
+                        println!("{}", summary.to_json());
+                    } else {
+                        println!(
+                            "osmund-sched: elevated={} demoted={} cached={}",
+                            summary.elevated, summary.demoted, summary.skipped_cached
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "daemon" => {
+                    let interval_ms = get_opt(rest, "--interval-ms")
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(2000);
+                    osmund_linux::sched::run_daemon(&paths.proc_dir, interval_ms)?;
+                    Ok(ExitCode::SUCCESS)
+                }
+                other => Err(format!(
+                    "unknown sched subcommand '{other}' (expected apply|daemon)"
+                )),
+            }
+        }
         other => Err(format!("unknown subcommand '{other}' (run with --help)")),
     };
 

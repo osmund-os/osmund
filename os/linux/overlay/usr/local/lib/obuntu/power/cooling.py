@@ -47,6 +47,8 @@ FW_ATTR_ROOT = "/sys/class/firmware-attributes"
 THERMAL = "/sys/class/thermal"
 HWMON = "/sys/class/hwmon"
 INTEL_MAX_PERF = "/sys/devices/system/cpu/intel_pstate/max_perf_pct"
+INTEL_NO_TURBO = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+POWER_SUPPLY = "/sys/class/power_supply"
 PCI = "/sys/bus/pci/devices"
 RAPL_DOMAINS = (
     "/sys/class/powercap/intel-rapl:0",
@@ -445,14 +447,76 @@ def keep_limit(env: Env) -> bool:
     return keep_rapl_limit(env)
 
 
+def on_ac(env: Env) -> bool:
+    """True when an AC/USB mains supply is explicitly online (False on battery or unknown)."""
+    root = env.path(POWER_SUPPLY)
+    try:
+        supplies = sorted(root.iterdir())
+    except OSError:
+        return False
+    for ps in supplies:
+        if not ps.is_dir():
+            continue
+        if _read(ps / "type") in ("Mains", "USB", "USB_PD") and _read(ps / "online") == "1":
+            return True
+    return False
+
+
+def recover_power_headroom(env: Env, mode: str) -> str:
+    """On AC in non-quiet modes with cool CPU temps, recover stuck no_turbo=1 or depressed RAPL PL1/PL2."""
+    tgt = THERMAL_TARGETS.get(mode)
+    if not tgt or mode == "quiet" or not on_ac(env):
+        return ""
+    cpu = temps(env).get("cpu")
+    if cpu is None or cpu > tgt["cool"]:
+        return ""
+
+    actions: list[str] = []
+    no_turbo_path = env.path(INTEL_NO_TURBO)
+    if _read(no_turbo_path) == "1" and _write(no_turbo_path, "0"):
+        _log("re-enabled Intel Turbo Boost (CPU %.0f °C on AC, mode=%s)" % (cpu, mode))
+        actions.append("turbo:on")
+
+    rapl_raised = False
+    logged_w: tuple[int, int] | None = None
+    for rel in RAPL_DOMAINS:
+        dom = env.path(rel)
+        tdp = _rapl_tdp_uw(dom)
+        if tdp is None:
+            continue
+        pl1_target = int(tdp * RAPL_PL1_RATIO)
+        pl2_target = tdp
+        pl1_path = dom / "constraint_0_power_limit_uw"
+        pl2_path = dom / "constraint_1_power_limit_uw"
+        try:
+            cur_pl1 = int(_read(pl1_path))
+        except ValueError:
+            cur_pl1 = 0
+        if 0 < cur_pl1 < pl1_target and _write(pl1_path, str(pl1_target)):
+            rapl_raised = True
+            logged_w = (round(pl1_target / 1_000_000), round(pl2_target / 1_000_000))
+        try:
+            cur_pl2 = int(_read(pl2_path))
+        except ValueError:
+            cur_pl2 = 0
+        if 0 < cur_pl2 < pl2_target and _write(pl2_path, str(pl2_target)):
+            rapl_raised = True
+            logged_w = (round(pl1_target / 1_000_000), round(pl2_target / 1_000_000))
+    if rapl_raised and logged_w:
+        _log("restored package power to %d W sustained / %d W burst (CPU %.0f °C on AC)" % (logged_w[0], logged_w[1], cpu))
+        actions.append(f"rapl:{logged_w[0]}W")
+    return ",".join(actions)
+
+
 def thermal_step(env: Env, mode: str, raise_ok: bool = True) -> str:
     """Step intel_pstate max_perf_pct down when CPU exceeds the mode's hot threshold, recover when cool."""
     tgt = THERMAL_TARGETS.get(mode)
     if not tgt:
         return ""
+    recovered = recover_power_headroom(env, mode) if raise_ok else ""
     cur = cpu_perf_pct(env)
     if cur is None:
-        return ""
+        return recovered
     cap, floor = tgt["cap"], tgt["floor"]
     new = cur
     if cur > cap:
@@ -468,7 +532,7 @@ def thermal_step(env: Env, mode: str, raise_ok: bool = True) -> str:
                 new = min(cap, cur + 5)
     if new != cur and _write(env.path(INTEL_MAX_PERF), str(new)):
         return f"perf:{new}"
-    return ""
+    return recovered
 
 
 # ---------------------------------------------------------------- status

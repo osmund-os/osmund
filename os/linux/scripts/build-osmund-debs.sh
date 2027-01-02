@@ -516,7 +516,7 @@ if [ "$1" = "configure" ]; then
   if [ -z "$(ls -A /var/lib/iscsi/nodes 2>/dev/null)" ] && [ -z "$(ls -A /sys/class/iscsi_session 2>/dev/null)" ]; then
     systemctl disable open-iscsi.service >/dev/null 2>&1 || true
   fi
-""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer", "obuntu-iscsi.path") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "osmund-sched.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer", "obuntu-iscsi.path") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl start obuntu-iscsi.path 2>/dev/null || true
     if systemctl is-active --quiet power-profiles-daemon.service && [ "$(tr '\\0' ' ' < "/proc/$(systemctl show -p MainPID --value power-profiles-daemon.service)/cmdline" 2>/dev/null)" = "/usr/libexec/power-profiles-daemon " ]; then
       systemctl daemon-reload 2>/dev/null || true
