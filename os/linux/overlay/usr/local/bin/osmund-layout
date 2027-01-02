@@ -37,7 +37,7 @@ VALID_DOCK = ("bottom-pill", "left-rail", "hidden")
 VALID_LAUNCHER = ("spotlight", "start-menu-center", "start-menu-left")
 VALID_WINDOW_LAYOUT = ("freedom", "morphglass", "tiling", "dwindle", "master")
 VALID_TITLEBAR_BUTTONS = ("none", "right-icons", "left-dots")
-VALID_FLEA_LAYOUT = ("flea", "explorer", "commander")
+VALID_FLEA_LAYOUT = ("osmund", "flea", "finder", "explorer", "files", "commander")
 
 BUILTIN_ORDER = ("osmund", "windows-11", "omarchy", "ubuntu", "macos")
 LAYOUT_DEB_PACKAGES = {

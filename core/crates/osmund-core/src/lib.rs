@@ -41,10 +41,10 @@ pub use glass::{
 pub use json::{encode_json_string, push_json_string};
 pub use layout::{
     apply_builtin_layout, builtin_layout, builtin_layouts, install_validated_addon_layout,
-    switch_layout_package, BarPosition, DockMode, LauncherStyle, LayoutPackageManager, LayoutSpec,
-    LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode, TitlebarButtons, WindowLayoutMode,
-    BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID, LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY,
-    LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
+    switch_layout_package, BarPosition, DockMode, FleaLayoutMode, LauncherStyle,
+    LayoutPackageManager, LayoutSpec, LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode,
+    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
+    LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY, LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
 };
 pub use morphglass::{
     ClusterDivider, DividerAxis, DockEdge, FusionOutcome, MetaballBridge, MorphCluster,

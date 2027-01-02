@@ -348,9 +348,17 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
             errors.append(f"core/layouts/{lid}.json invalid window_layout: {spec.get('window_layout')!r}")
         if spec.get("titlebar_buttons") not in valid_tb:
             errors.append(f"core/layouts/{lid}.json invalid titlebar_buttons: {spec.get('titlebar_buttons')!r}")
-        if "flea_layout" in spec and spec["flea_layout"] is not None:
-            if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
-                errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
+        expected_flea = {
+            "osmund": "osmund",
+            "windows-11": "explorer",
+            "macos": "finder",
+            "omarchy": "commander",
+            "ubuntu": "files",
+        }[lid]
+        if spec.get("flea_layout") != expected_flea:
+            errors.append(
+                f"core/layouts/{lid}.json flea_layout mismatch: expected {expected_flea!r}, got {spec.get('flea_layout')!r}"
+            )
         expected_pkg = {
             "osmund": None,
             "windows-11": "osmund-layout-windows",
