@@ -42,8 +42,53 @@ ShellRoot {
         property string dateText: "OSmund • " + Qt.formatDate(new Date(), "ddd, dd MMM yyyy")
         property string wallpaperSource: ""
         property bool unlockedByAuth: false
+        property bool biometricEnrolled: false
+        property int biometricFails: 0
+        property string biometricSeen: ""
+        property string biometricState: "disabled"
+        readonly property bool biometricOptical: Quickshell.env("OSMUND_BIOMETRIC_OPTICAL") === "1"
+        readonly property bool biometricReady: biometricEnrolled && biometricFails < 5
 
         signal focusRequested()
+
+        function retryBiometric() {
+            if (!biometricReady || fingerVerify.running || unlockedByAuth) return;
+            biometricState = "scanning";
+            fingerVerify.running = true;
+        }
+
+        function fingerAnswered(code) {
+            const matched = code === 0 && biometricSeen === "verify-match";
+            const seen = biometricSeen;
+            biometricSeen = "";
+            if (unlockedByAuth || !sessionLock.locked) return;
+            if (matched) {
+                biometricState = "matched";
+                unlockedByAuth = true;
+                failedAttempts = 0;
+                biometricFails = 0;
+                statusMessage = "";
+                statusIsError = false;
+                sessionLock.locked = false;
+                Qt.quit();
+                return;
+            }
+            if (seen === "verify-no-match") {
+                biometricFails += 1;
+                statusIsError = true;
+                if (biometricFails >= 5) {
+                    biometricState = "disabled";
+                    statusMessage = "Too many fingerprint attempts — enter your password";
+                } else {
+                    biometricState = "error";
+                    statusMessage = "Finger not recognised";
+                    fingerRetry.restart();
+                }
+            } else {
+                biometricEnrolled = false;
+                biometricState = "disabled";
+            }
+        }
 
         function setPassword(text) {
             password = text;
@@ -154,8 +199,10 @@ ShellRoot {
             ctrl.pendingSecret = "";
             ctrl.checking = false;
             if (result === PamResult.Success) {
+                fingerVerify.running = false;
                 ctrl.unlockedByAuth = true;
                 ctrl.failedAttempts = 0;
+                ctrl.biometricFails = 0;
                 ctrl.statusMessage = "";
                 ctrl.statusIsError = false;
                 sessionLock.locked = false;
@@ -212,9 +259,42 @@ ShellRoot {
         }
     }
 
+    // Biometric unlock via fprintd (matches osmund-core BiometricGate: 5-fail lockout -> password required)
+    Process {
+        id: fingerList
+        command: ["fprintd-list", root.currentUser]
+        stdout: StdioCollector { id: fingerListOut }
+        onExited: (code, status) => {
+            ctrl.biometricEnrolled = code === 0 && fingerListOut.text.indexOf("#0:") >= 0;
+            if (ctrl.biometricReady) {
+                ctrl.biometricState = "scanning";
+                fingerVerify.running = true;
+            } else {
+                ctrl.biometricState = "disabled";
+            }
+        }
+    }
+    Process {
+        id: fingerVerify
+        command: ["fprintd-verify", root.currentUser]
+        stdout: SplitParser {
+            onRead: line => {
+                const m = String(line).match(/verify-[a-z-]+/);
+                if (m) ctrl.biometricSeen = m[0];
+            }
+        }
+        onExited: (code, status) => ctrl.fingerAnswered(code)
+    }
+    Timer {
+        id: fingerRetry
+        interval: 600
+        onTriggered: ctrl.retryBiometric()
+    }
+
     Component.onCompleted: {
         if (sessionLock.locked) {
             pam.start();
+            if (root.currentUser !== "") fingerList.running = true;
         }
     }
 }
