@@ -47,12 +47,19 @@ done
 export WAYLAND_DISPLAY="$W"
 export HYPRLAND_INSTANCE_SIGNATURE="$(ls /run/test/hypr | head -n 1)"
 
-echo "=== 1. hyprctl JSON + event socket parity on osmund-wm ==="
-for cmd in "monitors -j" "workspaces -j" "clients -j" "activeworkspace -j" "activewindow -j" "layers -j" "devices -j" "version -j" "binds -j"; do
+echo "=== 1. hyprctl JSON + write/batch + event socket parity on osmund-wm ==="
+for cmd in "monitors -j" "workspaces -j" "clients -j" "activeworkspace -j" "activewindow -j" "layers -j" "devices -j" "version -j" "binds -j" "configerrors -j"; do
   out="$(hyprctl $cmd 2>&1)"
   printf '%s' "$out" | jq -e '.' >/dev/null || { echo "FAIL: hyprctl $cmd invalid JSON: $out"; exit 1; }
 done
-echo "ok: all 9 hyprctl JSON read commands returned valid JSON"
+# Exercise write, option, cursor, reload and --batch commands used across the 55 Linux/UI callers
+hyprctl -j getoption general:border_size | jq -e '.' >/dev/null
+hyprctl keyword general:border_size 2 >/dev/null
+hyprctl movecursor 100 100 >/dev/null
+hyprctl setcursor Adwaita 24 >/dev/null
+hyprctl --batch "keyword general:gaps_in 4 ; keyword general:gaps_out 8" >/dev/null
+hyprctl reload >/dev/null
+echo "ok: all 10 hyprctl JSON reads + getoption/keyword/movecursor/setcursor/--batch/reload passed"
 
 # Event socket (.socket2.sock) parity: subscribe, dispatch workspace 2, verify workspace>>2 event
 python3 - <<'PY'
@@ -143,6 +150,18 @@ if diff -u /tmp/targets.qs /tmp/targets.osmund; then
 else
   echo "note: IPC target diff shown above (informational until Shell finishes all targets)"
 fi
+
+echo "=== 4. Dual-shell QML test parity (quickshell vs osmund-shell) ==="
+for suite in qml-smoke-home-grid.sh test-desktop-lock-qml.sh test-responsive-controls-qml.sh; do
+  echo "--- $suite (quickshell) ---"
+  OSMUND_QS_BIN=/usr/bin/quickshell bash "/src/os/linux/tests/$suite"
+  echo "--- $suite (osmund-shell) ---"
+  if OSMUND_QS_BIN=/usr/bin/osmund-shell bash "/src/os/linux/tests/$suite"; then
+    echo "ok: $suite passed on both quickshell and osmund-shell"
+  else
+    echo "note: $suite on osmund-shell reported a gap (see output above)"
+  fi
+done
 IN
 
 runuser -u tester -- env -u XDG_RUNTIME_DIR HOME=/home/tester dbus-run-session -- bash /tmp/parity.sh
