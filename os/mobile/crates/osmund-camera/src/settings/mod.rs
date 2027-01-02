@@ -1,5 +1,6 @@
-//! Makes the two settings files the Pixel 6 Pro's ultrawide camera needs, on the owner's computer,
-//! from the owner's own copy of the phone's factory image.
+//! Makes the settings files the Pixel 6 Pro's Sony cameras (IMX386 ultrawide, IMX663 front
+//! selfie, IMX586 4x telephoto) and DC-PHY receiver need, on the owner's computer, from the
+//! owner's own copy of the phone's factory image.
 //!
 //! The sensor and the camera receiver start only with settings that Google has not published. The
 //! phone's stock camera library builds them in small functions. This reads that library out of

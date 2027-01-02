@@ -302,7 +302,7 @@
 			cam_front_out: endpoint {
 				remote-endpoint = <&csis4_in>;
 				data-lanes = <1 2 3 4>;
-				link-frequencies = /bits/ 64 <774144000>;
+				link-frequencies = /bits/ 64 <829440000>;
 			};
 		};
 	};
@@ -394,7 +394,7 @@
 			cam_tele_out: endpoint {
 				remote-endpoint = <&csis2_in>;
 				data-lanes = <1 2 3 4>;
-				link-frequencies = /bits/ 64 <774144000>;
+				link-frequencies = /bits/ 64 <1019904000>;
 			};
 		};
 	};

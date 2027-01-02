@@ -606,6 +606,14 @@ impl Machine {
             self.v[rd] = half(lane | lane << 64);
             return Ok(());
         }
+        // movi with 32-bit lanes and a byte shift (0, 8, 16 or 24)
+        if w & 0xbff8_9c00 == 0x0f00_0400 {
+            let number = u64::from(bits(w, 16, 3) << 5 | bits(w, 5, 5));
+            let lane = number << (bits(w, 13, 2) * 8);
+            let pair = u128::from(lane | lane << 32);
+            self.v[rd] = half(pair | pair << 64);
+            return Ok(());
+        }
         let lane = bits(w, 16, 5).trailing_zeros();
         let lanes = |v: u128, size: u32, f: &dyn Fn(u64) -> u64| {
             (0..128 / size).fold(0u128, |all, i| {
@@ -718,6 +726,10 @@ mod tests {
             (m.x[12], m.x[1], m.x[8]),
             (6, 0xff_ffff_fffe, 0xff_ffff_ff00)
         );
+        // movi v11.2s, #0x1; movi v12.4s, #0xab, lsl #8
+        let m = after(&[0x0f00_042b, 0x4f05_256c], &[]).unwrap();
+        assert_eq!(m.v[11], 0x0000_0001_0000_0001);
+        assert_eq!(m.v[12], 0x0000_ab00_0000_ab00_0000_ab00_0000_ab00);
     }
 
     #[test]
