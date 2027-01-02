@@ -138,35 +138,66 @@ fn parse_package_chunks(
 
         if ctype == RES_TABLE_TYPE_TYPE && child.len() >= 20 {
             let type_id = child[8] as u32;
+            let type_flags = child[9];
+            let is_sparse = (type_flags & 0x01) != 0;
+            let is_offset16 = (type_flags & 0x02) != 0;
             let entry_count = read_u32_le(child, 12)? as usize;
             let entries_start = read_u32_le(child, 16)? as usize;
-            for entry_idx in 0..entry_count {
-                let off_pos = cheader + entry_idx * 4;
-                if off_pos + 4 > child.len() {
-                    break;
-                }
-                let rel_off = read_u32_le(child, off_pos)?;
-                if rel_off == u32::MAX {
-                    continue;
-                }
-                let epos = entries_start + rel_off as usize;
-                // ResTable_entry (8 bytes) + Res_value (8 bytes)
-                if epos + 16 > child.len() {
+            for idx in 0..entry_count {
+                let (entry_id, rel_off) = if is_sparse {
+                    let off_pos = cheader + idx * 4;
+                    if off_pos + 4 > child.len() {
+                        break;
+                    }
+                    let eid = read_u16_le(child, off_pos)? as u32;
+                    let off16 = read_u16_le(child, off_pos + 2)?;
+                    if off16 == u16::MAX {
+                        continue;
+                    }
+                    (eid, (off16 as usize) * 4)
+                } else if is_offset16 {
+                    let off_pos = cheader + idx * 2;
+                    if off_pos + 2 > child.len() {
+                        break;
+                    }
+                    let off16 = read_u16_le(child, off_pos)?;
+                    if off16 == u16::MAX {
+                        continue;
+                    }
+                    (idx as u32, (off16 as usize) * 4)
+                } else {
+                    let off_pos = cheader + idx * 4;
+                    if off_pos + 4 > child.len() {
+                        break;
+                    }
+                    let off32 = read_u32_le(child, off_pos)?;
+                    if off32 == u32::MAX {
+                        continue;
+                    }
+                    (idx as u32, off32 as usize)
+                };
+                let epos = entries_start + rel_off;
+                // Compact entry (FLAG_COMPACT = 0x08) or standard ResTable_entry (8 bytes) + Res_value (8 bytes)
+                if epos + 8 > child.len() {
                     continue;
                 }
                 let entry_size = read_u16_le(child, epos)? as usize;
                 let flags = read_u16_le(child, epos + 2)?;
-                if (flags & 0x0001) != 0 {
-                    // Complex bag entry; skip scalar decode
-                    continue;
-                }
-                let vpos = epos + entry_size;
-                if vpos + 8 > child.len() {
-                    continue;
-                }
-                let data_type = child[vpos + 3];
-                let data = read_u32_le(child, vpos + 4)?;
-                let res_id = (pkg_id << 24) | (type_id << 16) | (entry_idx as u32 & 0xFFFF);
+                let (data_type, data) = if (flags & 0x0008) != 0 {
+                    // Compact entry: flags upper byte = dataType, bytes [4..8] = data
+                    ((flags >> 8) as u8, read_u32_le(child, epos + 4)?)
+                } else {
+                    if (flags & 0x0001) != 0 {
+                        // Complex bag entry; skip scalar decode
+                        continue;
+                    }
+                    let vpos = epos + entry_size;
+                    if vpos + 8 > child.len() {
+                        continue;
+                    }
+                    (child[vpos + 3], read_u32_le(child, vpos + 4)?)
+                };
+                let res_id = (pkg_id << 24) | (type_id << 16) | (entry_id & 0xFFFF);
 
                 let val = match data_type {
                     TYPE_STRING => global_strings

@@ -4,7 +4,11 @@
 //!
 //! Zero `dyn`, zero unsafe, zero third-party crates.
 
+pub mod cache;
+
 use std::collections::BTreeMap;
+
+pub use cache::{decode_aot_cache_entry, encode_aot_cache_entry};
 
 /// Runtime value stored in a Dalvik virtual register or static field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +16,8 @@ pub enum DexValue {
     Void,
     Int(i32),
     Long(i64),
+    FloatBits(u32),
+    DoubleBits(u64),
     String(String),
     ObjectRef(u64),
     Null,
@@ -32,6 +38,30 @@ impl DexValue {
             other => Err(format!("expected Long register value, got {other:?}")),
         }
     }
+
+    pub fn as_f32(&self) -> Result<f32, String> {
+        match self {
+            DexValue::FloatBits(bits) => Ok(f32::from_bits(*bits)),
+            DexValue::Int(v) => Ok(f32::from_bits(*v as u32)),
+            other => Err(format!("expected Float register value, got {other:?}")),
+        }
+    }
+
+    pub fn as_f64(&self) -> Result<f64, String> {
+        match self {
+            DexValue::DoubleBits(bits) => Ok(f64::from_bits(*bits)),
+            DexValue::Long(v) => Ok(f64::from_bits(*v as u64)),
+            other => Err(format!("expected Double register value, got {other:?}")),
+        }
+    }
+}
+
+/// Parsed DEX field identifier (`class_descriptor`, `type_descriptor`, `name`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DexFieldId {
+    pub class_desc: String,
+    pub type_desc: String,
+    pub name: String,
 }
 
 /// Parsed DEX method identifier (`class_descriptor`, `name`, `shorty`).
@@ -76,6 +106,7 @@ pub struct DexFile {
     pub strings: Vec<String>,
     pub types: Vec<String>,
     pub protos: Vec<String>,
+    pub fields: Vec<DexFieldId>,
     pub methods: Vec<DexMethodId>,
     pub classes: Vec<DexClassDef>,
 }
@@ -106,6 +137,13 @@ pub enum AotOp {
     NegInt { dst: u8, src: u8 },
     IntToLong { dst: u8, src: u8 },
     LongToInt { dst: u8, src: u8 },
+    IntToFloat { dst: u8, src: u8 },
+    IntToDouble { dst: u8, src: u8 },
+    FloatToInt { dst: u8, src: u8 },
+    DoubleToInt { dst: u8, src: u8 },
+    CmpLong { dst: u8, lhs: u8, rhs: u8 },
+    BinOpFloat { op: IntBinOp, dst: u8, lhs: u8, rhs: u8 },
+    BinOpDouble { op: IntBinOp, dst: u8, lhs: u8, rhs: u8 },
     BinOpLong {
         op: IntBinOp,
         dst: u8,
@@ -232,6 +270,8 @@ impl DexFile {
         let type_ids_off = read_u32_le(data, 68)? as usize;
         let proto_ids_size = read_u32_le(data, 72)? as usize;
         let proto_ids_off = read_u32_le(data, 76)? as usize;
+        let field_ids_size = read_u32_le(data, 80)? as usize;
+        let field_ids_off = read_u32_le(data, 84)? as usize;
         let method_ids_size = read_u32_le(data, 88)? as usize;
         let method_ids_off = read_u32_le(data, 92)? as usize;
         let class_defs_size = read_u32_le(data, 96)? as usize;
@@ -269,6 +309,32 @@ impl DexFile {
                 .get(shorty_idx)
                 .ok_or_else(|| format!("proto_id {i} shorty index {shorty_idx} out of bounds"))?;
             protos.push(shorty.clone());
+        }
+
+        // Fields
+        let mut fields = Vec::with_capacity(field_ids_size);
+        for i in 0..field_ids_size {
+            let base = field_ids_off + i * 8;
+            let class_idx = read_u16_le(data, base)? as usize;
+            let type_idx = read_u16_le(data, base + 2)? as usize;
+            let name_idx = read_u32_le(data, base + 4)? as usize;
+            let class_desc = types
+                .get(class_idx)
+                .ok_or_else(|| format!("field_id {i} class_idx out of bounds"))?
+                .clone();
+            let type_desc = types
+                .get(type_idx)
+                .ok_or_else(|| format!("field_id {i} type_idx out of bounds"))?
+                .clone();
+            let name = strings
+                .get(name_idx)
+                .ok_or_else(|| format!("field_id {i} name_idx out of bounds"))?
+                .clone();
+            fields.push(DexFieldId {
+                class_desc,
+                type_desc,
+                name,
+            });
         }
 
         // Methods
@@ -373,6 +439,7 @@ impl DexFile {
             strings,
             types,
             protos,
+            fields,
             methods,
             classes,
         })
@@ -436,7 +503,12 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 ops.push(AotOp::Move { dst: a, src: b });
                 pc += 1;
             }
-            0x0A | 0x0C => {
+            0x02 | 0x05 | 0x08 => {
+                let src = *insns.get(pc + 1).ok_or("truncated move/from16")? as u8;
+                ops.push(AotOp::Move { dst: aa, src });
+                pc += 2;
+            }
+            0x0A | 0x0B | 0x0C => {
                 ops.push(AotOp::MoveResult { dst: aa });
                 pc += 1;
             }
@@ -444,7 +516,7 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 ops.push(AotOp::ReturnVoid);
                 pc += 1;
             }
-            0x0F | 0x11 => {
+            0x0F | 0x10 | 0x11 => {
                 ops.push(AotOp::Return { reg: aa });
                 pc += 1;
             }
@@ -474,6 +546,14 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 3;
             }
+            0x15 => {
+                let hi = *insns.get(pc + 1).ok_or("truncated const/high16")? as u32;
+                ops.push(AotOp::ConstInt {
+                    dst: aa,
+                    value: (hi << 16) as i32,
+                });
+                pc += 2;
+            }
             0x16 => {
                 let imm = *insns.get(pc + 1).ok_or("truncated const-wide/16")? as i16 as i64;
                 ops.push(AotOp::ConstLong {
@@ -490,6 +570,30 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                     value: (lo | (hi << 16)) as i32 as i64,
                 });
                 pc += 3;
+            }
+            0x18 => {
+                let w0 = *insns.get(pc + 1).ok_or("truncated const-wide")? as u64;
+                let w1 = *insns.get(pc + 2).ok_or("truncated const-wide")? as u64;
+                let w2 = *insns.get(pc + 3).ok_or("truncated const-wide")? as u64;
+                let w3 = *insns.get(pc + 4).ok_or("truncated const-wide")? as u64;
+                ops.push(AotOp::ConstLong {
+                    dst: aa,
+                    value: (w0 | (w1 << 16) | (w2 << 32) | (w3 << 48)) as i64,
+                });
+                pc += 5;
+            }
+            0x19 => {
+                let hi = *insns.get(pc + 1).ok_or("truncated const-wide/high16")? as u64;
+                ops.push(AotOp::ConstLong {
+                    dst: aa,
+                    value: (hi << 48) as i64,
+                });
+                pc += 2;
+            }
+            0x1F => {
+                // check-cast vAA, type@BBBB (runtime pass-through for typed refs)
+                ops.push(AotOp::Nop);
+                pc += 2;
             }
             0x1A => {
                 let string_idx = *insns.get(pc + 1).ok_or("truncated const-string")?;
@@ -517,7 +621,7 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x44 => {
+            0x44..=0x4A => {
                 let next = *insns.get(pc + 1).ok_or("truncated aget")?;
                 let arr_reg = (next & 0xFF) as u8;
                 let idx_reg = ((next >> 8) & 0xFF) as u8;
@@ -528,7 +632,7 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x4B => {
+            0x4B..=0x51 => {
                 let next = *insns.get(pc + 1).ok_or("truncated aput")?;
                 let arr_reg = (next & 0xFF) as u8;
                 let idx_reg = ((next >> 8) & 0xFF) as u8;
@@ -539,7 +643,7 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x52 => {
+            0x52..=0x58 => {
                 let field_idx = *insns.get(pc + 1).ok_or("truncated iget")?;
                 ops.push(AotOp::InstanceGet {
                     dst: a,
@@ -548,7 +652,7 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x59 => {
+            0x59..=0x5F => {
                 let field_idx = *insns.get(pc + 1).ok_or("truncated iput")?;
                 ops.push(AotOp::InstancePut {
                     src: a,
@@ -562,6 +666,19 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 let target_pc = (pc as isize + offset) as usize;
                 ops.push(AotOp::Goto { target_pc });
                 pc += 1;
+            }
+            0x29 => {
+                let offset = *insns.get(pc + 1).ok_or("truncated goto/16")? as i16 as isize;
+                let target_pc = (pc as isize + offset) as usize;
+                ops.push(AotOp::Goto { target_pc });
+                pc += 2;
+            }
+            0x31 => {
+                let next = *insns.get(pc + 1).ok_or("truncated cmp-long")?;
+                let lhs = (next & 0xFF) as u8;
+                let rhs = ((next >> 8) & 0xFF) as u8;
+                ops.push(AotOp::CmpLong { dst: aa, lhs, rhs });
+                pc += 2;
             }
             0x32..=0x37 => {
                 let offset = *insns.get(pc + 1).ok_or("truncated if-test")? as i16 as isize;
@@ -600,18 +717,18 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x60 => {
+            0x60..=0x66 => {
                 let field_idx = *insns.get(pc + 1).ok_or("truncated sget")?;
                 ops.push(AotOp::StaticGet { dst: aa, field_idx });
                 pc += 2;
             }
-            0x67 => {
+            0x67..=0x6D => {
                 let field_idx = *insns.get(pc + 1).ok_or("truncated sput")?;
                 ops.push(AotOp::StaticPut { src: aa, field_idx });
                 pc += 2;
             }
-            0x6E | 0x70 | 0x71 => {
-                // invoke-{virtual,direct,static} {vC, vD, vE, vF, vG}, meth@BBBB
+            0x6E..=0x72 => {
+                // invoke-{virtual,super,direct,static,interface} {vC, vD, vE, vF, vG}, meth@BBBB
                 let arg_count = b as usize;
                 let g = a;
                 let method_idx = *insns.get(pc + 1).ok_or("truncated invoke")?;
@@ -627,8 +744,8 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 ops.push(AotOp::Invoke { method_idx, args });
                 pc += 3;
             }
-            0x74 | 0x76 | 0x77 => {
-                // invoke-{virtual,direct,static}/range {vCCCC .. vNNNN}, meth@BBBB
+            0x74..=0x78 => {
+                // invoke-{virtual,super,direct,static,interface}/range
                 let arg_count = aa as usize;
                 let method_idx = *insns.get(pc + 1).ok_or("truncated invoke/range")?;
                 let first_reg = *insns.get(pc + 2).ok_or("truncated invoke/range start")? as u8;
@@ -644,9 +761,61 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 ops.push(AotOp::IntToLong { dst: a, src: b });
                 pc += 1;
             }
+            0x82 => {
+                ops.push(AotOp::IntToFloat { dst: a, src: b });
+                pc += 1;
+            }
+            0x83 => {
+                ops.push(AotOp::IntToDouble { dst: a, src: b });
+                pc += 1;
+            }
             0x84 => {
                 ops.push(AotOp::LongToInt { dst: a, src: b });
                 pc += 1;
+            }
+            0x87 => {
+                ops.push(AotOp::FloatToInt { dst: a, src: b });
+                pc += 1;
+            }
+            0x8A => {
+                ops.push(AotOp::DoubleToInt { dst: a, src: b });
+                pc += 1;
+            }
+            0xA6..=0xA9 => {
+                let next = *insns.get(pc + 1).ok_or("truncated binop-float")?;
+                let lhs = (next & 0xFF) as u8;
+                let rhs = ((next >> 8) & 0xFF) as u8;
+                let op = match opcode {
+                    0xA6 => IntBinOp::Add,
+                    0xA7 => IntBinOp::Sub,
+                    0xA8 => IntBinOp::Mul,
+                    _ => IntBinOp::Div,
+                };
+                ops.push(AotOp::BinOpFloat {
+                    op,
+                    dst: aa,
+                    lhs,
+                    rhs,
+                });
+                pc += 2;
+            }
+            0xAB..=0xAE => {
+                let next = *insns.get(pc + 1).ok_or("truncated binop-double")?;
+                let lhs = (next & 0xFF) as u8;
+                let rhs = ((next >> 8) & 0xFF) as u8;
+                let op = match opcode {
+                    0xAB => IntBinOp::Add,
+                    0xAC => IntBinOp::Sub,
+                    0xAD => IntBinOp::Mul,
+                    _ => IntBinOp::Div,
+                };
+                ops.push(AotOp::BinOpDouble {
+                    op,
+                    dst: aa,
+                    lhs,
+                    rhs,
+                });
+                pc += 2;
             }
             0x9B..=0x9D => {
                 let next = *insns.get(pc + 1).ok_or("truncated binop-long")?;
@@ -703,24 +872,34 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 1;
             }
-            0xD0 => {
-                let lit = *insns.get(pc + 1).ok_or("truncated add-int/lit16")? as i16 as i32;
+            0xD0 | 0xD2 | 0xD3 => {
+                let lit = *insns.get(pc + 1).ok_or("truncated binop/lit16")? as i16 as i32;
+                let op = match opcode {
+                    0xD0 => IntBinOp::Add,
+                    0xD2 => IntBinOp::Mul,
+                    _ => IntBinOp::Div,
+                };
                 ops.push(AotOp::BinOpIntLit {
-                    op: IntBinOp::Add,
+                    op,
                     dst: a,
                     src: b,
                     lit,
                 });
                 pc += 2;
             }
-            0xD8 | 0xDA => {
+            0xD8 | 0xDA | 0xDB | 0xDD..=0xE1 => {
                 let next = *insns.get(pc + 1).ok_or("truncated binop/lit8")?;
                 let src = (next & 0xFF) as u8;
                 let lit = ((next >> 8) as u8) as i8 as i32;
-                let op = if opcode == 0xD8 {
-                    IntBinOp::Add
-                } else {
-                    IntBinOp::Mul
+                let op = match opcode {
+                    0xD8 => IntBinOp::Add,
+                    0xDA => IntBinOp::Mul,
+                    0xDB => IntBinOp::Div,
+                    0xDD => IntBinOp::And,
+                    0xDE => IntBinOp::Or,
+                    0xDF => IntBinOp::Xor,
+                    0xE0 => IntBinOp::Shl,
+                    _ => IntBinOp::Shr,
                 };
                 ops.push(AotOp::BinOpIntLit {
                     op,
@@ -1018,6 +1197,63 @@ impl DexVm {
                 AotOp::LongToInt { dst, src } => {
                     let v = regs[*src as usize].as_long()?;
                     regs[*dst as usize] = DexValue::Int(v as i32);
+                    ip += 1;
+                }
+                AotOp::IntToFloat { dst, src } => {
+                    let v = regs[*src as usize].as_int()? as f32;
+                    regs[*dst as usize] = DexValue::FloatBits(v.to_bits());
+                    ip += 1;
+                }
+                AotOp::IntToDouble { dst, src } => {
+                    let v = regs[*src as usize].as_int()? as f64;
+                    regs[*dst as usize] = DexValue::DoubleBits(v.to_bits());
+                    ip += 1;
+                }
+                AotOp::FloatToInt { dst, src } => {
+                    let v = regs[*src as usize].as_f32()?;
+                    regs[*dst as usize] = DexValue::Int(v as i32);
+                    ip += 1;
+                }
+                AotOp::DoubleToInt { dst, src } => {
+                    let v = regs[*src as usize].as_f64()?;
+                    regs[*dst as usize] = DexValue::Int(v as i32);
+                    ip += 1;
+                }
+                AotOp::CmpLong { dst, lhs, rhs } => {
+                    let lv = regs[*lhs as usize].as_long()?;
+                    let rv = regs[*rhs as usize].as_long()?;
+                    let c = match lv.cmp(&rv) {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    };
+                    regs[*dst as usize] = DexValue::Int(c);
+                    ip += 1;
+                }
+                AotOp::BinOpFloat { op, dst, lhs, rhs } => {
+                    let lv = regs[*lhs as usize].as_f32()?;
+                    let rv = regs[*rhs as usize].as_f32()?;
+                    let out = match op {
+                        IntBinOp::Add => lv + rv,
+                        IntBinOp::Sub => lv - rv,
+                        IntBinOp::Mul => lv * rv,
+                        IntBinOp::Div => lv / rv,
+                        _ => return Err(format!("unsupported float binop {op:?}")),
+                    };
+                    regs[*dst as usize] = DexValue::FloatBits(out.to_bits());
+                    ip += 1;
+                }
+                AotOp::BinOpDouble { op, dst, lhs, rhs } => {
+                    let lv = regs[*lhs as usize].as_f64()?;
+                    let rv = regs[*rhs as usize].as_f64()?;
+                    let out = match op {
+                        IntBinOp::Add => lv + rv,
+                        IntBinOp::Sub => lv - rv,
+                        IntBinOp::Mul => lv * rv,
+                        IntBinOp::Div => lv / rv,
+                        _ => return Err(format!("unsupported double binop {op:?}")),
+                    };
+                    regs[*dst as usize] = DexValue::DoubleBits(out.to_bits());
                     ip += 1;
                 }
                 AotOp::BinOpLong { op, dst, lhs, rhs } => {
@@ -1569,5 +1805,34 @@ mod tests {
             .execute_method(&dex, "Luk/osmund/LongMath;", "compute", &[], &mut bridge)
             .unwrap();
         assert_eq!(res, DexValue::Long(142));
+    }
+
+    #[test]
+    fn executes_ieee754_float_double_and_cmp_long_opcodes() {
+        // v0 = 3 -> float(3.0), v1 = 4 -> float(4.0), v2 = add-float(v0, v1) = 7.0,
+        // v2 = mul-float(v2, v1) = 28.0, v0 = float-to-int(v2) = 28, return v0
+        // pc 0: const/4 v0, 3           -> 0x3012
+        // pc 1: const/4 v1, 4           -> 0x4112
+        // pc 2: int-to-float v0, v0     -> 0x0082
+        // pc 3: int-to-float v1, v1     -> 0x1182
+        // pc 4: add-float v2, v0, v1    -> 0x02A6, 0x0100
+        // pc 6: mul-float v2, v2, v1    -> 0x02A8, 0x0102
+        // pc 8: float-to-int v0, v2     -> 0x2087
+        // pc 9: return v0               -> 0x000F
+        let insns: [u16; 10] = [
+            0x3012, 0x4112, 0x0082, 0x1182, 0x02A6, 0x0100, 0x02A8, 0x0102, 0x2087, 0x000F,
+        ];
+        let dex_bytes = build_dex_v039(
+            "Luk/osmund/FloatMath;",
+            &[],
+            &[("calc", "I", Some((3, 0, 0, &insns)))],
+        );
+        let dex = DexFile::parse(&dex_bytes).unwrap();
+        let mut vm = DexVm::new();
+        let mut bridge = NullNativeBridge;
+        let res = vm
+            .execute_method(&dex, "Luk/osmund/FloatMath;", "calc", &[], &mut bridge)
+            .unwrap();
+        assert_eq!(res, DexValue::Int(28));
     }
 }
