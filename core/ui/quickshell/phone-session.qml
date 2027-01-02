@@ -119,7 +119,7 @@ ShellRoot {
         if (act.kind === "open") {
             if (to === "damage") { root.panel = ""; damage.start(); }
             else if (to === "share") { root.openApp("files"); root.say("Hold a file, then Share"); }
-            else if (to === "downloads") { root.openApp("files"); filesPanel.open(Quickshell.env("HOME") + "/Downloads"); }
+            else if (to === "downloads") { root.panel = ""; root.sway("exec /usr/lib/osmund/phone-files \"$HOME/Downloads\""); }
             else if (to === "remove") menuPanel.go("remove");
             else root.openApp(to);
             return;
@@ -560,6 +560,7 @@ ShellRoot {
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("flea-gui", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -906,7 +907,7 @@ ShellRoot {
             onActed: act => root.menuAct(act)
             onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
             onPersonRequested: id => root.showPerson(id)
-            onFileRequested: (path, folder) => { root.openApp("files"); filesPanel.openFound(path, folder); }
+            onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
             onSearchRequested: words => root.searchWeb(words)
             onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
             onSaid: words => root.say(words)
