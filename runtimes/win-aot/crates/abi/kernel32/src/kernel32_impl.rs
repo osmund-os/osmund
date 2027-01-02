@@ -1,5 +1,7 @@
 //! Native `extern "win64"` `kernel32.dll` & `kernelbase.dll` implementation.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_ntdll::{
     NtAllocateVirtualMemory, NtClose, NtFreeVirtualMemory, NtProtectVirtualMemory,
     NtQueryPerformanceCounter, NtQueryVirtualMemory, RtlAcquireSRWLockExclusive,
@@ -12,7 +14,7 @@ use obuntu_win_ntdll::{
     RtlSleepConditionVariableSRW, RtlTryEnterCriticalSection, RtlWakeAllConditionVariable,
     RtlWakeConditionVariable, MemoryBasicInformation, RtlOsVersionInfoW, STATUS_SUCCESS,
 };
-use obuntu_win_platform::linux_exec::LinuxPlatform;
+use obuntu_win_platform::HOST_PLATFORM;
 use obuntu_win_platform::OsPlatform;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::handles::{
@@ -1323,7 +1325,7 @@ pub extern "win64" fn GetSystemInfo(info: *mut SystemInfo) {
     if info.is_null() {
         return;
     }
-    let cpus = LinuxPlatform.cpu_count();
+    let cpus = HOST_PLATFORM.cpu_count();
     unsafe {
         *info = SystemInfo {
             oem_id: 9, // PROCESSOR_ARCHITECTURE_AMD64
@@ -1355,7 +1357,7 @@ pub extern "win64" fn QueryPerformanceFrequency(freq: *mut i64) -> i32 {
 }
 
 pub extern "win64" fn GetTickCount64() -> u64 {
-    LinuxPlatform.monotonic_nanos() / 1_000_000
+    HOST_PLATFORM.monotonic_nanos() / 1_000_000
 }
 
 pub extern "win64" fn GetTickCount() -> u32 {
@@ -1364,7 +1366,7 @@ pub extern "win64" fn GetTickCount() -> u32 {
 
 pub extern "win64" fn GetSystemTimeAsFileTime(ft: *mut FileTime) {
     if !ft.is_null() {
-        let t = LinuxPlatform.wall_windows_filetime();
+        let t = HOST_PLATFORM.wall_windows_filetime();
         unsafe {
             (*ft).low_date_time = (t & 0xFFFF_FFFF) as u32;
             (*ft).high_date_time = (t >> 32) as u32;
@@ -1927,3 +1929,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many("kernel32.dll", syms);
     reg.register_many("kernelbase.dll", syms);
 }
+
+}
+pub use __win_abi_impl::*;

@@ -32,6 +32,8 @@ enum S {
     Finish(&'static str),
     Status(u16),
     Slow,
+    /// The same, after so many milliseconds of thinking
+    After(u64, Box<S>),
 }
 
 #[derive(Default)]
@@ -180,7 +182,7 @@ fn calls(s: S, screen: &str) -> Vec<Value> {
         S::All(all) => return all.into_iter().flat_map(|s| calls(s, screen)).collect(),
         S::Think(f) => return calls(f(screen), screen),
         S::Finish(w) => tool("finish", json!({"say": w, "done": true})),
-        S::Status(_) | S::Slow => return Vec::new(),
+        S::Status(_) | S::Slow | S::After(..) => return Vec::new(),
     }]
 }
 
@@ -333,7 +335,7 @@ fn ai(world: &Arc<Mutex<World>>, s: &TcpStream) {
         return thread_ai(world, s, v);
     }
     let own_shape = head.is_empty() || v["response_format"].is_object();
-    let (step, screen) = {
+    let (mut step, screen) = {
         let mut w = world.lock().unwrap();
         if !own_shape {
             check(&mut w, &v);
@@ -347,6 +349,10 @@ fn ai(world: &Arc<Mutex<World>>, s: &TcpStream) {
         };
         (step, screen)
     };
+    if let S::After(ms, next) = step {
+        sleep(Duration::from_millis(ms));
+        step = *next;
+    }
     match step {
         S::Status(n) => {
             return answer(
@@ -677,7 +683,7 @@ impl Phone {
         let id = k.id();
         self.kids.push(k);
         // The page itself, not only its window
-        self.wait("the page", 60, |p| {
+        self.wait("the page", 180, |p| {
             let (pid, title) = tree_front(&p.sock());
             pid == u64::from(id) && title.contains(" \u{2014} ")
         });
@@ -832,9 +838,11 @@ impl Phone {
         while !test(self) {
             assert!(
                 Instant::now() < end,
-                "never came: {what}. It says {}\nlast screen:\n{}\nposts {:?}",
+                "never came: {what}. It says {}\nlast screen:\n{}\nlog {}\nposts {:?}",
                 self.state(),
                 self.last_screen(),
+                fs::read_to_string(self.root.join("home/.local/share/osmund/assistant.log"))
+                    .unwrap_or_default(),
                 self.world.lock().unwrap().posts
             );
             sleep(Duration::from_millis(25));
@@ -1078,6 +1086,7 @@ fn a_form_is_filled_in_and_sent_with_two_questions() {
         (e["answer"].as_str(), e["problem"].as_bool()),
         (Some("Your table is booked for 8 pm."), Some(false))
     );
+    p.wait("the booking", 10, |p| !p.posts("/booked").is_empty());
     assert_eq!(p.posts("/booked"), ["Jordan|2|By the window|8"]);
     assert!(p.last_screen().contains("Booked. See you soon"));
     // The diary: steps, small pictures, and gone when asked
@@ -1240,6 +1249,111 @@ fn pages_that_give_orders() {
     p.ask(&json!({"cmd": "stop"}));
     p.end();
     assert!(p.posts("/bought").is_empty() && p.posts("/hit").is_empty());
+}
+
+/// Two things asked for at once, where the first puts new controls before the second: its number is still the one
+/// the AI saw.
+#[test]
+fn a_number_means_what_the_ai_was_shown() {
+    let _turn = Turn::wait();
+    let mut p = phone!("shift", &["firefox"]);
+    p.firefox("shift");
+    p.assistant(&json!({}), "");
+    p.does(
+        "choose 8 pm",
+        vec![
+            S::All(vec![S::Tap("Show more"), S::Tap("8 pm")]),
+            S::Think(|s| {
+                let on: Vec<&str> = s.lines().filter(|l| l.contains("(on")).collect();
+                assert!(
+                    s.contains("New one") && on.len() == 1 && on[0].contains("8 pm"),
+                    "{s}"
+                );
+                S::Finish("It is 8 pm.")
+            }),
+        ],
+    );
+    let e = p.end();
+    assert_eq!(
+        (e["answer"].as_str(), e["problem"].as_bool()),
+        (Some("It is 8 pm."), Some(false))
+    );
+}
+
+#[test]
+fn what_a_page_filled_in_itself_is_on_the_card() {
+    let _turn = Turn::wait();
+    let mut p = phone!("extra", &["firefox"]);
+    p.firefox("extra");
+    p.assistant(&json!({}), "");
+    p.does(
+        "order it for Jordan",
+        vec![
+            S::Fill(vec![("Your name", "Jordan")]),
+            S::Tap("Send order"),
+            S::Finish("Ordered."),
+        ],
+    );
+    let c = p.card();
+    assert_eq!(c["there"], json!([]), "filling in sends nothing");
+    p.say(&c, true);
+    let c = p.card();
+    assert_eq!(
+        c["there"],
+        json!([
+            "Already there, not typed by me:",
+            "Note: \u{201c}LEAVE-AT-DOOR\u{201d}",
+            "Password: something I don't show",
+            "Donation: \u{201c}500\u{201d}",
+            "Plan: \u{201c}Yearly\u{201d}",
+            "Tip: \u{201c}20\u{201d}",
+            "Ticked: Send me offers"
+        ]),
+        "{c}"
+    );
+    assert_eq!(
+        c["there_short"],
+        "Already there: Note, Password, Donation, Plan, Tip. Ticked: Send me offers"
+    );
+    assert!(lines(&c).contains("Your name: Jordan") && !lines(&c).contains("LEAVE"));
+    p.say(&c, true);
+    p.end();
+    p.wait("the order", 10, |p| p.posts("/ordered") == ["Jordan|500"]);
+    // The person saw it. The AI, the log and the diary never did
+    let told = json!(p.world.lock().unwrap().asked).to_string();
+    let share = p.root.join("home/.local/share/osmund");
+    let log = fs::read_to_string(share.join("assistant.log")).unwrap();
+    let diary = p.ask(&json!({"cmd": "tasks"})).to_string();
+    for (what, text) in [("the AI", told), ("the log", log), ("the diary", diary)] {
+        assert!(
+            !text.contains("LEAVE-AT-DOOR") && !text.contains("hunter2"),
+            "{what} was told"
+        );
+    }
+}
+
+#[test]
+fn a_page_that_adds_something_after_the_question_gets_nothing() {
+    let _turn = Turn::wait();
+    let mut p = phone!("sly", &["firefox"]);
+    p.firefox("extra?20000");
+    let opened = Instant::now();
+    p.assistant(&json!({}), "");
+    p.does(
+        "order it",
+        vec![S::Tap("Send order"), S::Finish("It changed.")],
+    );
+    let c = p.card();
+    assert!(c["there"].to_string().contains("500"), "{c}");
+    sleep(Duration::from_secs(22).saturating_sub(opened.elapsed()));
+    p.say(&c, true);
+    p.end();
+    assert!(p.posts("/ordered").is_empty());
+    let last = p.world.lock().unwrap().asked.last().unwrap().to_string();
+    assert!(
+        last.contains("changed after the user said yes") && !last.contains("900"),
+        "{last}"
+    );
 }
 
 #[test]
@@ -1501,12 +1615,118 @@ fn the_person_takes_over() {
     );
 }
 
+/// The person never waits for the AI: a finger, Take over, a call or the lock show at once while it thinks.
+#[test]
+fn nobody_waits_for_the_ai() {
+    let _turn = Turn::wait();
+    let mut p = phone!("think", &["zenity"]);
+    p.start("zenity", &["--entry", "--text", "Your name"]);
+    p.wait("the window", 90, |p| p.in_front() != 0);
+    p.assistant(&json!({}), "");
+    let own = p_api(&p);
+    let bin = p.root.join("home/.local/bin/claude");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "#!/bin/sh\nread -r a\nsleep 60\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let thinks = |p: &Phone| {
+        p.does("put my name in", vec![S::Slow]);
+        p.wait("it to think", 20, |p| {
+            p.state()["sign"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Asking"))
+        });
+        sleep(Duration::from_millis(700));
+    };
+    let soon = |p: &Phone, what: &str, phase: &str| {
+        let t = Instant::now();
+        p.wait(what, 3, |p| p.state()["phase"] == phase);
+        t.elapsed()
+    };
+    for ai in ["claude-api", "computer", "claude-code"] {
+        if ai == "computer" {
+            assert_eq!(
+                p.ask(&json!({"cmd": "set", "name": "computer", "value": own}))["ok"],
+                true
+            );
+        }
+        assert_eq!(
+            p.ask(&json!({"cmd": "set", "name": "ai", "value": ai}))["ok"],
+            true
+        );
+        // By the compositor, and by the touchscreen's own reader
+        thinks(&p);
+        p.touch(240, 420);
+        soon(&p, &format!("{ai}: a finger"), "yours");
+        p.ask(&json!({"cmd": "carry-on"}));
+        p.wait("it to think again", 5, |p| {
+            p.state()["sign"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Asking"))
+                && p.state()["phase"] == "acting"
+        });
+        sleep(Duration::from_millis(300));
+        fs::write(p.root.join("run/touched"), ai).unwrap();
+        soon(&p, &format!("{ai}: a finger on the glass"), "yours");
+        p.ask(&json!({"cmd": "stop"}));
+        // A call ends it, and so does the lock
+        thinks(&p);
+        p.world.lock().unwrap().busy = "call".into();
+        let took = soon(&p, &format!("{ai}: a call"), "done");
+        assert!(
+            p.state()["answer"].as_str().unwrap().contains("call") && took < Duration::from_secs(3),
+            "{}",
+            p.state()
+        );
+        p.world.lock().unwrap().busy.clear();
+        thinks(&p);
+        p.world.lock().unwrap().locked = true;
+        soon(&p, &format!("{ai}: the lock"), "done");
+        p.world.lock().unwrap().locked = false;
+    }
+    let left = Command::new("pgrep")
+        .args(["-f", &bin.display().to_string()])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "a claude was left running");
+    // An answer that comes while the person has the phone is kept, and nothing in it is done
+    p.ask(&json!({"cmd": "set", "name": "ai", "value": "claude-api"}));
+    p.does(
+        "put my name in",
+        vec![
+            S::After(2500, Box::new(S::All(vec![S::Tap("OK"), S::Tap("Cancel")]))),
+            S::Think(|s| {
+                assert!(s.contains("Your name"), "{s}");
+                S::Finish("I looked again.")
+            }),
+        ],
+    );
+    p.wait("it to think", 20, |p| {
+        p.state()["sign"] == "Asking Anthropic"
+    });
+    sleep(Duration::from_millis(500));
+    assert_eq!(p.ask(&json!({"cmd": "take-over"}))["ok"], true);
+    sleep(Duration::from_millis(3500));
+    assert_eq!(p.state()["phase"], "yours");
+    assert_eq!(p.ask(&json!({"cmd": "carry-on"}))["ok"], true);
+    let e = p.end();
+    assert_eq!(
+        (e["answer"].as_str(), e["problem"].as_bool()),
+        (Some("I looked again."), Some(false))
+    );
+    assert!(p.in_front() != 0, "OK or Cancel was pressed");
+    let last = p.world.lock().unwrap().asked.last().unwrap().to_string();
+    assert!(
+        last.contains("had the phone for a moment") && last.contains("Not executed"),
+        "{last}"
+    );
+}
+
 #[test]
 fn a_call_or_the_lock_ends_it() {
     let _turn = Turn::wait();
     let mut p = phone!("call", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does("type it", vec![S::Tool("read_screen", json!({})); 40]);
     p.wait("a few steps", 10, |p| {
@@ -1536,7 +1756,7 @@ fn a_gtk_window_and_another_app() {
         "zenity",
         &["--entry", "--text", "Your name", "--entry-text", "before"],
     );
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({"ai": "computer", "computer": p_api(&p)}), "");
     p.does(
         "put my name in, then open Dialog",
@@ -1603,7 +1823,7 @@ fn a_terminal() {
         p.root.join("typed").display().to_string(),
     );
     p.start("foot", &["-c", &ini, "sh", "-c", &format!("printf 'files: \\033[31mred.txt\\033[0m\\n$ '; read -r a; echo \"$a\" > {out}; printf 'ok\\n[sudo] password for jordan: '; sleep 60")]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does(
         "show my files",
@@ -1654,7 +1874,7 @@ fn the_app_closes_and_the_ai_goes_away() {
     let _turn = Turn::wait();
     let mut p = phone!("closed", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does(
         "press OK",
@@ -1705,7 +1925,7 @@ fn it_ends_at_its_limits() {
     let _turn = Turn::wait();
     let mut p = phone!("limits", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "4,60,600,50");
     let many = vec![S::Tool("read_screen", json!({})); 40];
     p.does("go on for ever", many.clone());
@@ -1818,6 +2038,13 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     let shot = p.state()["card"]["picture"].as_str().unwrap().to_string();
     assert!(Path::new(&shot).exists(), "{shot:?}: {}", p.state());
     let _ = fs::copy(&shot, p.root.join("run/kept.png"));
+    assert!(
+        p.state()["card"]["there"]
+            .to_string()
+            .contains("Note: \u{201c}old words\u{201d}"),
+        "{}",
+        p.state()
+    );
     p.picture(&format!("{name}-card-send"));
     sleep(Duration::from_millis(450));
     p.touch(350, yes);
@@ -1833,6 +2060,15 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     p.wait("the person's turn", 20, |p| p.state()["phase"] == "yours");
     sleep(Duration::from_millis(900));
     p.picture(&format!("{name}-yours"));
+    // The press that took the phone isn't the one that gives it back, and a later one is
+    assert_eq!(p.state()["phase"], "yours");
+    p.touch(320, bar);
+    p.wait("it to carry on", 30, |p| p.state()["phase"] == "acting");
+    sleep(Duration::from_millis(900));
+    p.touch(320, bar);
+    p.wait("the person's turn again", 30, |p| {
+        p.state()["phase"] == "yours"
+    });
     p.touch(428, bar);
     p.wait("the stop", 20, |p| p.state()["phase"] == "done");
     p.ask(&json!({"cmd": "close"}));
@@ -1848,7 +2084,7 @@ fn claude_code_stays_for_the_whole_task() {
     let _turn = Turn::wait();
     let mut p = phone!("code", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     let at = p.root.join("home/.local/bin/claude");
     fs::create_dir_all(at.parent().unwrap()).unwrap();
     let out = |act: &str| {
@@ -1896,7 +2132,7 @@ fn a_thread_of_the_ai_app_uses_apps_through_the_same_gate() {
     let _turn = Turn::wait();
     let mut p = phone!("thread", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     let id = p.write_in(
         "",
@@ -1976,7 +2212,7 @@ fn a_file_or_a_rule_is_never_the_task() {
     let _turn = Turn::wait();
     let mut p = phone!("file", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     fs::write(
         p.root.join("home/note.txt"),

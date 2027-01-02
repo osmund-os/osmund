@@ -72,7 +72,7 @@ Item {
                 y: 14
                 width: parent.width - 100
                 wrapMode: Text.WordWrap
-                text: alarmPage.missed.slice(-3).map(m => "Missed " + (m.kind === "timer" ? "timer " : "alarm ") + m.time + (m.label !== "" ? ", " + m.label : "") + (m.rang ? ": nobody stopped it" : ": the phone was off")).join("\n")
+                text: alarmPage.missed.slice(-3).map(m => "Missed " + (m.kind === "timer" ? "timer " : m.kind === "reminder" ? "reminder " : "alarm ") + m.time + (m.label !== "" ? ", " + m.label : "") + (m.rang ? ": nobody stopped it" : ": the phone was off")).join("\n")
                 textFormat: Text.PlainText
                 color: Theme.yellowText
                 font.family: Theme.font

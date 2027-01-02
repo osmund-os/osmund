@@ -1,0 +1,320 @@
+From: OSmund contributors
+Subject: drm/panel: s6e3hc3: local high brightness mode
+
+A bright circle over the under-display fingerprint sensor of the Pixel 6
+Pro, which has no light of its own.
+
+The panel commands are those of Google's GPL driver, Jiun Yu
+<jiun.yu@samsung.com>: kernel/google-modules/display, branch
+android17-6.18-gs101, samsung/panel/panel-samsung-s6e3hc3.c. The sysfs
+attributes, the time limit and the allow_lhbm guard follow Derek Ross's
+panel-samsung-s6e3hc4.c (omamobile/linux-omamobile, branch omamobile).
+
+Unlike the Pixel 7 Pro's, this panel only does it at 120 Hz.
+
+Not run on a phone yet.
+
+License: GPL-2.0-only
+---
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3hc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3hc3.c
+@@ -13,12 +13,23 @@
+  * sleep with its registers intact; unblanking turns it back on. Level 0
+  * is the dimmest level, not off. It switches between 60 and 120 Hz for the
+  * DSIM (drm_panel_set_refresh_rate()).
++ *
++ * Local high brightness mode (LHBM) lights a bright circle over the
++ * under-display fingerprint sensor. It is controlled through the backlight
++ * device's local_hbm_mode attribute, named as in Google's driver, only at
++ * 120 Hz on a lit panel, and switches itself off after
++ * local_hbm_max_timeout milliseconds.
+  */
+ 
+ #include <linux/backlight.h>
++#include <linux/devm-helpers.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++
++#include <video/mipi_display.h>
+ 
+ #include <drm/drm_connector.h>
+ #include <drm/drm_mipi_dsi.h>
+@@ -29,12 +40,222 @@
+ #define S6E3HC3_MAX_BRIGHTNESS		2047
+ #define S6E3HC3_DEFAULT_BRIGHTNESS	1023
+ 
++#define S6E3HC3_WRCTRLD_BCTRL		0x20
++#define S6E3HC3_WRCTRLD_LOCAL_HBM	0x10
++#define S6E3HC3_LHBM_GAMMA_LEN		5
++/* Google's LOCAL_HBM_MAX_TIMEOUT_MS */
++#define S6E3HC3_LHBM_TIMEOUT_MS		3000
++#define S6E3HC3_LHBM_RETRY_MS		100
++
++static bool allow_lhbm;
++module_param(allow_lhbm, bool, 0644);
++MODULE_PARM_DESC(allow_lhbm,
++		 "Allow local high brightness mode for the fingerprint sensor");
++
+ struct s6e3hc3 {
+ 	struct drm_panel panel;
+ 	struct mipi_dsi_device *dsi;
+ 	/* guards the state below and keeps sequences from interleaving */
+ 	struct mutex lock;
+ 	bool display_off;
++	bool lhbm;
++	bool lhbm_gamma_tried;
++	/* the last rate set here; 0: unknown, still the bootloader's */
++	unsigned int hz;
++	unsigned int lhbm_timeout_ms;
++	struct delayed_work lhbm_off_work;
++};
++
++/*
++ * Local HBM, as Google's s6e3hc3_extra_lhbm_settings() for EVT1.1 and later
++ * panels: the 2-cycle setting and a manual 120 Hz, then WRCTRLD with the LHBM
++ * bit. The circle's place is the panel's own default there (the sensor is at
++ * 720, 2361). Called with ctx->lock held.
++ */
++static int s6e3hc3_set_lhbm(struct s6e3hc3 *ctx, bool on)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
++	if (on) {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf1, 0x5a, 0x5a);
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x21, 0x81);
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb1, 0x90);
++	} else {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x21, 0x82);
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb1, 0x00);
++	}
++	/* LHBM only runs at 120 Hz (see local_hbm_mode_store()) */
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x60, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf7, 0x0f);
++	if (on)
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf1, 0xa5, 0xa5);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
++	if (on)
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
++					     S6E3HC3_WRCTRLD_BCTRL |
++					     S6E3HC3_WRCTRLD_LOCAL_HBM);
++	else
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
++					     S6E3HC3_WRCTRLD_BCTRL);
++	if (!dsi_ctx.accum_err)
++		ctx->lhbm = on;
++
++	return dsi_ctx.accum_err;
++}
++
++/*
++ * The circle's colour: Google's driver copies this panel's own gamma for it
++ * from 0xd8 to 0x66 once, when the panel starts. Without it (a DSI host that
++ * cannot read) the circle keeps whatever the bootloader left. Called with
++ * ctx->lock held.
++ */
++static void s6e3hc3_lhbm_gamma(struct s6e3hc3 *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	u8 gamma[1 + S6E3HC3_LHBM_GAMMA_LEN] = { 0x66 };
++	int ret = -EIO;
++
++	if (ctx->lhbm_gamma_tried)
++		return;
++	ctx->lhbm_gamma_tried = true;
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x00, 0x22, 0xd8);
++	if (!dsi_ctx.accum_err)
++		ret = mipi_dsi_dcs_read(ctx->dsi, 0xd8, gamma + 1,
++					S6E3HC3_LHBM_GAMMA_LEN);
++	if (ret == S6E3HC3_LHBM_GAMMA_LEN) {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0x59, 0x66);
++		mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, gamma, sizeof(gamma));
++		dev_info(&ctx->dsi->dev, "local HBM gamma %*ph\n",
++			 S6E3HC3_LHBM_GAMMA_LEN, gamma + 1);
++	} else {
++		dev_warn(&ctx->dsi->dev, "local HBM gamma not read (%d): the circle's colour may be off\n",
++			 ret);
++	}
++	/* lock again even if the above failed */
++	dsi_ctx.accum_err = 0;
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
++}
++
++/*
++ * Turn LHBM off before the display goes off or leaves 120 Hz. Called with
++ * ctx->lock held. If the command fails the timer tries again, as the circle
++ * is far above normal brightness.
++ */
++static void s6e3hc3_lhbm_stop(struct s6e3hc3 *ctx)
++{
++	if (!ctx->lhbm)
++		return;
++	cancel_delayed_work(&ctx->lhbm_off_work);
++	if (s6e3hc3_set_lhbm(ctx, false))
++		queue_delayed_work(system_wq, &ctx->lhbm_off_work,
++				   msecs_to_jiffies(S6E3HC3_LHBM_RETRY_MS));
++	else if (ctx->panel.backlight)
++		sysfs_notify(&ctx->panel.backlight->dev.kobj, NULL, "local_hbm_mode");
++}
++
++static void s6e3hc3_lhbm_off_work(struct work_struct *work)
++{
++	struct s6e3hc3 *ctx = container_of(to_delayed_work(work),
++					   struct s6e3hc3, lhbm_off_work);
++
++	guard(mutex)(&ctx->lock);
++	if (ctx->lhbm) {
++		dev_info_ratelimited(&ctx->dsi->dev, "local HBM timed out\n");
++		s6e3hc3_lhbm_stop(ctx);
++	}
++}
++
++static ssize_t local_hbm_mode_show(struct device *dev,
++				   struct device_attribute *attr, char *buf)
++{
++	struct s6e3hc3 *ctx = bl_get_data(to_backlight_device(dev));
++
++	return sysfs_emit(buf, "%d\n", ctx->lhbm);
++}
++
++static ssize_t local_hbm_mode_store(struct device *dev,
++				    struct device_attribute *attr,
++				    const char *buf, size_t count)
++{
++	struct backlight_device *bl = to_backlight_device(dev);
++	struct s6e3hc3 *ctx = bl_get_data(bl);
++	bool on;
++	int ret;
++
++	ret = kstrtobool(buf, &on);
++	if (ret)
++		return ret;
++	if (on && !allow_lhbm)
++		return -EPERM;
++
++	guard(mutex)(&ctx->lock);
++	if (!on) {
++		s6e3hc3_lhbm_stop(ctx);
++		return count;
++	}
++	/* as Google's driver: only on a lit panel at its peak rate */
++	if (ctx->display_off || backlight_is_blank(bl) || ctx->hz != 120)
++		return -EPERM;
++	if (!ctx->lhbm) {
++		s6e3hc3_lhbm_gamma(ctx);
++		ret = s6e3hc3_set_lhbm(ctx, true);
++		if (ret) {
++			/* part of it may have reached the panel */
++			ctx->lhbm = true;
++			s6e3hc3_lhbm_stop(ctx);
++			return ret;
++		}
++	}
++	/* writing 1 again restarts the timeout */
++	mod_delayed_work(system_wq, &ctx->lhbm_off_work,
++			 msecs_to_jiffies(ctx->lhbm_timeout_ms));
++
++	return count;
++}
++static DEVICE_ATTR_RW(local_hbm_mode);
++
++static ssize_t local_hbm_max_timeout_show(struct device *dev,
++					  struct device_attribute *attr,
++					  char *buf)
++{
++	struct s6e3hc3 *ctx = bl_get_data(to_backlight_device(dev));
++
++	return sysfs_emit(buf, "%u\n", ctx->lhbm_timeout_ms);
++}
++
++static ssize_t local_hbm_max_timeout_store(struct device *dev,
++					   struct device_attribute *attr,
++					   const char *buf, size_t count)
++{
++	struct s6e3hc3 *ctx = bl_get_data(to_backlight_device(dev));
++	unsigned int ms;
++	int ret;
++
++	ret = kstrtouint(buf, 0, &ms);
++	if (ret)
++		return ret;
++	/* never unbounded: the circle is far above normal brightness */
++	if (!ms || ms > S6E3HC3_LHBM_TIMEOUT_MS)
++		return -EINVAL;
++
++	guard(mutex)(&ctx->lock);
++	ctx->lhbm_timeout_ms = ms;
++
++	return count;
++}
++static DEVICE_ATTR_RW(local_hbm_max_timeout);
++
++static struct attribute *s6e3hc3_bl_attrs[] = {
++	&dev_attr_local_hbm_mode.attr,
++	&dev_attr_local_hbm_max_timeout.attr,
++	NULL
++};
++
++static const struct attribute_group s6e3hc3_bl_group = {
++	.attrs = s6e3hc3_bl_attrs,
+ };
+ 
+ static int s6e3hc3_bl_update_status(struct backlight_device *bl)
+@@ -53,6 +274,7 @@
+ 	 * panel dark with nothing to wake it.
+ 	 */
+ 	if (backlight_is_blank(bl)) {
++		s6e3hc3_lhbm_stop(ctx);
+ 		if (!ctx->display_off) {
+ 			mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
+ 			/* as the vendor driver: 20 ms after display off */
+@@ -96,6 +318,9 @@
+ 		return -EINVAL;
+ 
+ 	guard(mutex)(&ctx->lock);
++	/* the circle holds the panel at 120 Hz */
++	if (hz != 120)
++		s6e3hc3_lhbm_stop(ctx);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+ 	/* manual mode, then 0x00 for 120 Hz or 0x01 for 60 Hz */
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x21);
+@@ -106,6 +331,7 @@
+ 	/* frequency update */
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf7, 0x0f);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
++	ctx->hz = dsi_ctx.accum_err ? 0 : hz;
+ 
+ 	return dsi_ctx.accum_err;
+ }
+@@ -160,6 +386,16 @@
+ 				     "failed to register backlight\n");
+ 	ctx->panel.backlight = bl;
+ 
++	/* after the backlight, so the timer is cancelled before it goes away */
++	ctx->lhbm_timeout_ms = S6E3HC3_LHBM_TIMEOUT_MS;
++	ret = devm_delayed_work_autocancel(dev, &ctx->lhbm_off_work,
++					   s6e3hc3_lhbm_off_work);
++	if (ret)
++		return ret;
++	ret = devm_device_add_group(&bl->dev, &s6e3hc3_bl_group);
++	if (ret)
++		return ret;
++
+ 	drm_panel_add(&ctx->panel);
+ 
+ 	ret = mipi_dsi_attach(dsi);
+@@ -177,6 +413,9 @@
+ 	struct s6e3hc3 *ctx = mipi_dsi_get_drvdata(dsi);
+ 	int ret;
+ 
++	scoped_guard(mutex, &ctx->lock)
++		s6e3hc3_lhbm_stop(ctx);
++
+ 	ret = mipi_dsi_detach(dsi);
+ 	if (ret < 0)
+ 		dev_err(&dsi->dev, "failed to detach from DSI host: %d\n", ret);

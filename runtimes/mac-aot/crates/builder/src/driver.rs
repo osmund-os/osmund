@@ -9,6 +9,7 @@
 use crate::bundle::{self, BundleConfig, BundleOutput};
 use crate::codesign::{self, AdHocSignOptions, CmsSigningIdentity, SliceSignatureInfo};
 use crate::dmg::{self, DmgOptions};
+use crate::ipa_writer::{self, IpaOptions};
 use crate::lipo::{self, MacArch};
 use crate::pkg_writer::{self, PkgOptions};
 use crate::sdk;
@@ -82,6 +83,7 @@ pub struct BuildTimings {
     pub bundle_sign_ms: u64,
     pub dmg_ms: u64,
     pub pkg_ms: u64,
+    pub ipa_ms: u64,
     pub total_ms: u64,
     pub cache_hits: usize,
     pub cache_misses: usize,
@@ -137,6 +139,7 @@ pub struct BuildRequest {
     pub installer_identity: Option<CmsSigningIdentity>,
     pub emit_dmg: bool,
     pub emit_pkg: bool,
+    pub emit_ipa: bool,
     pub extra_cflags: Vec<String>,
     pub extra_ldflags: Vec<String>,
     pub print_timings: bool,
@@ -147,7 +150,7 @@ impl BuildRequest {
     pub fn new(name: impl Into<String>, sdk_dir: PathBuf, out_dir: PathBuf) -> Self {
         let name = name.into();
         let bundle_id = format!(
-            "org.obuntu.{}",
+            "uk.osmund.{}",
             name.chars()
                 .filter(|c| c.is_ascii_alphanumeric())
                 .collect::<String>()
@@ -196,6 +199,7 @@ impl BuildRequest {
             installer_identity: None,
             emit_dmg: false,
             emit_pkg: false,
+            emit_ipa: false,
             extra_cflags: Vec::new(),
             extra_ldflags: Vec::new(),
             print_timings: false,
@@ -238,6 +242,7 @@ pub struct BuildReport {
     pub dsym_dir: Option<PathBuf>,
     pub dmg_path: Option<PathBuf>,
     pub pkg_path: Option<PathBuf>,
+    pub ipa_path: Option<PathBuf>,
     pub slices: Vec<(String, usize)>,
     pub signatures: Vec<SliceSignatureInfo>,
     pub timings: BuildTimings,
@@ -649,7 +654,9 @@ fn build_app_in_workdir(
 
         // Build .dmg and .pkg IN PARALLEL when both are requested!
         let app_dir_ref = &out.app_dir;
-        let (dmg_res, pkg_res): (
+        let exe_ref = &out.executable_path;
+        let (dmg_res, pkg_res, ipa_res): (
+            Result<Option<(PathBuf, u64)>, String>,
             Result<Option<(PathBuf, u64)>, String>,
             Result<Option<(PathBuf, u64)>, String>,
         ) = std::thread::scope(|scope| {
@@ -674,7 +681,18 @@ fn build_app_in_workdir(
                 pkg_writer::create_pkg_from_app(app_dir_ref, &p, &popts)?;
                 Ok(Some((p, t0.elapsed().as_millis() as u64)))
             });
-            (h_dmg.join().unwrap(), h_pkg.join().unwrap())
+            let h_ipa = scope.spawn(move || -> Result<Option<(PathBuf, u64)>, String> {
+                if !req.emit_ipa {
+                    return Ok(None);
+                }
+                let t0 = Instant::now();
+                let p = req.out_dir.join(format!("{}.ipa", req.name));
+                let mut iopts = IpaOptions::new(&req.name, &req.bundle_id, &req.short_version);
+                iopts.version = req.version.clone();
+                ipa_writer::create_ipa_from_app(app_dir_ref, exe_ref, &p, &iopts)?;
+                Ok(Some((p, t0.elapsed().as_millis() as u64)))
+            });
+            (h_dmg.join().unwrap(), h_pkg.join().unwrap(), h_ipa.join().unwrap())
         });
 
         let dmg_path = match dmg_res? {
@@ -691,6 +709,13 @@ fn build_app_in_workdir(
             }
             None => None,
         };
+        let ipa_path = match ipa_res? {
+            Some((p, ms)) => {
+                timings.ipa_ms = ms;
+                Some(p)
+            }
+            None => None,
+        };
         timings.total_ms = t_total.elapsed().as_millis() as u64;
 
         Ok(BuildReport {
@@ -699,6 +724,7 @@ fn build_app_in_workdir(
             dsym_dir: out.dsym_dir,
             dmg_path,
             pkg_path,
+            ipa_path,
             slices: slice_sizes,
             signatures: out.signatures,
             timings,
@@ -748,6 +774,17 @@ fn build_app_in_workdir(
             p.set_mode(0o755);
             let _ = fs::set_permissions(&exe_path, p);
         }
+        let ipa_path = if req.emit_ipa && !req.build_dylib {
+            let t0 = Instant::now();
+            let p = req.out_dir.join(format!("{}.ipa", req.name));
+            let mut iopts = IpaOptions::new(&req.name, &req.bundle_id, &req.short_version);
+            iopts.version = req.version.clone();
+            ipa_writer::create_ipa_from_app(&req.out_dir, &exe_path, &p, &iopts)?;
+            timings.ipa_ms = t0.elapsed().as_millis() as u64;
+            Some(p)
+        } else {
+            None
+        };
         timings.bundle_sign_ms = t_sign.elapsed().as_millis() as u64;
         timings.total_ms = t_total.elapsed().as_millis() as u64;
 
@@ -757,6 +794,7 @@ fn build_app_in_workdir(
             dsym_dir: None,
             dmg_path: None,
             pkg_path: None,
+            ipa_path,
             slices: slice_sizes,
             signatures: sigs,
             timings,

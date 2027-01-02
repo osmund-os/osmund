@@ -91,6 +91,9 @@ CASES = [
     # --- hands-free (always-on): only addressed speech counts
     ("I'll call you back later", W, "ignore", None),
     ("Open Firefox", W, "ignore", None),
+    ("Hey OSmund", W, "wake", None),
+    ("Hey OSmund, open Firefox", W, "command", "quick"),
+    ("Hey Osmond, turn on dark mode", W, "command", "quick"),
     ("Hey Obuntu, open Firefox", W, "command", "quick"),
     ("Thank you.", N, "ignore", None),
 ]

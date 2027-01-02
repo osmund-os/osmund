@@ -30,12 +30,12 @@ fn info() -> u64 {
         md as u64
     })
 }
-extern "sysv64" fn center_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn center_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: center().0 as *const c_void, state: 0 }
-}
-extern "sysv64" fn info_accessor(_request: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn info_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: info() as *const c_void, state: 0 }
-}
+} }
 extern "C" fn body_shared(f: &mut SwiftFrame) {
     f.ret1(retain(center().1));
 }

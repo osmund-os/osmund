@@ -1,5 +1,5 @@
 //! Native Instant Win32/DWM OSmund Login Greeter & Lock Screen
-//! (`obuntu-win-shell.exe --greeter [--preview]` / `obuntu-win-shell.exe --lock`).
+//! (`osmund-win-shell.exe --greeter [--preview]` / `osmund-win-shell.exe --lock`).
 //!
 //! Renders an instant (<10 ms startup, ~2.5 MB RAM, zero XAML/WebView2/`LockApp.exe`)
 //! full-screen OSmund Admiralty / White Cliffs / active-theme greeter surface:

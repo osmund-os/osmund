@@ -23,7 +23,7 @@ use crate::sound::Player;
 use crate::text::Text;
 use crate::trash::{self, Bin};
 use crate::words::{self, Calendar};
-use crate::{apps, names, picture};
+use crate::{apps, names, photos, picture};
 
 type Then = Box<dyn FnOnce(&mut Serve) + Send>;
 type WithPaths = Box<dyn FnOnce(&mut Serve, Vec<String>)>;
@@ -196,6 +196,8 @@ pub struct Serve {
     open: Arc<Mutex<Option<(PathBuf, picture::Open)>>>,
     looking: u64,
     shown: Vec<PathBuf>,
+    photos: Arc<Vec<photos::Photo>>,
+    photos_no: u64,
     text: Option<Text>,
     player: Option<Player>,
     ticked: Instant,
@@ -244,7 +246,12 @@ impl Serve {
             .map_or_else(|| places.home.join(".cache"), PathBuf::from);
         let kept = cache.join("osmund/files");
         let small = Small::default();
-        small_worker(Arc::clone(&small), kept, tell.clone());
+        picture::tidy(&kept);
+        // Half the cores: the other half draws
+        let half = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+        for _ in 0..half.clamp(1, 4) {
+            small_worker(Arc::clone(&small), kept.clone(), tell.clone());
+        }
         Self {
             flea: None,
             tell,
@@ -277,6 +284,8 @@ impl Serve {
             open: Arc::default(),
             looking: 0,
             shown: vec![],
+            photos: Arc::default(),
+            photos_no: 0,
             text: None,
             player: None,
             ticked: Instant::now(),
@@ -382,7 +391,7 @@ impl Serve {
                     .map(|p| (p, side))
                     .collect();
                 *self.small.0.lock().unwrap_or_else(|e| e.into_inner()) = want;
-                self.small.1.notify_one();
+                self.small.1.notify_all();
             }
             "still" => {
                 let gone: Vec<String> = list(&v["paths"])
@@ -449,6 +458,25 @@ impl Serve {
                     Some([share("x"), share("y"), share("w"), share("h")]),
                     number(v, "wide") as u32,
                     number(v, "high") as u32,
+                );
+            }
+            "photos" => self.look_for_photos(names::real(&path)),
+            "shots" => self.shots(number(v, "v"), number(v, "from"), number(v, "count")),
+            "edit" => {
+                let n = |i: usize| v["part"][i].as_f64().unwrap_or(0.0);
+                let (from, turn) = (names::real(&path), number(v, "turn"));
+                let part = [n(0), n(1), n(2), n(3)];
+                self.aside(
+                    move || photos::edited(&from, turn, part),
+                    |s, made| {
+                        let v = match made {
+                            Ok(to) => {
+                                json!({"e": "edited", "ok": true, "path": names::tell(&to)})
+                            }
+                            Err(e) => json!({"e": "edited", "ok": false, "text": e}),
+                        };
+                        s.say(v);
+                    },
                 );
             }
             "text" => self.show_text(path, number(v, "columns") as usize),
@@ -1251,6 +1279,8 @@ impl Serve {
             "picture" | "sound" | "text" => {
                 return self.say(json!({ "e": "show", "as": kind, "path": path, "name": shown }))
             }
+            // The calendar looks at it, and asks before it adds anything
+            "dates" => return self.say(json!({ "e": "dates", "path": real.to_string_lossy() })),
             "pdf" | "web" | "video" => {
                 return self.say(json!({ "e": "link", "url": names::url(&real) }))
             }
@@ -1388,6 +1418,49 @@ impl Serve {
         self.tell_sound();
     }
 
+    /// Every picture and video there is. The page has only the months at first, and asks for what it shows.
+    /// `wanted` is one that someone wants to see: its number comes with them, or -1.
+    fn look_for_photos(&mut self, wanted: PathBuf) {
+        let folders = photos::folders(&self.places.home);
+        self.aside(
+            move || photos::all(&folders),
+            move |s, all| {
+                // The same as before keeps its number, so nothing is asked for again
+                if *s.photos != all || s.photos_no == 0 {
+                    s.photos = Arc::new(all);
+                    // Not one that the service before this one used
+                    s.photos_no = (s.photos_no + 1).max(now().unsigned_abs());
+                }
+                let months: Vec<Value> = photos::months(&s.photos)
+                    .into_iter()
+                    .map(|(name, n)| json!({"name": name, "n": n}))
+                    .collect();
+                let at = s.photos.iter().position(|p| p.path == wanted);
+                let at = at.map_or(-1, |i| i as i64);
+                let v = json!({"e": "photos", "v": s.photos_no, "n": s.photos.len(), "months": months,
+                    "at": at, "asked": names::tell(&wanted)});
+                s.say(v);
+            },
+        );
+    }
+
+    fn shots(&mut self, no: u64, from: u64, count: u64) {
+        if no != self.photos_no {
+            return;
+        }
+        let from = (from as usize).min(self.photos.len());
+        let to = (from + count.min(300) as usize).min(self.photos.len());
+        let rows: Vec<Value> = self.photos[from..to]
+            .iter()
+            .map(|p| {
+                let path = names::tell(&p.path);
+                let kind = words::kind(names::last(&path));
+                json!({"n": names::shown(names::last(&path)), "k": kind, "w": photos::when(p.at), "p": path})
+            })
+            .collect();
+        self.say(json!({"e": "shots", "v": no, "from": from, "rows": rows}));
+    }
+
     /// Nothing is being looked at any more.
     fn shut(&mut self) {
         self.looking += 1;
@@ -1433,7 +1506,6 @@ fn small_worker(wants: Small, kept: PathBuf, tell: Sender<Heard>) {
     std::thread::spawn(move || {
         // Scrolling comes first
         let _ = rustix::process::setpriority_process(None, 10);
-        picture::tidy(&kept);
         loop {
             let (path, side) = {
                 let mut all = wants.0.lock().unwrap_or_else(|e| e.into_inner());

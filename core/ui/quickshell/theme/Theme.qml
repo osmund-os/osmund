@@ -383,7 +383,8 @@ Singleton {
         titlebar_buttons: "right-icons",
         gaps_in_px: 6,
         gaps_out_px: 10,
-        border_px: 1
+        border_px: 1,
+        flea_layout: "osmund"
     })
     property var layout: t.defaultLayout
     readonly property string barPosition: String((t.layout && t.layout.bar) || "top")
@@ -394,6 +395,18 @@ Singleton {
     readonly property string titlebarButtons: String((t.layout && t.layout.titlebar_buttons) || "right-icons")
     readonly property bool isBottomTaskbar: t.barPosition === "bottom"
     readonly property bool isLeftDock: t.dockMode === "left-rail"
+    function _fleaLayoutForId(id) {
+        const s = String(id || "").trim().toLowerCase();
+        if (s === "macos" || s === "mac" || s === "apple" || s === "ios" || s === "finder") return "finder";
+        if (s === "windows-11" || s === "win11" || s === "windows" || s === "explorer") return "explorer";
+        if (s === "ubuntu" || s === "android" || s === "files") return "files";
+        if (s === "omarchy" || s === "commander") return "commander";
+        return "osmund";
+    }
+    // Active cross-platform Flea / Mobile Files layout mode: osmund | finder | explorer | files | commander.
+    readonly property string fleaLayout: t.phone
+        ? (t.phoneIos ? "finder" : t.phoneAndroid ? "files" : "osmund")
+        : String((t.layout && t.layout.flea_layout) || t._fleaLayoutForId(t.layout && t.layout.id))
 
     function _applyLayout(raw) {
         try {
@@ -527,9 +540,11 @@ Singleton {
     readonly property var phoneTints: ({
         dialer: "#1fb441", messages: "#1fb441", contacts: "#7d8089",
         camera: "#3c3e44", clock: "#0c0c0d", settings: "#64666e",
-        terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8",
-        display: "#3a5bd9", sounds: "#e8305a", buttons: "#64666e",
-        privacy: "#1f5fd6", developer: "#111113", about: "#64666e"
+        terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8", bluetooth: "#0a72e8",
+        display: "#3a5bd9", sounds: "#e8305a", notifications: "#e8305a", battery: "#1fb441", ai: "#7a4fd6", buttons: "#64666e",
+        calculator: "#c96a12", notes: "#b98900", calendar: "#d93a3a", photos: "#8a3fc4", weather: "#1c7fd6",
+        privacy: "#1f5fd6", developer: "#111113", about: "#64666e",
+        updates: "#1fb441", backup: "#0a72e8"
     })
     function phoneTint(app) { return t.phoneTints[app] || "#4a5bd0"; }
 

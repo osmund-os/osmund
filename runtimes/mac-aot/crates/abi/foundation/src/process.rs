@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn lseek(fd: i32, by: i64, from: i32) -> i64;
     fn ftruncate(fd: i32, size: i64) -> i32;
     fn fsync(fd: i32) -> i32;
-    fn open(path: *const i8, flags: i32, ...) -> i32;
+    fn open(path: *const std::ffi::c_char, flags: i32, ...) -> i32;
     fn pipe2(fds: *mut i32, flags: i32) -> i32;
     fn poll(fds: *mut PollFd, n: u64, wait: i32) -> i32;
     #[cfg(unix)]

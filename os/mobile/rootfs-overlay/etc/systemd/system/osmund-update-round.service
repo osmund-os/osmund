@@ -1,0 +1,13 @@
+[Unit]
+Description=Look for an update, and install it at night if the owner chose that
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/osmund-update round
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes
+ProtectHome=yes
+UMask=0022

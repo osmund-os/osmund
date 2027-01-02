@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/core/pe",
     "crates/core/aot",
+    "crates/core/win-abi-macro",
     "crates/core/platform",
     "crates/core/runtime",
     "crates/abi/ntdll",

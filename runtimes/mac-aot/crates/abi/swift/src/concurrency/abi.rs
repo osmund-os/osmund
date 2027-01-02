@@ -66,7 +66,7 @@ pub extern "C" fn obuntu_aot_take_async_tail(out: *mut AsyncTail) -> u64 {
     0
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" {
     fn obuntu_aot_swift_tail_call(tail: *const AsyncTail);
 }
@@ -76,7 +76,7 @@ pub fn then(call: SwiftCall) {
     let in_chain = IN_RUN_CHAIN.with(|c| c.get());
     let in_entry = ASYNC_ENTRY_DEPTH.with(|d| d.get() > 0);
     if !in_chain && !in_entry && crate::stdlib::external_stdlib().has_concurrency {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let tail = AsyncTail {
                 func: call.func,

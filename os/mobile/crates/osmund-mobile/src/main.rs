@@ -11,7 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
-use osmund_core::{resolve_theme, OsAdapter, SecurityAuditor, ThemeTarget};
+use osmund_core::{
+    resolve_theme, AppPermission, AppPermissionEnforcer, LocationPrivacyMode, OsAdapter,
+    SecurityAuditor, SystemPrivacyEnforcer, ThemeTarget,
+};
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
 use osmund_mcp::SafetyPolicy;
 use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
@@ -28,6 +31,7 @@ use osmund_mobile::mcp_server::{
 use osmund_mobile::nfcd::run_nfcd_selftest;
 use osmund_mobile::ota::{render_ota_status_json, OtaStateSnapshot};
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
+use osmund_mobile::privacy::MobilePrivacyEnforcer;
 use osmund_mobile::safe_area::{parse_dead_zone_spec, DisplaySafeArea, EdgeInsets};
 use osmund_mobile::sandbox::{
     assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
@@ -187,6 +191,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             cmd_bench(&parsed.device, parsed.track, parsed.json_mode)
         }
         "wifi-qr" => cmd_wifi_qr(rest),
+        "privacy" => cmd_privacy(rest),
         other => Err(format!(
             "unknown subcommand '{other}'. Run `osmund-mobile --help`."
         )),
@@ -1331,6 +1336,86 @@ fn cmd_wifi_qr(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn cmd_privacy(args: &[String]) -> Result<(), String> {
+    let enforcer = MobilePrivacyEnforcer::from_env();
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    match sub {
+        "status" => {
+            if args.iter().any(|a| a == "--json") {
+                println!("{}", enforcer.render_status_json()?);
+            } else {
+                let sys = enforcer.active_system_policy()?;
+                println!(
+                    "OSmund Mobile Privacy: camera={}, mic={}, sensors={}, location={}, wifi-idle={}m, bt-idle={}m",
+                    sys.camera_allowed,
+                    sys.microphone_allowed,
+                    sys.sensors_allowed,
+                    sys.location_mode,
+                    sys.idle_radio.wifi_idle_minutes(),
+                    sys.idle_radio.bluetooth_idle_minutes()
+                );
+            }
+            Ok(())
+        }
+        "app-get" => {
+            let app_id = args
+                .get(1)
+                .ok_or_else(|| "usage: osmund-mobile privacy app-get <app-id>".to_string())?;
+            let pol = enforcer.active_policy(app_id)?;
+            println!("{}", pol.to_json());
+            Ok(())
+        }
+        "app-set" => {
+            let (Some(app_id), Some(perm_raw), Some(val_raw)) =
+                (args.get(1), args.get(2), args.get(3))
+            else {
+                return Err(
+                    "usage: osmund-mobile privacy app-set <app-id> <network|camera|microphone|sensors|location|clipboard> <on|off>"
+                        .into(),
+                );
+            };
+            let perm = AppPermission::from_str(perm_raw)?;
+            let allowed = parse_bool_switch(val_raw)?;
+            let pol = enforcer.set_app_permission(app_id, perm, allowed)?;
+            println!("{}", pol.to_json());
+            Ok(())
+        }
+        "idle-radio" => {
+            let (Some(radio), Some(mins_raw)) = (args.get(1), args.get(2)) else {
+                return Err(
+                    "usage: osmund-mobile privacy idle-radio <wifi|bluetooth> <minutes>".into(),
+                );
+            };
+            let mins = mins_raw
+                .parse::<u32>()
+                .map_err(|_| format!("invalid minutes value: {mins_raw}"))?;
+            let sys = enforcer.set_idle_radio_minutes(radio, mins)?;
+            println!("{}", sys.to_json());
+            Ok(())
+        }
+        "location" => {
+            let mode_raw = args.get(1).ok_or_else(|| {
+                "usage: osmund-mobile privacy location <block|coarse|precise>".to_string()
+            })?;
+            let mode = LocationPrivacyMode::from_str(mode_raw)?;
+            let sys = enforcer.set_location_mode(mode)?;
+            println!("{}", sys.to_json());
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown privacy subcommand '{other}' (expected status|app-get|app-set|idle-radio|location)"
+        )),
+    }
+}
+
+fn parse_bool_switch(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "allow" => Ok(true),
+        "off" | "false" | "0" | "deny" | "block" => Ok(false),
+        other => Err(format!("invalid switch value '{other}' (expected on|off)")),
+    }
+}
+
 fn print_usage() {
     println!(
         "osmund-mobile — Native-Linux-First Hardware-Agnostic OSmund Mobile CLI\n\
@@ -1356,6 +1441,7 @@ USAGE:\n\
   osmund-mobile safe-area cut [--watch] | whole SCREEN    (what osmund-wm cut off a damaged screen, and the whole of it for five seconds)\n\
   osmund-mobile safe-area show|set|reset|render-wm [--device <codename>] [--top N] [--bottom N] [--left N] [--right N] [--dead-zone x,y,w,h[,label]] [--preset <name>] [--write <path>] [--json]\n\
   osmund-mobile wifi-qr encode|parse [--ssid <S>] [--security wpa|sae|wep|open] [--password-stdin] [--hidden] [--png <OUT.png>] [--payload-stdin]\n\
+  osmund-mobile privacy status|app-get|app-set|idle-radio|location [...]\n\
   osmund-mobile nfcd-selftest\n\
   osmund-mobile daemon [--device <codename>] [--track ...] [--state-out <path>] [--once]\n\
   osmund-mobile bench [--device <codename> | --profile <toml>] [--track ...] [--json]"

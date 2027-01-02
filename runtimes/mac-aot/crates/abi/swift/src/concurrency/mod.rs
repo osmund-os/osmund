@@ -172,9 +172,9 @@ fn priority_type() -> u64 {
     static T: OnceLock<u64> = OnceLock::new();
     *T.get_or_init(|| plain("TaskPriority", "ScP", 1))
 }
-extern "sysv64" fn priority_accessor(_request: usize) -> metadata::MetadataResponse {
+crate::swift_abi_fn! { fn priority_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: priority_type() as *const c_void, state: 0 }
-}
+} }
 macro_rules! priorities {
     ($($name:literal, $value:literal, $entry:ident, $body:ident;)*) => {
         $(
@@ -218,9 +218,9 @@ fn cancellation_type() -> u64 {
         md
     })
 }
-extern "sysv64" fn cancellation_accessor(_request: usize) -> metadata::MetadataResponse {
+crate::swift_abi_fn! { fn cancellation_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: cancellation_type() as *const c_void, state: 0 }
-}
+} }
 /// A `CancellationError` (+1).
 pub fn cancellation_error() -> u64 {
     box_error(cancellation_type(), 0)
@@ -239,9 +239,9 @@ fn main_actor() -> (u64, u64) {
         (md as u64, alloc_object(md as u64, 32))
     })
 }
-extern "sysv64" fn main_actor_accessor(_request: usize) -> metadata::MetadataResponse {
+crate::swift_abi_fn! { fn main_actor_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: main_actor().0 as *const c_void, state: 0 }
-}
+} }
 // MainActor.shared (+1)
 extern "C" fn body_main_actor_shared(f: &mut SwiftFrame) {
     f.ret1(retain(main_actor().1));
@@ -302,9 +302,9 @@ fn group_descriptors(throwing: bool) -> (u64, u64) {
 }
 macro_rules! group_accessors {
     ($($name:ident, $throwing:literal, $which:tt;)*) => {$(
-        extern "sysv64" fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+        $crate::swift_abi_fn! { fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
             gtype::access(group_descriptors($throwing).$which, [a, b, c])
-        }
+        } }
     )*};
 }
 group_accessors! {
@@ -398,15 +398,15 @@ fn continuation_descriptor(checked: bool) -> u64 {
         d
     })
 }
-extern "sysv64" fn checked_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+crate::swift_abi_fn! { fn checked_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(continuation_descriptor(true), [a, b, c])
-}
-extern "sysv64" fn unsafe_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+} }
+crate::swift_abi_fn! { fn unsafe_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(continuation_descriptor(false), [a, b, c])
-}
-extern "sysv64" fn task_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+} }
+crate::swift_abi_fn! { fn task_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(task_descriptor(), [a, b, c])
-}
+} }
 
 /// An async method that was removed from its class: calling it is an error in the app.
 extern "C" fn body_deleted_method(_: &mut SwiftFrame) {

@@ -108,15 +108,26 @@ compositor="${OSMUND_COMPOSITOR:-Hyprland}"
 if [[ "$compositor" != "Hyprland" ]]; then
   if command -v "$compositor" >/dev/null 2>&1 || [[ -x "$compositor" ]]; then
     started=$SECONDS
+    # Our own session brings our own shell, and `qs` means that shell. Only for what runs in it, so that the
+    # desktop we fall back to knows nothing of this.
+    own=()
+    if [[ -n "${OSMUND_OWN_SESSION:-}" ]] && command -v osmund-shell >/dev/null 2>&1; then
+      own=(env "PATH=${OSMUND_OWN_BIN:-/usr/lib/osmund/own-session}:${PATH}" OSMUND_SHELL_ENGINE=osmund-shell XDG_CURRENT_DESKTOP=osmund:Hyprland)
+    fi
     set +e
-    "$compositor" "$@"
+    "${own[@]}" "$compositor" "$@"
     rc=$?
     set -e
     case "$rc" in 0|129|130|143) exit "$rc" ;; esac
     (( SECONDS - started < 10 )) || exit "$rc"
+    # Those were for the other one
+    [[ -z "${OSMUND_OWN_SESSION:-}" ]] || set --
+    unset OSMUND_OWN_SESSION OSMUND_COMPOSITOR
     printf 'obuntu-session: %s exited %s; falling back to Hyprland\n' "$compositor" "$rc" >&2
   else
     printf 'obuntu-session: %s is not installed; falling back to Hyprland\n' "$compositor" >&2
+    [[ -z "${OSMUND_OWN_SESSION:-}" ]] || set --
+    unset OSMUND_OWN_SESSION OSMUND_COMPOSITOR
   fi
 fi
 exec Hyprland "$@"

@@ -6,10 +6,23 @@ use crate::{ExecPlatform, MemProt, OsPlatform};
 use std::ffi::c_void;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_arch = "x86_64")]
 const SYS_ARCH_PRCTL: i64 = 158;
+#[cfg(target_arch = "x86_64")]
 const SYS_FUTEX: i64 = 202;
+#[cfg(target_arch = "aarch64")]
+const SYS_FUTEX: i64 = 98;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+const SYS_FUTEX: i64 = 202;
+#[cfg(target_arch = "x86_64")]
 const ARCH_SET_GS: i64 = 0x1001;
+#[cfg(target_arch = "x86_64")]
 const ARCH_GET_GS: i64 = 0x1004;
+
+#[cfg(not(target_arch = "x86_64"))]
+std::thread_local! {
+    static NON_X86_TEB_BASE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 const FUTEX_WAIT_PRIVATE: i64 = 128;
 const FUTEX_WAKE_PRIVATE: i64 = 129;
@@ -108,21 +121,36 @@ impl ExecPlatform for LinuxPlatform {
     }
 
     fn install_teb_gs(&self, teb_addr: usize) -> Result<(), String> {
-        let rc = unsafe { syscall(SYS_ARCH_PRCTL, ARCH_SET_GS, teb_addr) };
-        if rc == 0 {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let rc = unsafe { syscall(SYS_ARCH_PRCTL, ARCH_SET_GS, teb_addr) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(format!("arch_prctl(ARCH_SET_GS, 0x{teb_addr:x}) failed: {rc}"))
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            NON_X86_TEB_BASE.with(|slot| slot.set(teb_addr));
             Ok(())
-        } else {
-            Err(format!("arch_prctl(ARCH_SET_GS, 0x{teb_addr:x}) failed: {rc}"))
         }
     }
 
     fn get_teb_gs(&self) -> Result<usize, String> {
-        let mut val: usize = 0;
-        let rc = unsafe { syscall(SYS_ARCH_PRCTL, ARCH_GET_GS, &mut val as *mut usize) };
-        if rc == 0 {
-            Ok(val)
-        } else {
-            Err(format!("arch_prctl(ARCH_GET_GS) failed: {rc}"))
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut val: usize = 0;
+            let rc = unsafe { syscall(SYS_ARCH_PRCTL, ARCH_GET_GS, &mut val as *mut usize) };
+            if rc == 0 {
+                Ok(val)
+            } else {
+                Err(format!("arch_prctl(ARCH_GET_GS) failed: {rc}"))
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            Ok(NON_X86_TEB_BASE.with(|slot| slot.get()))
         }
     }
 }
@@ -181,7 +209,7 @@ pub fn probe_arch_prctl_gs() -> bool {
     LinuxPlatform.get_teb_gs().is_ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
 

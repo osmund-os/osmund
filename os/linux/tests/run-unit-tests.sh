@@ -53,6 +53,8 @@ for req_mod in companion.native_app_tests; do
   fi
 done
 
+run "ai hub copy" bash "$ROOT/../../ai/scripts/check-hub-copy.sh"
+
 # Tool tests (practice VM) — only if tools/ exists in this workspace
 if [[ -d "$ROOT/tools" ]]; then
   while IFS= read -r f; do
@@ -82,13 +84,15 @@ run "test-upstream-sync.py" python3 "$ROOT/tests/test-upstream-sync.py"
 run "test-setup-gui.py" python3 "$ROOT/tests/test-setup-gui.py"
 run "test-installer-alongside.sh" bash "$ROOT/tests/test-installer-alongside.sh"
 run "test-hypridle-sources.sh" bash "$ROOT/tests/test-hypridle-sources.sh"
+run "test-lock-rules.sh" bash "$ROOT/tests/test-lock-rules.sh"
+run "test-close-asks-first.sh" bash "$ROOT/tests/test-close-asks-first.sh"
 run "test-hyprlock-layout.py" python3 "$ROOT/tests/test-hyprlock-layout.py"
 run "test-fast-login.sh" bash "$ROOT/tests/test-fast-login.sh"
 run "test-setup-signin.sh" bash "$ROOT/tests/test-setup-signin.sh"
 run "test-keep-awake-nolock.sh" bash "$ROOT/tests/test-keep-awake-nolock.sh"
 
 # Shell tests that use stand-in programs only
-for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh; do
+for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh test-own-greeter-and-tools.sh; do
   [[ -f "$ROOT/tests/$t" ]] && run "$t" bash "$ROOT/tests/$t"
 done
 
@@ -102,6 +106,7 @@ run "qml-smoke-access" bash "$ROOT/tests/qml-smoke-access.sh"
 run "qml-smoke-cooling" bash "$ROOT/tests/qml-smoke-cooling.sh"
 run "qml-smoke-ask-ai" bash "$ROOT/tests/qml-smoke-ask-ai.sh"
 run "qml-smoke-phone" bash "$ROOT/tests/qml-smoke-phone.sh"
+run "qml-smoke-phone-hub" bash "$ROOT/tests/qml-smoke-phone-hub.sh"
 run "qml-smoke-voice" bash "$ROOT/tests/qml-smoke-voice.sh"
 run "qml-smoke-problems" bash "$ROOT/tests/qml-smoke-problems.sh"
 run "qml-smoke-home-grid" bash "$ROOT/tests/qml-smoke-home-grid.sh"
@@ -113,6 +118,8 @@ run "qml-smoke-capture" bash "$ROOT/tests/qml-smoke-capture.sh"
 run "qml-smoke-share-picker" bash "$ROOT/tests/qml-smoke-share-picker.sh"
 run "qml-smoke-polkit" bash "$ROOT/tests/qml-smoke-polkit.sh"
 run "qml-smoke-lock" bash "$ROOT/tests/qml-smoke-lock.sh"
+run "test-desktop-lock-qml" bash "$ROOT/tests/test-desktop-lock-qml.sh"
+run "test-responsive-controls-qml" bash "$ROOT/tests/test-responsive-controls-qml.sh"
 run "qml-smoke-installer" bash "$ROOT/tests/qml-smoke-installer.sh"
 
 run "test-privacy-hwctl.sh" bash "$ROOT/tests/test-privacy-hwctl.sh"

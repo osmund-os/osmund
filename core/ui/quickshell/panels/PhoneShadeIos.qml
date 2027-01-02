@@ -73,10 +73,13 @@ Item {
         x: 28
         y: view.gridY + view.side + view.big + 2 * view.gap
         spacing: Math.floor((view.width - 56 - 4 * view.big) / 3)
-        PhoneRound { key: "bluetooth"; name: "Bluetooth"; icon: "bluetooth"; width: view.big; unlit: view.card; on: view.shade.isOn("bluetooth"); onPressed: view.shade.go("bluetooth") }
+        PhoneRound { key: "bluetooth"; name: "Bluetooth"; icon: "bluetooth"; width: view.big; unlit: view.card; on: view.shade.isOn("bluetooth"); onTouched: view.shade.press("bluetooth"); onLetGo: view.shade.letGo(); onPressed: if (!view.shade.wasHeld) view.shade.go("bluetooth") }
         PhoneRound { key: "settings"; name: "Settings"; icon: "settings"; width: view.big; unlit: view.card; onPressed: view.shade.go("settings") }
         PhoneRound { key: "half"; name: "Damaged screen"; icon: "half"; width: view.big; unlit: view.card; lit: "white"; on: view.shade.isOn("half"); onPressed: view.shade.go("half") }
-        PhoneRound { key: "about"; name: "About this phone"; icon: "info"; width: view.big; unlit: view.card; onPressed: view.shade.go("about") }
+        PhoneRound {
+            key: "notifications"; name: "Notifications" + (view.shade && view.shade.hasNotes ? ", " + view.shade.notes.many + " new" : ""); icon: "bell"; width: view.big; unlit: view.card; onPressed: view.shade.go("notifications")
+            Rectangle { visible: !!view.shade && view.shade.hasNotes; anchors.right: parent.right; width: 26; height: 26; radius: 13; color: Theme.c.red; Text { anchors.centerIn: parent; text: view.shade && view.shade.hasNotes ? view.shade.notes.many : ""; color: Theme.onColor(Theme.c.red); font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold } }
+        }
     }
     // In words: what it is connected to, and the battery
     Column {

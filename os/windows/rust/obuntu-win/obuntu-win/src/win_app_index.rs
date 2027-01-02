@@ -9,7 +9,7 @@
 //! 6. Well-known GUI / developer executables on `PATH`
 //!
 //! Writes atomically to `%LOCALAPPDATA%\OSmund\current\installed-apps.json` and mirrors
-//! to `%USERPROFILE%\.config\osmund\installed-apps.json` so both `obuntu-win-shell.exe`
+//! to `%USERPROFILE%\.config\osmund\installed-apps.json` so both `osmund-win-shell.exe`
 //! and shared Quickshell `MenuOverlay.qml` load all installed apps in <1 ms.
 
 #![cfg(windows)]

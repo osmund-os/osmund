@@ -44,6 +44,8 @@ pub struct BundleInspection {
     pub executable_name: String,
     pub short_version: String,
     pub min_macos: String,
+    /// `true` when the bundle uses iOS flat layout (`<App>.app/Info.plist`) rather than macOS `Contents/`.
+    pub is_ios: bool,
     pub main_executable: PathBuf,
     pub main_slices: Vec<FatSlice>,
     pub frameworks_and_dylibs: Vec<BundleBinary>,
@@ -52,11 +54,19 @@ pub struct BundleInspection {
     pub plist_strings: BTreeMap<String, String>,
 }
 
-/// Inspect a macOS `.app` bundle at install time: Info.plist, executables, embedded frameworks,
-/// `.nib`/`.storyboardc`, and `Assets.car` catalogs.
+/// Inspect a macOS or iOS `.app` bundle at install time: Info.plist, executables, embedded
+/// frameworks, `.nib`/`.storyboardc`, and `Assets.car` catalogs.
 pub fn inspect_app_bundle(bundle_path: &Path) -> Result<BundleInspection> {
     let contents = bundle_path.join("Contents");
-    let plist_path = contents.join("Info.plist");
+    let macos_plist = contents.join("Info.plist");
+    let ios_plist = bundle_path.join("Info.plist");
+    let (is_ios, plist_path) = if macos_plist.is_file() {
+        (false, macos_plist)
+    } else if ios_plist.is_file() {
+        (true, ios_plist)
+    } else {
+        (false, macos_plist)
+    };
     let plist_bytes = fs::read(&plist_path)?;
     let plist = parse_plist(&plist_bytes)?;
 
@@ -81,7 +91,8 @@ pub fn inspect_app_bundle(bundle_path: &Path) -> Result<BundleInspection> {
         .to_owned();
     let min_macos = plist
         .get_str("LSMinimumSystemVersion")
-        .unwrap_or("11.0")
+        .or_else(|| plist.get_str("MinimumOSVersion"))
+        .unwrap_or(if is_ios { "15.0" } else { "11.0" })
         .to_owned();
 
     let mut plist_strings = BTreeMap::new();
@@ -102,18 +113,30 @@ pub fn inspect_app_bundle(bundle_path: &Path) -> Result<BundleInspection> {
         }
     }
 
-    let main_executable = contents.join("MacOS").join(&executable_name);
+    let main_executable = if is_ios {
+        bundle_path.join(&executable_name)
+    } else {
+        contents.join("MacOS").join(&executable_name)
+    };
     let main_slices = slices_of(&main_executable)?;
 
     let mut frameworks_and_dylibs = Vec::new();
-    let fw_dir = contents.join("Frameworks");
+    let fw_dir = if is_ios {
+        bundle_path.join("Frameworks")
+    } else {
+        contents.join("Frameworks")
+    };
     if fw_dir.is_dir() {
         scan_frameworks_dir(bundle_path, &fw_dir, &mut frameworks_and_dylibs);
     }
 
     let mut nibs = Vec::new();
     let mut asset_catalogs = Vec::new();
-    let res_dir = contents.join("Resources");
+    let res_dir = if is_ios {
+        bundle_path.to_path_buf()
+    } else {
+        contents.join("Resources")
+    };
     if res_dir.is_dir() {
         scan_resources_dir(bundle_path, &res_dir, &mut nibs, &mut asset_catalogs, 0);
     }
@@ -125,6 +148,7 @@ pub fn inspect_app_bundle(bundle_path: &Path) -> Result<BundleInspection> {
         executable_name,
         short_version,
         min_macos,
+        is_ios,
         main_executable,
         main_slices,
         frameworks_and_dylibs,

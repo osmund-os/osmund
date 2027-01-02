@@ -1,6 +1,6 @@
 //! Native Zero-WSL Obuntu `.deb` Package Engine, `apt`/`dpkg` CLI, Identical
 //! Obuntu/Linux Command Shims (`%LOCALAPPDATA%\Obuntu\linux-bin\`), and Optional
-//! WSL2 Removal (`obuntu-win linux purge-wsl`).
+//! WSL2 Removal (`osmund-win linux purge-wsl`).
 //!
 //! Runs with 0 MB WSL2/Hyper-V VM overhead at full native NTFS speed.
 
@@ -222,7 +222,7 @@ pub fn disable_obuntu_native(keep_packages: bool, dry_run: bool) -> Result<(), S
     }
     let _ = std::fs::remove_file(&marker);
     println!(
-        "[obuntu-native] Undone & disabled cleanly (shims removed, User PATH cleaned{}). Re-enable anytime with `obuntu-win linux enable`.",
+        "[obuntu-native] Undone & disabled cleanly (shims removed, User PATH cleaned{}). Re-enable anytime with `osmund-win linux enable`.",
         if keep_packages { ", packages kept" } else { ", rootfs removed" }
     );
     Ok(())
@@ -232,7 +232,7 @@ pub fn disable_obuntu_native(keep_packages: bool, dry_run: bool) -> Result<(), S
 /// directly on the Windows host filesystem & network with 0 MB VM RAM.
 pub fn run_obuntu_shell(args: &[String]) -> Result<(), String> {
     let sh = find_posix_bash().ok_or(
-        "No native POSIX shell found yet. Run `obuntu-win apt install git` or `obuntu-win apt install busybox` (zero VM).",
+        "No native POSIX shell found yet. Run `osmund-win apt install git` or `osmund-win apt install busybox` (zero VM).",
     )?;
     let lbin = default_linux_bin_dir();
     let obin = default_state_root().join("bin");
@@ -541,13 +541,13 @@ pub fn remove_deb_from(pkg_name: &str, rootfs: &Path, linux_bin: &Path) -> Resul
 
 pub fn install_linux_shims(dry_run: bool) -> Result<usize, String> {
     let bin_dir = default_linux_bin_dir();
-    let obuntu_exe = obuntu_win_core::theme::default_bin_dir().join("obuntu-win.exe");
+    let obuntu_exe = obuntu_win_core::theme::default_bin_dir().join("osmund-win.exe");
     let exe_str = if obuntu_exe.is_file() {
         obuntu_exe.display().to_string()
     } else {
         std::env::current_exe()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "obuntu-win.exe".into())
+            .unwrap_or_else(|_| "osmund-win.exe".into())
     };
 
     if dry_run {
@@ -571,15 +571,15 @@ pub fn install_linux_shims(dry_run: bool) -> Result<usize, String> {
     let exe_path = if obuntu_exe.is_file() {
         obuntu_exe.clone()
     } else {
-        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("obuntu-win.exe"))
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("osmund-win.exe"))
     };
     let exe_posix = exe_str.replace('\\', "/");
     let mut count = 0usize;
     let mut hardlinked = 0usize;
     for &(shim, target) in NATIVE_LINUX_SHIMS {
-        // 1. Prefer zero-cmd.exe NTFS hardlink (`<shim>.exe` -> `obuntu-win.exe`, 0 extra bytes,
+        // 1. Prefer zero-cmd.exe NTFS hardlink (`<shim>.exe` -> `osmund-win.exe`, 0 extra bytes,
         //    immune to cmd.exe `%*` metacharacter injection!). Falls back cleanly to hardened `.cmd`
-        //    if `linux-bin` is on a different volume than `obuntu-win.exe`.
+        //    if `linux-bin` is on a different volume than `osmund-win.exe`.
         let exe_shim = bin_dir.join(format!("{shim}.exe"));
         let cmd_shim = bin_dir.join(format!("{shim}.cmd"));
         let _ = std::fs::remove_file(&exe_shim);
@@ -638,7 +638,7 @@ pub fn remove_linux_shims() -> Result<(), String> {
 }
 
 // ============================================================================
-// 3. Optional WSL2 Removal (`obuntu-win linux purge-wsl`)
+// 3. Optional WSL2 Removal (`osmund-win linux purge-wsl`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -731,7 +731,7 @@ pub fn purge_wsl(dry_run: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 4. Native Obuntu/Linux Command Dispatcher (`obuntu-win linux cmd ...`)
+// 4. Native Obuntu/Linux Command Dispatcher (`osmund-win linux cmd ...`)
 // ============================================================================
 
 pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
@@ -898,7 +898,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
             apply_theme(id, false).map(|_| ())
         }
         "obuntu-mcp" => {
-            let mut c = Command::new(bin_dir.join("obuntu-win.exe"));
+            let mut c = Command::new(bin_dir.join("osmund-win.exe"));
             c.arg("mcp").args(args);
             let _ = c.status();
             Ok(())
@@ -947,7 +947,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
             let mode = args.first().map(String::as_str).unwrap_or("region");
             match mode {
                 "region" => {
-                    let _ = Command::new(bin_dir.join("obuntu-win-shell.exe"))
+                    let _ = Command::new(bin_dir.join("osmund-win-shell.exe"))
                         .arg("--snip")
                         .spawn();
                 }
@@ -987,7 +987,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "obuntu-notes" => {
-            let mut c = Command::new(bin_dir.join("obuntu-win-shell.exe"));
+            let mut c = Command::new(bin_dir.join("osmund-win-shell.exe"));
             c.arg("--notes").args(args);
             let _ = c.spawn();
             Ok(())
@@ -1008,7 +1008,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
                                 .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         } else {
-                            let _ = Command::new(bin_dir.join("obuntu-win-shell.exe"))
+                            let _ = Command::new(bin_dir.join("osmund-win-shell.exe"))
                                 .arg("--security")
                                 .spawn();
                         }
@@ -1104,7 +1104,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
                 }
                 return Ok(());
             }
-            Err(format!("install Git or busybox (`obuntu-win apt install busybox`) for native '{cmd}'"))
+            Err(format!("install Git or busybox (`osmund-win apt install busybox`) for native '{cmd}'"))
         }
         other => {
             if let Some(res) = crate::win_qml_bridge::dispatch_qml_shim(other, args) {
@@ -1358,7 +1358,7 @@ fn dispatch_hyprctl_single(args: &[String]) -> Result<(), String> {
         "version" => {
             let v = serde_json::json!({
                 "branch": "master",
-                "tag": "obuntu-win-wm",
+                "tag": "osmund-win-wm",
                 "version": env!("CARGO_PKG_VERSION"),
                 "flags": ["win32", "dwm", "obuntu"]
             });
@@ -1558,7 +1558,7 @@ pub fn apt_cli(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "install" => {
-            let target = args.get(1).ok_or("usage: obuntu-win apt install <package-or-file.deb>")?;
+            let target = args.get(1).ok_or("usage: osmund-win apt install <package-or-file.deb>")?;
             let p = Path::new(target);
             if p.is_file() && target.to_ascii_lowercase().ends_with(".deb") {
                 let rec = install_deb_into(p, &default_rootfs_dir(), &default_linux_bin_dir())?;
@@ -1605,7 +1605,7 @@ pub fn apt_cli(args: &[String]) -> Result<(), String> {
             }
         }
         "remove" | "purge" => {
-            let pkg = args.get(1).ok_or("usage: obuntu-win apt remove <package>")?;
+            let pkg = args.get(1).ok_or("usage: osmund-win apt remove <package>")?;
             if load_dpkg_db(&default_rootfs_dir()).contains_key(pkg) {
                 let n = remove_deb_from(pkg, &default_rootfs_dir(), &default_linux_bin_dir())?;
                 println!("[apt] Removed .deb '{pkg}' ({n} files cleaned).");
@@ -1622,7 +1622,7 @@ pub fn apt_cli(args: &[String]) -> Result<(), String> {
             }
             Err(format!("package '{pkg}' not found"))
         }
-        _ => Err("usage: obuntu-win apt update|search [q]|list|install <pkg|file.deb>|remove <pkg>".into()),
+        _ => Err("usage: osmund-win apt update|search [q]|list|install <pkg|file.deb>|remove <pkg>".into()),
     }
 }
 
@@ -1644,7 +1644,7 @@ pub fn dpkg_cli(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "-I" | "--info" | "inspect" => {
-            let f = args.get(1).ok_or("usage: obuntu-win dpkg -I <file.deb>")?;
+            let f = args.get(1).ok_or("usage: osmund-win dpkg -I <file.deb>")?;
             let (c, files) = inspect_deb(Path::new(f))?;
             println!("Package:      {}", c.package);
             println!("Version:      {}", c.version);
@@ -1658,7 +1658,7 @@ pub fn dpkg_cli(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "-i" | "--install" | "install" => {
-            let f = args.get(1).ok_or("usage: obuntu-win dpkg -i <file.deb>")?;
+            let f = args.get(1).ok_or("usage: osmund-win dpkg -i <file.deb>")?;
             let rec = install_deb_into(Path::new(f), &default_rootfs_dir(), &default_linux_bin_dir())?;
             println!(
                 "[dpkg] Installed {} ({}) -> {} ({} files, {} shims).",
@@ -1671,12 +1671,12 @@ pub fn dpkg_cli(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "-r" | "--remove" | "remove" => {
-            let pkg = args.get(1).ok_or("usage: obuntu-win dpkg -r <package>")?;
+            let pkg = args.get(1).ok_or("usage: osmund-win dpkg -r <package>")?;
             let n = remove_deb_from(pkg, &default_rootfs_dir(), &default_linux_bin_dir())?;
             println!("[dpkg] Removed '{pkg}' ({n} files removed).");
             Ok(())
         }
-        _ => Err("usage: obuntu-win dpkg -l | -I <file.deb> | -i <file.deb> | -r <package>".into()),
+        _ => Err("usage: osmund-win dpkg -l | -I <file.deb> | -i <file.deb> | -r <package>".into()),
     }
 }
 
@@ -1701,10 +1701,10 @@ pub fn linux_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
                 println!("  Enabled:           {} (VM-free: {})", st.enabled, st.vm_free);
                 println!("  Command Shims:     {}/{} installed ({})", st.shims_installed, NATIVE_LINUX_SHIMS.len(), default_linux_bin_dir().display());
                 println!("  Obuntu RootFS:     {} ({} packages in dpkg status)", st.rootfs_dir, st.installed_debs);
-                println!("  Native POSIX sh:   {}", st.posix_shell.as_deref().unwrap_or("not detected (run `obuntu-win apt install busybox`)"));
+                println!("  Native POSIX sh:   {}", st.posix_shell.as_deref().unwrap_or("not detected (run `osmund-win apt install busybox`)"));
                 println!("  Zero-VM ELF Run:   {}", st.elf_runner.as_deref().unwrap_or("native PE bridge (drop blink.exe in Obuntu\\bin for raw x86_64 ELF)"));
                 println!("  WSL2 VM Feature:   {} (vmmemWSL running: {})", if st.wsl_feature_enabled { "enabled" } else { "disabled/removed" }, st.wsl_running);
-                println!("  Toggle anytime:    `obuntu-win linux enable` / `obuntu-win linux undo`");
+                println!("  Toggle anytime:    `osmund-win linux enable` / `osmund-win linux undo`");
             }
             Ok(())
         }
@@ -1712,7 +1712,7 @@ pub fn linux_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
         "remove-shims" => disable_obuntu_native(true, dry_run),
         "purge-wsl" => purge_wsl(dry_run),
         "exec" => {
-            let target = args.get(2).ok_or("usage: obuntu-win linux exec <elf-path> [args...]")?;
+            let target = args.get(2).ok_or("usage: osmund-win linux exec <elf-path> [args...]")?;
             let name = Path::new(target)
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -1736,14 +1736,14 @@ pub fn linux_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
                 return Err(format!("'{name}' exited {:?}", st.code()));
             }
             Err(format!(
-                "'{name}' is a raw Linux x86_64 ELF binary. Run `obuntu-win apt install {name}` for a native zero-VM build, or place `blink.exe` in %LOCALAPPDATA%\\Obuntu\\bin\\ for direct zero-VM userspace ELF execution."
+                "'{name}' is a raw Linux x86_64 ELF binary. Run `osmund-win apt install {name}` for a native zero-VM build, or place `blink.exe` in %LOCALAPPDATA%\\Obuntu\\bin\\ for direct zero-VM userspace ELF execution."
             ))
         }
         "cmd" => {
             let name = args.get(2).map(String::as_str).unwrap_or("uname");
             run_native_linux_cmd(name, &args[3..])
         }
-        _ => Err("usage: obuntu-win linux enable [--purge-wsl]|disable|shell [cmd...]|status|purge-wsl|exec <elf>|cmd <name>".into()),
+        _ => Err("usage: osmund-win linux enable [--purge-wsl]|disable|shell [cmd...]|status|purge-wsl|exec <elf>|cmd <name>".into()),
     }
 }
 

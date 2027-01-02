@@ -1,0 +1,23 @@
+[package]
+name = "osmund-apk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "CLI driver for OSmund native cross-platform Android .apk AOT runtime."
+
+[[bin]]
+name = "osmund-apk-aot"
+path = "src/main.rs"
+
+[dependencies]
+osmund-abi-core = { path = "../../../abi-core" }
+osmund-apk-pkg = { path = "../pkg" }
+osmund-apk-dex = { path = "../dex" }
+osmund-apk-jni = { path = "../jni" }
+osmund-apk-host = { path = "../host" }
+osmund-apk-ui = { path = "../ui" }
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+obuntu-win-abi-macro = { path = "../../core/win-abi-macro" }
 obuntu-win-aot-compiler = { path = "../../core/aot" }
 obuntu-win-platform = { path = "../../core/platform" }
 obuntu-win-runtime = { path = "../../core/runtime" }

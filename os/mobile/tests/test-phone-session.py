@@ -81,12 +81,43 @@ def test_joined_network_is_marked():
     assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
 
 
+def test_haptics_helper():
+    haptics = load("phone-haptics")
+    eff = haptics.pack_rumble_effect(30, 0x6000, 0x8000)
+    assert len(eff) == 48, f"expected 48-byte ff_effect, got {len(eff)}"
+    ev = haptics.pack_play_event(0, 1)
+    assert len(ev) == 24, f"expected 24-byte input_event, got {len(ev)}"
+    with tempfile.TemporaryDirectory() as tmp:
+        assert haptics.find_vibrator(pathlib.Path(tmp), pathlib.Path(tmp)) is None
+        assert haptics.play_pattern("reject", dev_path=pathlib.Path(tmp) / "missing") is False
+
+
+def test_fingerprint_never_starts_by_itself():
+    """Its first start writes storage that can never be put back, so only the owner turns it on."""
+    units = OVERLAY / "etc/systemd/system"
+    assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
+    fp_unit = (units / "osmund-fingerprint.service").read_text()
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in fp_unit
+    assert "Wants=osmund-hardware.service dev-trusty\\x2dipc\\x2ddev0.device\n" in fp_unit
+    assert "After=osmund-hardware.service osmund-touch.service dev-trusty\\x2dipc\\x2ddev0.device\n" in fp_unit
+    udev_gs101 = (OVERLAY / "etc/udev/rules.d/90-osmund-mobile-gs101.rules").read_text()
+    assert 'KERNEL=="trusty-ipc-dev0", TAG+="systemd"' in udev_gs101
+    image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
+    assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
+    blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()
+    assert {"blacklist sg", "blacklist goodix_fp"} <= set(blocked)
+    published = subprocess.run(["git", "ls-files", str(ROOT)], cwd=REPO, text=True, capture_output=True).stdout.split("\n")
+    for f in map(pathlib.Path, published):
+        assert f.suffix != ".app" and f.name not in ("fp-bridge", "standins.so"), f"{f} must not be published"
+
+
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
     wm_conf = (OVERLAY / "etc/osmund/mobile/osmund-wm.conf").read_text()
     session_sh = (OVERLAY / "usr/lib/osmund/mobile-phone-session").read_text()
-    assert "phone-session.qml" in conf
+    shell = (OVERLAY / "usr/lib/osmund/phone-shell").read_text()
+    assert "phone-session.qml" in shell and "phone-shell; swaymsg exit" in conf, "when the shell ends by itself, so does the session"
     assert "phone-session.qml" in wm_conf
     assert "osmund-wm ctl dispatch exit" in wm_conf
     assert "/usr/local/bin/osmund-wm" in session_sh and "--run-exec-once" in session_sh
@@ -149,6 +180,29 @@ def test_assistant_asks_and_shows_itself():
     assert not [f for f in src.glob("*.rs") if f.name != "gate.rs" and "Allowed(step" in f.read_text()]
 
 
+def test_notifications_are_other_peoples_words():
+    qml, src = REPO / "core/ui/quickshell", ROOT / "crates/osmund-notify/src"
+    session = (qml / "phone-session.qml").read_text()
+    for f in ("controls/PhoneNote.qml", "panels/PhoneLockNotes.qml", "panels/PhoneNoteSettings.qml"):
+        text = (qml / f).read_text()
+        for m in re.finditer(r"\btext: [^;\n]*(?:note\.(?:title|body|name)|modelData\.(?:title|line|name))", text):
+            if "PhoneChoice" not in text[max(0, m.start() - 200):m.start()].split("\n")[-1] and "hour." not in m.group():
+                assert "textFormat: Text.PlainText" in text[m.start():m.start() + 300], (f, m.group()[:80])
+    notes = (qml / "panels/PhoneNotes.qml").read_text()
+    assert set(re.findall(r"command: (\[.*?\])", notes)) == {'[notes.helper, "watch"]'} and "execDetached" not in notes
+    # Never over what matters more, and never on or through the lock screen
+    room = session[session.index("readonly property bool noteRoom"):].split("\n")[0]
+    for no in ("!root.locked", "!root.dark", '"incoming"', "!root.callShown", "!root.ringing", "!root.assistOpen", "!root.assistBusy", "root.sheet === null"):
+        assert no in room, no
+    assert "if (root.locked || !n) return;" in session[session.index("function noteOpen("):][:120]
+    lock = (qml / "panels/PhoneLockNotes.qml").read_text()
+    assert "act(" not in lock and "groups" not in lock, "the lock screen only has what the service made for it"
+    # What is said in the log
+    for f in src.glob("*.rs"):
+        for line in re.findall(r"e?println!\(.*", f.read_text()):
+            assert not re.search(r"title|body|name", line), (f.name, line)
+
+
 def test_labels_stay_out_of_the_process_list():
     panels = REPO / "core/ui/quickshell/panels"
     for name in ("PhoneAlarms", "PhoneClock", "PhoneAlarmEdit", "PhoneTimers", "PhoneStopwatch", "PhoneClockRing"):
@@ -194,6 +248,33 @@ def test_no_pattern_that_stops_our_engine():
             assert not re.search(r"\[\^[^\]]*\]/[imu]*g", f.read_text()), f.name
 
 
+def test_updates_and_backup():
+    qml = REPO / "core/ui/quickshell"
+    updates, backup = (qml / "panels/PhoneUpdates.qml").read_text(), (qml / "panels/PhoneBackup.qml").read_text()
+    session = (qml / "phone-session.qml").read_text()
+    # A passphrase goes in on stdin, and nothing here starts a program with one
+    assert set(re.findall(r"command: (\[.*?\])", backup)) == {'["tailscale", "status", "--json"]'} and "execDetached" not in backup
+    assert re.findall(r"execDetached\((.*?)\)", updates) == ['["systemctl", "reboot"]']
+    # A new shell is locked whatever the old one was, and only says where it is when it was asked to
+    assert 'Quickshell.env("OSMUND_SHELL_MARK")' in session and "locked" not in session[session.index('target: "keeper"'):].split("\n")[0]
+    # No key is in here but those somebody made for us: 64 digits on a line
+    keys = [l.split("#")[0].strip() for l in (OVERLAY / "usr/lib/osmund/update-keys").read_text().splitlines()]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys if k)
+    rules = json.loads((ROOT / "image/update-rules.json").read_text())
+    boot = (ROOT / "image/osmund-generic-init.sh").read_text()
+    # What the boot image writes into the phone at each start can't be an update's
+    for path in re.findall(r"cp \S+ /newroot/(\S+) ", boot):
+        if path.startswith(("usr/lib/osmund", "etc/systemd")):
+            assert path in rules["leave"], path
+    for name, target in (s.split(" ") for s in rules["start"]):
+        assert (OVERLAY / "etc/systemd/system" / name).is_file() and f"WantedBy={target}" in (OVERLAY / "etc/systemd/system" / name).read_text(), name
+    for path, _ in rules["needs"]:
+        known = path.startswith(("usr/local/bin/", "usr/share/osmund/", "usr/share/obuntu/", "opt/", "usr/lib/modules/", "usr/lib/osmund/flea", "usr/lib/osmund/ladspa", "etc/udev", "usr/lib/osmund/camera-start", "etc/systemd/system/osmund-camera", "etc/systemd/system/osmund-battery-use"))
+        assert known or list(OVERLAY.glob(path.rstrip("/") + "*")), f"{path} is nowhere in the phone's files"
+    # A service that is a link loses its name when it is disabled
+    assert '"disable"' not in re.sub(r"#.*", "", (OVERLAY / "usr/lib/osmund/mobile-factory-reset").read_text())
+
+
 def test_files():
     panels = REPO / "core/ui/quickshell/panels"
     # File names go in on stdin, never into the process list, and names from anywhere are plain text
@@ -212,6 +293,21 @@ def test_files():
     # The phone's own partitions can't be mounted with what the owner may do
     rules = (OVERLAY / "etc/polkit-1/rules.d/52-osmund-mobile-drives.rules").read_text()
     assert "filesystem-mount-system" not in rules
+
+def test_bluetooth_asks_on_its_page_only():
+    qml = REPO / "core/ui/quickshell"
+    session, state, page = ((qml / f).read_text() for f in ("phone-session.qml", "panels/PhoneBluez.qml", "panels/PhoneBluetooth.qml"))
+    # To be found and to pair: only with the page open, unlocked, lit, and nothing over it
+    line = session[session.index("readonly property bool bluePage:"):].split("\n")[0]
+    for need in ('root.panel === "bluetooth"', "!root.locked", "!root.dark", "!root.callShown", "!root.ringShown"):
+        assert need in line, need
+    # A yes comes from the page and nowhere else (PhoneAndroid uses cmd: "answer" for its own permission daemon)
+    assert [f.name for f in qml.rglob("*.qml") if 'cmd: "answer"' in f.read_text() and f.name != "PhoneAndroid.qml"] == ["PhoneBluetooth.qml"]
+    # Names and codes stay out of the process list, and names from strangers are plain text
+    assert re.findall(r"command: (\[.*?\])", state + page) == ['[radio.helper, "serve"]'] and "execDetached" not in state + page
+    for m in re.finditer(r"\btext: [^\n]*(?:modelData\.name|sheet\.who|now\.name|note\.text|blu\.how)", page):
+        assert "textFormat: Text.PlainText" in page[m.start():m.start() + 900] or "Words {" in page[page.rindex("\n", 0, m.start()):m.start()], m.group()[:80]
+
 
 def test_taps():
     """The signals this phone's screen really sends: fingers with a number, and never BTN_TOUCH."""

@@ -267,13 +267,16 @@ pub fn render_provision_bundle(cfg: &ProvisionConfig) -> Result<ProvisionBundle,
     let nft_rules = render_nftables_rules(&net_policy);
 
     let sysctl_conf = format!(
-        "# Managed by OSmund Headless — zero-friction agent kernel tuning + CE+ hardening\n\
+        "# Managed by OSmund Headless — zero-friction agent kernel tuning + console hardening\n\
 fs.inotify.max_user_watches = {INOTIFY_MAX_USER_WATCHES}\n\
 fs.inotify.max_user_instances = {INOTIFY_MAX_USER_INSTANCES}\n\
 vm.swappiness = 15\n\
 kernel.unprivileged_userns_clone = 1\n\
 kernel.kptr_restrict = 2\n\
 kernel.dmesg_restrict = 1\n\
+kernel.yama.ptrace_scope = 2\n\
+fs.protected_fifos = 2\n\
+fs.protected_regular = 2\n\
 net.ipv4.conf.all.rp_filter = 1\n\
 net.ipv4.conf.default.rp_filter = 1\n\
 net.ipv4.tcp_syncookies = 1\n\
@@ -380,6 +383,37 @@ Unattended-Upgrade::Automatic-Reboot \"false\";
             relative_path: "etc/sysctl.d/99-osmund-headless.conf".into(),
             mode: 0o644,
             content: sysctl_conf,
+        },
+        RenderedFile {
+            relative_path: "etc/ssl/osmund-pqc.cnf".into(),
+            mode: 0o644,
+            content: format!(
+                "# Managed by OSmund Headless — Post-Quantum TLS 1.3 (ML-KEM-768 hybrid)\n\
+openssl_conf = osmund_pqc_init\n\
+\n\
+[osmund_pqc_init]\n\
+ssl_conf = osmund_ssl_sect\n\
+\n\
+[osmund_ssl_sect]\n\
+system_default = osmund_tls_default\n\
+\n\
+[osmund_tls_default]\n\
+MinProtocol = TLSv1.3\n\
+Groups = {}:SecP256r1MLKEM768:X25519:P-256\n",
+                osmund_core::PqcKemAlgorithm::MlKem768X25519.tls_group_name()
+            ),
+        },
+        RenderedFile {
+            relative_path: "etc/profile.d/99-osmund-console-hardening.sh".into(),
+            mode: 0o644,
+            content: "# Managed by OSmund Headless — base console hardening\n\
+umask 027\n\
+TMOUT=900\n\
+readonly TMOUT\n\
+export TMOUT\n\
+export HISTCONTROL=ignorespace:ignoredups\n\
+export OS_TELEMETRY=0\n"
+                .into(),
         },
         RenderedFile {
             relative_path: "etc/ssh/sshd_config.d/99-osmund-headless.conf".into(),
@@ -724,7 +758,7 @@ mod tests {
             "100.64.10.2",
         );
         let bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(bundle.files.len(), 17);
+        assert_eq!(bundle.files.len(), 19);
         assert!(bundle.autoinstall_user_data.is_none());
         assert!(bundle
             .files
@@ -758,7 +792,7 @@ mod tests {
         // Enabling local LLM router adds 4 RTD3 0%-idle + Tailscale RPC systemd units
         vps.enable_local_llm_router = true;
         let llm_bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(llm_bundle.files.len(), 21);
+        assert_eq!(llm_bundle.files.len(), 23);
         assert!(llm_bundle
             .files
             .iter()

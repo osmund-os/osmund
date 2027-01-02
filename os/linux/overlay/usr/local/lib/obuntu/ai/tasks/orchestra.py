@@ -27,6 +27,7 @@ import time
 from typing import Any
 
 from ai import usage as au
+from ai.tasks import attach
 from ai.tasks import route as rt
 from ai.tasks import store
 
@@ -118,7 +119,9 @@ def add_tokens(t: dict[str, Any], tin: int, tout: int, exact: bool) -> None:
 
 def delegate(parent_id: str, prompt: str, provider: str | None = None, account: str | None = None,
              model: str | None = None, tier: str | None = None, title: str | None = None,
-             mode: str | None = None, group: str | None = None, spawn: bool = True) -> dict[str, Any]:
+             mode: str | None = None, group: str | None = None, spawn: bool = True, effort: str | None = None,
+             files: list | None = None, client_id: str | None = None, walled: bool = False,
+             origin: str | None = None) -> dict[str, Any]:
     """Start a sub-thread of `parent_id` on the same project. Cheapest capable model unless you
     name a provider/model or a size (local|small|medium|large)."""
     cli = _cli()
@@ -126,6 +129,9 @@ def delegate(parent_id: str, prompt: str, provider: str | None = None, account: 
     prompt = (prompt or "").strip()
     if not prompt:
         raise Error("describe the sub-task first")
+    again = store.client_seen(client_id)
+    if again:
+        return again
     if parent.get("archived"):
         raise Error("that thread is archived")
     if parent.get("cancelled"):
@@ -138,10 +144,13 @@ def delegate(parent_id: str, prompt: str, provider: str | None = None, account: 
     if tier is not None and tier not in ("auto", "off") + rt.TIERS_ORDER:
         raise Error("size is auto, local, small, medium or large")
     named = provider not in (None, "", "auto") or bool(model)
+    if walled:
+        wall(parent["id"])
     t = cli.new(prompt + REPORT_HINT, project=parent.get("project"), provider=provider, account=account,
                 model=model, workspace=parent.get("workspace_mode"), mode=mode or parent.get("mode"),
                 title=title or prompt.splitlines()[0].strip()[:80], spawn=False,
-                extra={"parent": parent["id"], "group": group or parent.get("group"),
+                effort=effort, files=files, client_id=client_id,
+                extra={"walled": walled or store.walled(parent["id"]), "origin": origin, "parent": parent["id"], "group": group or parent.get("group"),
                        "tier": tier or ("off" if named else "auto")})
     if parent.get("status") == "done" and not store.supervisor_alive(parent):
         with store.lock():                       # an idle parent waits for the report, then continues by itself
@@ -161,7 +170,7 @@ def result_text(t: dict[str, Any]) -> str:
     who = rt.provider_label(t.get("key")) + (f" · {t['model']}" if t.get("model") else "")
     st = {"done": "finished", "failed": "failed", "stopped": "was stopped", "limited": "hit its limit"}.get(
         t.get("status") or "", t.get("status") or "ended")
-    head = f"Sub-thread “{t.get('title')}” {st}" + (f" ({who})" if t.get("key") else "")
+    head = f"Sub-thread “{t.get('title_for_ai', t.get('title'))}” {st}" + (f" ({who})" if t.get("key") else "")
     if t.get("status") != "done" and t.get("reason"):
         head += f": {t['reason']}"
     return head + (":\n" + body[-RESULT_CHARS:] if body else ".")
@@ -202,6 +211,7 @@ def maybe_resume(tid: str) -> bool:
         t["auto_resumes"] = int(t.get("auto_resumes", 0)) + 1
         t["needs_user"] = None
         store.set_status(t, "queued", "sub-thread results are in")
+        t["queued_again"] = time.time()
         store.save(t)
     _spawn(tid)
     return True
@@ -225,33 +235,79 @@ def on_finish(tid: str) -> None:
 
 # ---- queue, steer, cancel, retry --------------------------------------------------------
 
+def wall(tid: str) -> None:
+    """From now on this thread runs only in the sandbox for phones (runner.Supervisor.walled_argv), and so does every
+    thread above it, because its report goes there and they carry on with it. There is no way back. Call it before the
+    phone's words are written anywhere."""
+    with store.lock():          # a helper chooses how to start with the same lock held
+        chain: list[dict[str, Any]] = []
+        t: dict[str, Any] | None = _get(tid)
+        while t and t["id"] not in [x["id"] for x in chain]:
+            chain.append(t)
+            _knows_phones(t)
+            if not store.walled(t["id"]) and t.get("workspace_mode") == "direct":
+                raise Error("this thread, or one above it, works in a folder itself and not in a copy, so a phone can't carry it on")
+            t = store.load(t["parent"]) if t.get("parent") else None
+        for t in reversed(chain):
+            store.set_walled(t["id"])
+        for t in chain:
+            if not t.get("walled") and not _live(t):    # a live helper sees the file and says so itself
+                put_behind_wall(t)
+                store.save(t)
+
+
+def _knows_phones(t: dict[str, Any]) -> None:
+    """Before a phone's words are written: a helper from before an update would read them outside the sandbox."""
+    if store.old_helper(t):
+        raise Error(f"“{t.get('title')}” started before the AI Hub was updated, so a phone can't write to it yet. It has to end its turn first")
+
+
+def put_behind_wall(t: dict[str, Any]) -> None:
+    if not t.get("walled"):
+        t["walled"] = True
+        t["sessions"] = {}          # the tool's own record of the conversation is outside: it gets ours instead
+        store.add_event(t, "status", "From here on it runs in the sandbox for phones: this copy of the project, and "
+                        "nothing else of yours", status=t.get("status"), walled=True)
+
+
+def extras(it: dict[str, Any]) -> dict[str, Any]:
+    """What a message carries besides its words, for its event's data."""
+    return {k: it[k] for k in ("attachments", "client_id") if it.get(k)}
+
+
 def _live(t: dict[str, Any]) -> bool:
     return t.get("status") in store.ACTIVE and store.supervisor_alive(t)
 
 
-def queue(tid: str, text: str) -> dict[str, Any]:
+def queue(tid: str, text: str, files: list | None = None, client_id: str | None = None) -> dict[str, Any]:
     """Send `text` when the current run ends (or now when the thread is idle)."""
     t = _get(tid)
     text = (text or "").strip()
     if not text:
         raise Error("write a message first")
+    if store.client_seen(client_id, t["id"]):
+        return {"queued": _live(t), "id": t["id"]}
     if _live(t):
-        store.inbox_push(t["id"], {"kind": "queue", "text": text})
+        store.inbox_push(t["id"], {"kind": "queue", "text": text, "client_id": client_id,
+                                   "attachments": attach.keep(t["id"], files or [])})
         return {"queued": True, "id": t["id"]}
-    _cli().send(t["id"], text)
+    _cli().send(t["id"], text, files=files, client_id=client_id)
     return {"queued": False, "id": t["id"]}
 
 
-def steer(tid: str, text: str) -> dict[str, Any]:
+def steer(tid: str, text: str, files: list | None = None, client_id: str | None = None) -> dict[str, Any]:
     """Interrupt the running thread now and continue with `text` (same session where possible)."""
     t = _get(tid)
     text = (text or "").strip()
     if not text:
         raise Error("write a message first")
+    if store.client_seen(client_id, t["id"]):
+        return {"steered": _live(t), "id": t["id"]}
     if _live(t):
-        store.inbox_push(t["id"], {"kind": "steer", "text": text})
+        store.inbox_push(t["id"], {"kind": "steer", "text": text, "client_id": client_id,
+                                   "attachments": attach.keep(t["id"], files or [])})
         return {"steered": True, "id": t["id"]}
-    _cli().send(t["id"], text)
+    _cli().send(t["id"], text, files=files, client_id=client_id)
     return {"steered": False, "id": t["id"]}
 
 
@@ -295,6 +351,7 @@ def escalate(tid: str, spawn: bool = True) -> dict[str, Any]:
     t["cancelled"] = False
     t["handoff_reason"] = f"retrying on a larger model ({t['tier']})"
     store.set_status(t, "queued", f"retrying on a larger model ({t['tier']})")
+    t["queued_again"] = time.time()
     store.save(t)
     if spawn:
         _spawn(t["id"])
@@ -315,6 +372,30 @@ def set_group(tid: str, name: str | None, with_children: bool = True) -> dict[st
             v["group"] = name
             store.save(v)
     return {"group": name, "threads": [v["id"] for v in changed]}
+
+
+def retitle(t: dict[str, Any], title: str, origin: str | None) -> None:
+    """A title goes to other AIs (`result_text`). One that a phone gave is for people only."""
+    if origin and "title_for_ai" not in t:
+        t["title_for_ai"] = t.get("title")
+    elif not origin:
+        t.pop("title_for_ai", None)
+    t["title"] = title
+
+
+def rename(tid: str, title: str, origin: str | None = None) -> dict[str, Any]:
+    title = " ".join(store.redact(title or "").split())[:80]
+    if not title:
+        raise Error("write a title first")
+    t = _get(tid)
+    if origin:
+        _knows_phones(t)            # it would hand the title on to other AIs
+    if _live(t):
+        store.inbox_push(t["id"], {"kind": "title", "text": title, "origin": origin})
+    else:
+        retitle(t, title, origin)
+        store.save(t)
+    return {"id": t["id"], "title": title}
 
 
 def groups(tasks: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -360,7 +441,7 @@ def settle(tid: str, force: bool = False) -> dict[str, Any]:
         if (v.get("workspace") or {}).get("kind") in ("worktree", "copy"):
             with contextlib.suppress(Exception):
                 sbx.drop(v["workspace"])
-                shutil.rmtree(v["workspace"].get("path") or "", ignore_errors=True)
+                sbx.remove_all(v["workspace"].get("path") or "/nonexistent")
                 v["workspace"] = {"kind": "settled", "ready": False}
                 freed += 1
         v["archived"] = au.iso(time.time())

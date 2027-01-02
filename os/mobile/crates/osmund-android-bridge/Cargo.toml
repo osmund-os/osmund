@@ -1,0 +1,14 @@
+[package]
+name = "osmund-android-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Shows each Android app as a window of its own, and passes what it asks of the phone to OSmund's own apps."
+
+[dependencies]
+osmund-android-sandbox = { path = "../osmund-android-sandbox" }
+
+[lints]
+workspace = true

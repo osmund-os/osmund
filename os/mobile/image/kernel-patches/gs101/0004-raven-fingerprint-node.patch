@@ -1,0 +1,57 @@
+From: OSmund contributors
+Subject: arm64: dts: exynos: gs101-raven: describe the fingerprint sensor
+
+From the stock MP1.0 board overlay (dtbo entry 6, board 0x20204 revision
+0x10000, CP3A.261005.002.A1): interrupt gpa9-2, reset gpp4-3 active low,
+supply LDO27M ("L27M_UDFPS_AVDD"), already in the tree as avdd_udfps.
+Some earlier boards use gpa6-7 for the interrupt. Disabled.
+
+License: GPL-2.0-only
+---
+--- a/arch/arm64/boot/dts/exynos/google/gs101-raven.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-raven.dts
+@@ -49,6 +49,23 @@
+ 		};
+ 	};
+ 
++	/*
++	 * Goodix G6 optical under-display fingerprint sensor (stock's
++	 * goodixfp node in the MP1.0 board overlay). Trusty owns its SPI bus;
++	 * Linux only switches its supply (L27M_UDFPS_AVDD), reset and
++	 * interrupt lines. Disabled until the fingerprint bring-up.
++	 */
++	fingerprint {
++		compatible = "goodix,g6-udfps", "goodix,g7-udfps";
++		interrupt-parent = <&gpa9>;
++		interrupts = <2 IRQ_TYPE_EDGE_RISING>;
++		reset-gpios = <&gpp4 3 GPIO_ACTIVE_LOW>;
++		vdd-supply = <&{/firmware/power-management/pmic-1/regulators/ldo27m}>;
++		pinctrl-0 = <&fp_irq &fp_reset>;
++		pinctrl-names = "default";
++		status = "disabled";
++	};
++
+ 	battery: battery {
+ 		compatible = "simple-battery";
+ 		/* google,chg-battery-capacity */
+@@ -1115,3 +1132,20 @@
+ 	/* for the charger cell */
+ 	monitored-battery = <&battery>;
+ };
++
++/* The fingerprint sensor's lines; gpp4-3 is free, as usi2 is not used here */
++&pinctrl_gpio_alive {
++	fp_irq: fp-irq-pins {
++		samsung,pins = "gpa9-2";
++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++	};
++};
++
++&pinctrl_peric0 {
++	fp_reset: fp-reset-pins {
++		samsung,pins = "gpp4-3";
++		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++	};
++};

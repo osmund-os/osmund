@@ -73,10 +73,10 @@ obuntu_package_list() {
     ubuntu-drivers-common mesa-vulkan-drivers libva-drm2 va-driver-all
     bolt
     network-manager pipewire pipewire-pulse wireplumber alsa-utils alsa-ucm-conf libspa-0.2-bluetooth bluez rfkill
-    hyprland hyprlock hypridle hyprpaper hyprpicker hyprpolkitagent pkexec
+    hyprland hyprlock hypridle hyprpaper hyprpicker pkexec
     xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk xdg-user-dirs xwayland
     greetd tuigreet wlsunset pulseaudio-utils x11-xserver-utils hyprland-plugin-hyprbars
-    osmund-shell qt6-wayland qt6-svg-plugins adwaita-icon-theme-legacy waypilot-core obuntu-doctor obuntu-flea osmund-workstation waybar mako-notifier fuzzel
+    quickshell qt6-wayland qt6-svg-plugins adwaita-icon-theme-legacy waypilot-core obuntu-doctor obuntu-flea osmund-workstation waybar mako-notifier fuzzel
     # Ghostty is the terminal people use; foot stays as a hidden helper (drop-down terminal,
     # sign-in windows, obuntu-task fallback). Its menu entries are hidden by
     # /usr/local/share/applications/foot*.desktop.
@@ -491,13 +491,14 @@ echo "[obuntu 7/7] Enabling workstation, low-memory ZRAM/OOMD & security service
 # `systemctl enable` only writes symlinks, so it also works in the installer's
 # chroot (curtin in-target), where systemd isn't running.
 if command -v systemctl >/dev/null 2>&1; then
+  mkdir -p /var/obuntu-tmp && chmod 1777 /var/obuntu-tmp        # /tmp lives here (tmp.mount.d/obuntu.conf)
   [[ -d /run/systemd/system ]] && { systemctl daemon-reload 2>/dev/null || true; }
   disable_units gdm3 gdm lightdm sddm systemd-networkd-wait-online \
-    multipathd apport whoopsie motd-news.timer cloud-init cloud-config cloud-final
+    open-iscsi.service multipathd apport whoopsie motd-news.timer cloud-init cloud-config cloud-final
   # Obuntu has no networkd hooks to run.
   [[ "${EDITION}" == server ]] && disable_units networkd-dispatcher
   enable_units NetworkManager greetd ufw apparmor auditd fail2ban systemd-oomd \
-    thermald bolt fstrim.timer obuntu-hardware-tune.service obuntu-cooling.service \
+    thermald bolt fstrim.timer obuntu-iscsi.path obuntu-hardware-tune.service obuntu-cooling.service \
     obuntu-instant-update.timer obuntu-diagnostics.timer obuntu-monitor.timer obuntu-fail2ban-ssh.path
 fi
 

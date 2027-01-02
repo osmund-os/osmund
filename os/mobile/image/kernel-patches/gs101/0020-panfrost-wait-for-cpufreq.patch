@@ -1,0 +1,63 @@
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
+@@ -5,6 +5,8 @@
+ 
+ #ifdef CONFIG_ARM_ARCH_TIMER
+ #include <asm/arch_timer.h>
++#include <linux/cpufreq.h>
++#include <linux/cpumask.h>
+ #endif
+ 
+ #include <linux/module.h>
+@@ -961,11 +963,51 @@
+ MODULE_PARM_DESC(transparent_hugepage, "Use a dedicated tmpfs mount point with Transparent Hugepage enabled (true = default)");
+ #endif
+ 
++/*
++ * On gs101 one firmware (ACPM) sets the clocks and voltages of the processor
++ * and of the GPU. When the GPU is powered on before the processor's clock
++ * control is running, its cores may not come up, and only a full power-off
++ * helps. So the GPU waits until every online CPU has its cpufreq policy.
++ *
++ * The wait ends with the driver core's own limit for late drivers: a phone
++ * whose cpufreq is broken still gets its GPU.
++ */
++static int panfrost_wait_for_cpufreq(struct device *dev)
++{
++	struct cpufreq_policy *policy;
++	unsigned int cpu;
++
++	if (!IS_ENABLED(CONFIG_CPU_FREQ) ||
++	    !of_device_is_compatible(dev->of_node, "google,gs101-mali"))
++		return 0;
++
++	for_each_online_cpu(cpu) {
++		policy = cpufreq_cpu_get(cpu);
++		if (policy) {
++			cpufreq_cpu_put(policy);
++			continue;
++		}
++
++		if (driver_deferred_probe_check_state(dev) == -EPROBE_DEFER)
++			return dev_err_probe(dev, -EPROBE_DEFER,
++					     "waiting for cpufreq of CPU%u\n", cpu);
++
++		dev_warn(dev, "CPU%u has no cpufreq, starting without it\n", cpu);
++		return 0;
++	}
++
++	return 0;
++}
++
+ static int panfrost_probe(struct platform_device *pdev)
+ {
+ 	struct panfrost_device *pfdev;
+ 	int err;
+ 
++	err = panfrost_wait_for_cpufreq(&pdev->dev);
++	if (err)
++		return err;
++
+ 	pfdev = devm_drm_dev_alloc(&pdev->dev, &panfrost_drm_driver,
+ 				   struct panfrost_device, base);
+ 	if (IS_ERR(pfdev))

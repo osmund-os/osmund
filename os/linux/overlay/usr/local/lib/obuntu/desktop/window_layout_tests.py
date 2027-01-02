@@ -499,7 +499,7 @@ class BindingsAndWindowRulesAuditTests(unittest.TestCase):
         ):
             self.assertTrue(matches_float_center(cls), f"{cls} must float and center in windowrules.conf")
 
-    def test_gui_menu_and_agent_api_expose_all_four_layouts(self):
+    def test_gui_menu_and_agent_api_expose_every_layout(self):
         menu = json.loads((SHARE / "menu/obuntu-menu.json").read_text())
         self.assertIn("look.windows", menu["menus"])
         self.assertIn("look.windows.layout", menu["menus"])
@@ -515,15 +515,28 @@ class BindingsAndWindowRulesAuditTests(unittest.TestCase):
         desk = (QS / "overlays/DesktopMenu.qml").read_text()
         qp = (QS / "panels/QuickPanel.qml").read_text()
         for src in (desk, qp):
-            for label in ("Freedom", "Stacked", "Tiling", "Master"):
-                self.assertIn(label, src)
             self.assertIn("obuntu-window", src)
+        # Every picker offers exactly the layouts `obuntu-window layout` accepts, in the same order.
+        labels = [wl.LAYOUT_INFO[m]["label"] for m in wl.LAYOUTS]
+        every = list(zip(wl.LAYOUTS, labels))
+        self.assertEqual(re.findall(r'id: "(\w+)",\s+label: "(\w+)"', desk), every)
+        picks = [p for p in re.findall(r'value: "(\w+)",\s+label: "(\w+)"', qp) if p[1] in labels]
+        self.assertEqual(picks, every * 2)
+        wizard = (QS / "installer/SetupWizard.qml").read_text().split("layoutsModel: [", 1)[1].split("\n    ]", 1)[0]
+        self.assertEqual(re.findall(r'id: "(\w+)"', wizard), list(wl.LAYOUTS))
+        from installer import setup_backend
+        self.assertEqual(setup_backend.VALID_LAYOUTS, wl.LAYOUTS)
+        self.assertEqual([x["id"] for x in setup_backend.WINDOW_LAYOUTS_META], list(wl.LAYOUTS))
+        self.assertEqual(setup_backend.normalize_choices({"window_layout": "morphglass"})["window_layout"], "morphglass")
+        self.assertIn(f'WINDOW_LAYOUTS="{" ".join(wl.LAYOUTS)}"', (BIN / "obuntu-apps-setup").read_text())
+        self.assertIn("|".join(wl.LAYOUTS) + "|", (BIN / "obuntu-toggle").read_text())
 
         # Agent API capability
         self.assertIn("windows.layout", agent_api.REGISTRY)
         self.assertEqual(agent_api.resolve_id("window_layout"), "windows.layout")
         self.assertEqual(agent_api.match_intent("switch to freedom layout"), ("windows.layout", "freedom"))
         self.assertEqual(agent_api.match_intent("use stacked window layout"), ("windows.layout", "stacked"))
+        self.assertEqual(agent_api.match_intent("switch to morphglass layout"), ("windows.layout", "morphglass"))
 
     def test_all_15_snap_zones_and_display_safe_area_dead_strip(self):
         from desktop import window_gestures as wg

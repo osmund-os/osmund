@@ -338,9 +338,9 @@ fn word_types() -> &'static [(u64, u64); 2] {
         )
     })
 }
-extern "sysv64" fn word_accessor<const I: usize>(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn word_accessor<const I: usize>(_request: usize) -> MetadataResponse {
     MetadataResponse { value: word_types()[I].1 as *const c_void, state: 0 }
-}
+} }
 
 // CombineIdentifier() -> a new identity. The struct is resilient: returned indirectly.
 extern "C" fn body_new_identifier(f: &mut SwiftFrame) {
@@ -426,9 +426,9 @@ extern "C" fn body_subscriber_box_init(f: &mut SwiftFrame) {
     f.ret1(SUBSCRIBER_BOX.make_of(f.self_, |at| init_take(base, at, f.arg(0))));
 }
 crate::swift_entry!(obuntu_aot_comb_subscriber_box_init, body_subscriber_box_init);
-extern "sysv64" fn subscriber_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn subscriber_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(SUBSCRIBER_BOX.descriptor(), [a, b, c])
-}
+} }
 
 // The box's methods (self = box) and `AnySubscriber`'s witnesses (self = &AnySubscriber,
 // whose first field is the box) forward to the subscriber.
@@ -483,9 +483,9 @@ fn any_subscriber_conformance() -> u64 {
 
 // ---------------------------------------------------------------- symbols
 
-extern "sysv64" fn cancellable_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn cancellable_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: cancellable_type() as *const c_void, state: 0 }
-}
+} }
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let ty = cancellable_type();

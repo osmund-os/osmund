@@ -560,6 +560,39 @@ fn incoming_calls() {
     });
 }
 
+/// osmund-notify leaves the file while nobody wants to be disturbed. The sound's own file is there once it was played.
+#[test]
+fn texts_can_be_quiet_but_calls_ring() {
+    let p = Phone::with_modem().watched();
+    let run = p.root.join("run");
+    let text = |id: &str| {
+        let t = json!({"id": id, "number": MO, "text": "hi", "timestamp": "2026-12-31T18:00:00+00:00", "data": ""});
+        p.fake.change(|m| m.received = vec![t]);
+    };
+    fs::write(run.join("texts-quiet"), "").unwrap();
+    text("sit:a");
+    p.until("it comes", |s| s["unread"] == 1);
+    sleep(Duration::from_millis(200));
+    assert!(!run.join("telephony-text.wav").exists());
+    p.fake.ring("c1", MO);
+    p.until("it rings", in_progress);
+    let end = Instant::now() + Duration::from_secs(5);
+    while !run.join("telephony-ring.wav").exists() {
+        assert!(Instant::now() < end, "a call always rings");
+        sleep(Duration::from_millis(20));
+    }
+    p.fake.turn("c1", "terminated");
+    p.until("it is over", |s| !in_progress(s));
+    fs::remove_file(run.join("texts-quiet")).unwrap();
+    text("sit:b");
+    p.until("another", |s| s["unread"] == 2);
+    let end = Instant::now() + Duration::from_secs(5);
+    while !run.join("telephony-text.wav").exists() {
+        assert!(Instant::now() < end, "and now a text is heard");
+        sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn texts_are_stored_before_the_modem_forgets_them() {
     let p = Phone::with_modem().watched();

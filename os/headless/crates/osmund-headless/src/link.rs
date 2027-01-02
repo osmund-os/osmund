@@ -179,10 +179,11 @@ fn tailscale(words: &[&str]) -> Result<String, String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Device {
-    id: String,
-    name: String,
-    address: String,
+pub struct Device {
+    /// Stays the same for as long as it is on the network
+    pub id: String,
+    pub name: String,
+    pub address: String,
 }
 
 /// This account's number, and its other devices.
@@ -232,7 +233,8 @@ fn my_own(whois: &Json, me: &str) -> Option<String> {
     node.get("StableID")?.word().map(str::to_string)
 }
 
-fn devices() -> Result<(String, Vec<Device>), String> {
+/// This account's number, and its other devices without a tag.
+pub fn devices() -> Result<(String, Vec<Device>), String> {
     let said =
         Json::read(&tailscale(&["status", "--json"])?).ok_or("tailscale's list is unreadable")?;
     my_devices(&said).ok_or_else(|| "Tailscale is not signed in".into())
@@ -252,7 +254,9 @@ fn device_named(name: &str) -> Result<Device, String> {
         })
 }
 
-fn caller(from: SocketAddr) -> Result<String, String> {
+/// Which of your own devices is calling. Everyone else is refused: other accounts, devices with a tag,
+/// devices shared with you. Ask before reading anything they send. Also used by `osmund-hub-link`.
+pub fn caller(from: SocketAddr) -> Result<String, String> {
     let (me, _) = devices()?;
     let whois = Json::read(&tailscale(&["whois", "--json", &from.to_string()])?)
         .ok_or("unreadable answer")?;
@@ -534,14 +538,15 @@ fn resize(tty_file: &Path, rows: u16, columns: u16) {
     }
 }
 
+/// This computer's own Tailscale address: the only one to listen on.
+pub fn address() -> Result<String, String> {
+    let said = tailscale(&["ip", "-4"])?;
+    Ok(said.lines().next().unwrap_or_default().trim().to_string())
+}
+
 /// `dev serve`: run by the service `dev share` sets up.
 pub fn serve() -> Result<ExitCode, String> {
-    let address = tailscale(&["ip", "-4"])?
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let address = address()?;
     let port = std::env::var("OSMUND_DEV_PORT")
         .ok()
         .and_then(|p| p.parse().ok())

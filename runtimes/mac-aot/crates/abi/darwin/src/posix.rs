@@ -783,6 +783,11 @@ extern "C" {
     pub fn darwin_tlv_get_addr(desc: *mut TlvDescriptor) -> *mut c_void;
 }
 
+#[cfg(not(target_arch = "x86_64"))]
+pub unsafe extern "C" fn darwin_tlv_get_addr(desc: *mut TlvDescriptor) -> *mut c_void {
+    obuntu_darwin_tlv_get_addr_impl(desc)
+}
+
 pub extern "C" fn darwin_proc_pidpath(pid: c_int, buf: *mut c_char, bufsize: u32) -> c_int {
     if buf.is_null() || bufsize == 0 {
         return 0;

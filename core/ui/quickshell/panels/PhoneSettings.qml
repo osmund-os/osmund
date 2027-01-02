@@ -16,13 +16,36 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal openBluetoothRequested()
+    property string bluetoothSub: "Headphones, car, keyboard and more"
     signal damageRequested()
+    signal openAppsRequested()
 
     property var openApps: []
+    readonly property alias updates: updatesPage
+    readonly property alias backup: backupPage
+    property var notes: null           // PhoneNotes
     readonly property var rows: rootRows.model     // for the menu's search, so there is one list
-    property string page: "root" // root | wifi | display | privacy | developer
+    property string page: "root" // root | wifi | join | display | sounds | battery | keyboard | termkeys | buttons | assistant | links | updates | backup | privacy | fingerprint | developer
     property bool busy: false
     property string statusNote: ""
+
+    // Fingerprint enrolment & management state (driven by osmund-fingerprint)
+    property bool fpReader: false
+    property int fpEnrolled: 0
+    property bool fpHbm: false
+    property var fpSensor: null
+    property string fpStep: "overview" // overview | pin | enrolling
+    property string fpAction: ""       // enroll | forget | unblock
+    property string fpPin: ""
+    property string fpMessage: ""
+    property int fpTotalSteps: 0
+    property int fpRemaining: 0
+    property real fpProgress: 0
+    property bool fpTouching: false
+    property bool fpError: false
+    property bool fpDone: false
+    readonly property var fpCommand: [Quickshell.env("OSMUND_FINGER") || "/usr/local/bin/osmund-fingerprint", "finger"]
 
     // Live Wi-Fi state from /usr/lib/osmund/mobile-wifi
     property bool wifiAvailable: false
@@ -42,6 +65,63 @@ Rectangle {
     readonly property string mobileLayout: Theme.phoneId
     function setNav(how) { layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "nav", how]; layoutSetProc.running = true; }
     property bool macRandomised: true
+    property string locationMode: "block"   // block | coarse | precise
+    property int wifiIdleMins: 5            // 0 (off) | 5 | 15 | 30
+    property int btIdleMins: 5              // 0 (off) | 5 | 15 | 30
+    property var appPrivacy: ({})
+    property string selectedPrivacyApp: "org.mozilla.firefox"
+    readonly property var privacyAppIds: {
+        const seen = {};
+        const list = [];
+        function add(id) {
+            const s = String(id || "").trim();
+            if (s !== "" && !seen[s] && /^[A-Za-z0-9._-]+$/.test(s)) {
+                seen[s] = true;
+                list.push(s);
+            }
+        }
+        if (settings.openApps && settings.openApps.length) {
+            for (let i = 0; i < settings.openApps.length; i++) {
+                const a = settings.openApps[i];
+                add(typeof a === "string" ? a : (a.id || a.app_id || a.appId || ""));
+            }
+        }
+        if (settings.appPrivacy) {
+            const ks = Object.keys(settings.appPrivacy).sort();
+            for (let i = 0; i < ks.length; i++) add(ks[i]);
+        }
+        add("org.mozilla.firefox");
+        add("org.gnome.Maps");
+        return list;
+    }
+    function currentAppPolicy() {
+        const p = settings.appPrivacy && settings.appPrivacy[settings.selectedPrivacyApp];
+        return p || { app_id: settings.selectedPrivacyApp, network: false, camera: false, microphone: false, sensors: false, location: false, clipboard: false };
+    }
+    function setLocationPrivacyMode(mode) {
+        settings.locationMode = mode;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "location-mode", mode];
+        privacyActionProc.running = true;
+    }
+    function setIdleRadioMinutes(radio, mins) {
+        if (radio === "wifi") settings.wifiIdleMins = mins;
+        else settings.btIdleMins = mins;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "idle-radio", radio, String(mins)];
+        privacyActionProc.running = true;
+    }
+    function toggleAppKillSwitch(perm) {
+        const appId = settings.selectedPrivacyApp;
+        if (!appId) return;
+        const cur = settings.currentAppPolicy();
+        const nextAllowed = !Boolean(cur[perm]);
+        const updated = Object.assign({}, settings.appPrivacy);
+        const nextPol = Object.assign({}, cur);
+        nextPol[perm] = nextAllowed;
+        updated[appId] = nextPol;
+        settings.appPrivacy = updated;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "app-set", appId, perm, nextAllowed ? "on" : "off"];
+        privacyActionProc.running = true;
+    }
     property bool usbDebugging: true
     property bool wirelessDebugging: false
     property bool sideloadingEnabled: true
@@ -63,12 +143,56 @@ Rectangle {
     function refreshAll() {
         settings.refreshWifi();
         devStatusProc.running = true;
+        fpListProc.running = true;
+        privacyStatusProc.running = true;
+    }
+
+    function startFpFlow(action) {
+        settings.fpAction = action;
+        settings.fpPin = "";
+        settings.fpMessage = "";
+        settings.fpError = false;
+        settings.fpDone = false;
+        settings.fpProgress = 0;
+        settings.fpTotalSteps = 0;
+        settings.fpRemaining = 0;
+        settings.fpStep = "pin";
+    }
+
+    function runFpAction() {
+        if (settings.busy || settings.fpPin.length < 4) return;
+        settings.busy = true;
+        settings.fpError = false;
+        settings.fpDone = false;
+        settings.fpTouching = false;
+        if (settings.fpAction === "enroll") {
+            settings.fpStep = "enrolling";
+            settings.fpProgress = 0;
+            settings.fpTotalSteps = 0;
+            settings.fpMessage = "Place your finger on the sensor";
+        } else {
+            settings.fpMessage = settings.fpAction === "forget" ? "Removing fingerprints…" : "Unblocking sensor…";
+        }
+        fpActionProc.command = settings.fpCommand.concat([settings.fpAction]);
+        fpActionProc.stdinText = settings.fpPin + "\n";
+        settings.fpPin = "";
+        fpActionProc.running = true;
+    }
+
+    function cancelFpFlow() {
+        if (fpActionProc.running) fpActionProc.running = false;
+        settings.busy = false;
+        settings.fpPin = "";
+        settings.fpTouching = false;
+        settings.fpStep = "overview";
     }
 
     // A row of the first page, tapped here or found by the menu
     function openRow(id) {
         if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
         else if (id === "assistant") settings.openAssistantRequested();
+        else if (id === "apps") settings.openAppsRequested();
+        else if (id === "bluetooth") settings.openBluetoothRequested();
         else {
             settings.page = id;
             if (id === "wifi") { settings.refreshWifi(); settings.scanNetworks(true); }
@@ -135,7 +259,7 @@ Rectangle {
     }
     property int screenOffAfter: 120
     property bool silent: false
-    onPageChanged: { scroller.contentY = 0; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
+    onPageChanged: { scroller.contentY = 0; settings.choosing = ""; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
     Process {
         id: volumeProc
         command: ["/usr/lib/osmund/volume", "get"]
@@ -149,10 +273,24 @@ Rectangle {
         onFileChanged: reload()
         onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
     }
+    // ---- A file for Updates or Backup, chosen in the Files page
+    property string choosing: ""
+    property string updateWaits: ""    // the name of a version that could be installed
+    function choose(what) { chooser.choosing = { title: what === "update" ? "Choose an update" : "Choose a backup", kinds: [], many: false }; settings.choosing = what; chooser.show("start", "", 0); }
     function goBack() {
         if (picker.box) { picker.end(); return; }
+        if (settings.choosing !== "") { if (!chooser.goBack()) settings.choosing = ""; return; }
+        if (settings.page === "backup" && backupPage.goBack()) { scroller.contentY = 0; return; }
         joinField.clear();
-        settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
+        if (settings.page === "fingerprint") {
+            if (settings.fpStep !== "overview") {
+                settings.cancelFpFlow();
+                return;
+            }
+            settings.page = "privacy";
+        } else {
+            settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
+        }
         settings.qrPngPath = "";
         settings.statusNote = "";
     }
@@ -243,6 +381,104 @@ Rectangle {
         id: devActionProc
         command: ["/usr/lib/osmund/mobile-dev", "status"]
         onExited: (code, status) => { devStatusProc.running = true; }
+    }
+    Process {
+        id: privacyStatusProc
+        command: ["/usr/lib/osmund/privacy-switches", "status"]
+        stdout: StdioCollector { id: privOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(privOut.text);
+                if (j && j.ok) {
+                    if (typeof j.location_mode === "string") settings.locationMode = j.location_mode;
+                    if (typeof j.wifi_idle_minutes === "number") settings.wifiIdleMins = j.wifi_idle_minutes;
+                    if (typeof j.bluetooth_idle_minutes === "number") settings.btIdleMins = j.bluetooth_idle_minutes;
+                    if (j.apps && typeof j.apps === "object") settings.appPrivacy = j.apps;
+                }
+            } catch (e) {}
+        }
+    }
+    Process {
+        id: privacyActionProc
+        command: ["/usr/lib/osmund/privacy-switches", "status"]
+        onExited: (code, status) => { privacyStatusProc.running = true; }
+    }
+
+    Process {
+        id: fpListProc
+        command: settings.fpCommand.concat(["list"])
+        stdout: StdioCollector { id: fpListOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(fpListOut.text);
+                settings.fpReader = code === 0 && j.reader === true;
+                settings.fpEnrolled = Number(j.enrolled || 0);
+                settings.fpHbm = j.hbm === true;
+                settings.fpSensor = j.r > 0 && j.w > 0 && j.h > 0 ? j : null;
+            } catch (e) {
+                settings.fpReader = false;
+                settings.fpEnrolled = 0;
+                settings.fpHbm = false;
+                settings.fpSensor = null;
+            }
+        }
+    }
+
+    Process {
+        id: fpActionProc
+        property string stdinText: ""
+        command: settings.fpCommand.concat(["list"])
+        stdout: SplitParser {
+            onRead: line => {
+                const t = line.trim();
+                if (t === "touch-down") {
+                    settings.fpTouching = true;
+                    settings.fpError = false;
+                    Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "tick"]);
+                } else if (t === "touch-up") {
+                    settings.fpTouching = false;
+                } else if (t.indexOf("enroll-stage-passed ") === 0) {
+                    const left = parseInt(t.slice(20), 10);
+                    if (!isNaN(left)) {
+                        if (settings.fpTotalSteps <= 0) settings.fpTotalSteps = left + 1;
+                        settings.fpRemaining = left;
+                        settings.fpProgress = Math.max(0.05, Math.min(0.99, (settings.fpTotalSteps - left) / Math.max(1, settings.fpTotalSteps)));
+                        settings.fpMessage = left === 1 ? "Almost there — touch once more" : "Lift and touch again (" + left + " remaining)";
+                        Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "tick"]);
+                    }
+                } else if (t.indexOf("touch-again") === 0) {
+                    settings.fpError = true;
+                    fpEnrollIcon.shake();
+                    settings.fpMessage = "Hold your finger steady over the sensor";
+                    Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "reject"]);
+                } else if (t === "enroll-completed") {
+                    settings.fpProgress = 1.0;
+                    settings.fpDone = true;
+                    settings.fpTouching = false;
+                    settings.fpError = false;
+                    settings.fpMessage = "Fingerprint enrolled";
+                    Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "confirm"]);
+                } else if (t === "done") {
+                    settings.fpDone = true;
+                    settings.fpError = false;
+                    settings.fpMessage = settings.fpAction === "forget" ? "All fingerprints removed" : "Fingerprint sensor unblocked";
+                    Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "confirm"]);
+                } else if (t.indexOf("error ") === 0) {
+                    settings.fpError = true;
+                    settings.fpMessage = t.slice(6);
+                    Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", "reject"]);
+                }
+            }
+        }
+        onExited: (code, status) => {
+            fpActionProc.stdinText = "";
+            settings.busy = false;
+            settings.fpTouching = false;
+            fpListProc.running = true;
+            if (settings.fpAction !== "enroll" || (code !== 0 && !settings.fpDone)) {
+                settings.fpStep = "overview";
+            }
+        }
     }
 
     Process {
@@ -364,12 +600,16 @@ Rectangle {
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
+                        : settings.page === "notifications" ? "Notifications"
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "battery" ? "Battery"
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
                         : settings.page === "termkeys" ? "Terminal keys"
+                        : settings.page === "updates" ? "Updates"
+                        : settings.page === "backup" ? "Backup"
                         : settings.page === "privacy" ? "Privacy & Security"
+                        : settings.page === "fingerprint" ? "Fingerprint Unlock"
                         : "Developer Options"
                     color: Theme.c.fg
                     font.family: Theme.font
@@ -405,16 +645,21 @@ Rectangle {
                             id: rootRows
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
+                                { id: "bluetooth", icon: "bluetooth", title: "Bluetooth", sub: settings.bluetoothSub },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "notifications", icon: "bell", title: "Notifications", sub: settings.notes && settings.notes.quiet.on ? "Do not disturb is on" : "Lock screen, quiet hours, and each app" },
                                 { id: "battery", icon: "battery", title: "Battery", sub: "What used it, and what may go on out of sight" },
                                 { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
-                                { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
+                                { id: "apps", icon: "apps", title: "Apps", sub: "Storage, permissions and uninstalling" },
+                                { id: "updates", icon: "download", title: "Updates", sub: settings.updateWaits !== "" ? "Version " + settings.updateWaits + " is there" : "What's new, and when it is installed" },
+                                { id: "backup", icon: "drive", title: "Backup", sub: "Copies of your own things, and putting them back" },
+                                { id: "privacy", icon: "shield", title: "Privacy & Security", sub: settings.fpEnrolled > 0 ? (settings.fpEnrolled + " fingerprint" + (settings.fpEnrolled === 1 ? "" : "s") + " · CE+ v3.3.1") : "Fingerprint · Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
-                                { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
+                                { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS" }
                             ]
                             delegate: Item {
                                 id: rowItem
@@ -456,6 +701,11 @@ Rectangle {
 
             // ---- MAPS & EMAIL ----
             PhoneLinks { visible: settings.page === "links"; width: parent.width }
+
+            PhoneUpdates { id: updatesPage; visible: settings.visible && settings.page === "updates"; width: parent.width; onFileRequested: settings.choose("update") }
+            PhoneBackup { id: backupPage; visible: settings.visible && settings.page === "backup"; width: parent.width; marks: picker; onFileRequested: settings.choose("backup") }
+            // Room to scroll the last box above the keyboard
+            Item { visible: backupPage.typing; width: parent.width; height: typist.height }
 
             // ---- WI-FI & HOTSPOT PAGE (QR SCAN + QR SHARE) ----
             Column {
@@ -759,6 +1009,7 @@ Rectangle {
                 }
             }
 
+            PhoneNoteSettings { visible: settings.page === "notifications"; width: parent.width; notes: settings.notes }
             PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
             // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
             Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }
@@ -801,14 +1052,348 @@ Rectangle {
             Column {
                 visible: settings.page === "privacy"
                 width: parent.width
-                spacing: 8
+                spacing: 12
+                Rectangle {
+                    width: parent.width
+                    height: fpCard.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: fpCard
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 10
+                        Row {
+                            width: parent.width
+                            spacing: 12
+                            Glyph { anchors.verticalCenter: parent.verticalCenter; name: "finger"; size: 24; ink: Theme.c.accent }
+                            Column {
+                                width: parent.width - 36
+                                spacing: 2
+                                Text { text: "Fingerprint Unlock"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                                Text {
+                                    width: parent.width
+                                    text: !settings.fpReader ? "Sensor service offline"
+                                        : settings.fpEnrolled > 0 ? (settings.fpEnrolled + " fingerprint" + (settings.fpEnrolled === 1 ? "" : "s") + " enrolled · Under-display optical")
+                                        : "No fingerprints enrolled"
+                                    color: Theme.c.muted
+                                    font.family: Theme.font
+                                    font.pixelSize: Theme.textSm
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        ObButton {
+                            objectName: "settings-open-fingerprint"
+                            width: parent.width
+                            kind: "secondary"
+                            text: settings.fpEnrolled > 0 ? "Manage Fingerprint" : "Set Up Fingerprint"
+                            onClicked: {
+                                settings.fpStep = "overview";
+                                settings.fpMessage = "";
+                                fpListProc.running = true;
+                                settings.page = "fingerprint";
+                            }
+                        }
+                    }
+                }
+
+                // OS-level Location Privacy (Block / Coarse / Precise)
+                Rectangle {
+                    width: parent.width
+                    height: locPrivacyCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: locPrivacyCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Location Privacy"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { id: "block", label: "Block" }, { id: "coarse", label: "Coarse" }, { id: "precise", label: "Precise" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-location-" + modelData.id
+                                    width: Math.floor((parent.width - 16) / 3)
+                                    kind: settings.locationMode === modelData.id ? "primary" : "secondary"
+                                    text: modelData.label
+                                    onClicked: settings.setLocationPrivacyMode(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Auto-disable idle Wi-Fi & Bluetooth timeouts
+                Rectangle {
+                    width: parent.width
+                    height: idleRadioCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: idleRadioCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Auto-Disable Idle Wi-Fi"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { m: 0, t: "Off" }, { m: 5, t: "5 min" }, { m: 15, t: "15 min" }, { m: 30, t: "30 min" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-wifi-idle-" + modelData.m
+                                    width: Math.floor((parent.width - 24) / 4)
+                                    kind: settings.wifiIdleMins === modelData.m ? "primary" : "secondary"
+                                    text: modelData.t
+                                    onClicked: settings.setIdleRadioMinutes("wifi", modelData.m)
+                                }
+                            }
+                        }
+                        Text { text: "Auto-Disable Idle Bluetooth"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { m: 0, t: "Off" }, { m: 5, t: "5 min" }, { m: 15, t: "15 min" }, { m: 30, t: "30 min" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-bt-idle-" + modelData.m
+                                    width: Math.floor((parent.width - 24) / 4)
+                                    kind: settings.btIdleMins === modelData.m ? "primary" : "secondary"
+                                    text: modelData.t
+                                    onClicked: settings.setIdleRadioMinutes("bluetooth", modelData.m)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Per-App Privacy Kill-Switches (Network, Camera, Microphone, Sensors)
+                Rectangle {
+                    width: parent.width
+                    height: appKillCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: appKillCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Per-App Kill-Switches"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Flow {
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: settings.privacyAppIds
+                                delegate: ObButton {
+                                    required property string modelData
+                                    kind: settings.selectedPrivacyApp === modelData ? "primary" : "secondary"
+                                    text: modelData
+                                    onClicked: settings.selectedPrivacyApp = modelData
+                                }
+                            }
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-network"
+                            label: "Allow Network"
+                            checked: Boolean(settings.currentAppPolicy().network)
+                            onToggled: settings.toggleAppKillSwitch("network")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-camera"
+                            label: "Allow Camera"
+                            checked: Boolean(settings.currentAppPolicy().camera)
+                            onToggled: settings.toggleAppKillSwitch("camera")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-microphone"
+                            label: "Allow Microphone"
+                            checked: Boolean(settings.currentAppPolicy().microphone)
+                            onToggled: settings.toggleAppKillSwitch("microphone")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-sensors"
+                            label: "Allow Sensors"
+                            checked: Boolean(settings.currentAppPolicy().sensors)
+                            onToggled: settings.toggleAppKillSwitch("sensors")
+                        }
+                    }
+                }
                 Text {
                     width: parent.width
-                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Wi-Fi uses a random hardware address. Camera, microphone and location switches are in quick settings."
+                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Wi-Fi uses a random hardware address. Per-app kill-switches fail closed until explicitly allowed."
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm
                     wrapMode: Text.WordWrap
+                }
+            }
+
+            // ---- FINGERPRINT ENROLMENT & MANAGEMENT PAGE ----
+            Column {
+                visible: settings.page === "fingerprint"
+                width: parent.width
+                spacing: 14
+
+                // Overview: reader status + add / remove / unblock actions
+                Column {
+                    visible: settings.fpStep === "overview"
+                    width: parent.width
+                    spacing: 12
+                    Rectangle {
+                        width: parent.width
+                        height: fpInfoCol.height + 24
+                        radius: Theme.radiusLg
+                        color: Theme.c.surface
+                        border.width: 1
+                        border.color: Theme.c.border
+                        GlassRim { radius: parent.radius }
+                        Column {
+                            id: fpInfoCol
+                            x: 14; y: 12
+                            width: parent.width - 28
+                            spacing: 6
+                            Text {
+                                text: settings.fpReader ? "Optical Under-Display Sensor Ready" : "Fingerprint Reader Unavailable"
+                                color: Theme.c.fg
+                                font.family: Theme.font
+                                font.pixelSize: Theme.text
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                width: parent.width
+                                text: settings.fpReader
+                                    ? (settings.fpEnrolled > 0
+                                        ? (settings.fpEnrolled + " fingerprint" + (settings.fpEnrolled === 1 ? "" : "s") + " enrolled. First unlock after restart always requires your PIN.")
+                                        : "Enrol a finger to unlock your phone from the lock screen and Always-On Display.")
+                                    : "Start osmund-fingerprint after agreeing at a terminal (see FINGERPRINT-RAVEN.md)."
+                                color: Theme.c.muted
+                                font.family: Theme.font
+                                font.pixelSize: Theme.textSm
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                    Text {
+                        visible: settings.fpMessage !== ""
+                        width: parent.width
+                        text: settings.fpMessage
+                        color: settings.fpError ? Theme.c.red : Theme.c.green
+                        font.family: Theme.font
+                        font.pixelSize: Theme.text
+                        wrapMode: Text.WordWrap
+                    }
+                    ObButton {
+                        objectName: "settings-fp-enroll"
+                        width: parent.width
+                        kind: "primary"
+                        enabled: settings.fpReader && !settings.busy
+                        text: "Add Fingerprint"
+                        onClicked: settings.startFpFlow("enroll")
+                    }
+                    ObButton {
+                        objectName: "settings-fp-unblock"
+                        visible: settings.fpEnrolled > 0
+                        width: parent.width
+                        kind: "secondary"
+                        enabled: settings.fpReader && !settings.busy
+                        text: "Unblock Sensor"
+                        onClicked: settings.startFpFlow("unblock")
+                    }
+                    ObButton {
+                        objectName: "settings-fp-forget"
+                        visible: settings.fpEnrolled > 0
+                        width: parent.width
+                        kind: "ghost"
+                        enabled: settings.fpReader && !settings.busy
+                        text: "Remove All Fingerprints"
+                        onClicked: settings.startFpFlow("forget")
+                    }
+                }
+
+                // PIN confirmation step before enrol / forget / unblock
+                Column {
+                    visible: settings.fpStep === "pin"
+                    width: parent.width
+                    spacing: 14
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: settings.fpAction === "enroll" ? "Enter your PIN to add a fingerprint"
+                            : settings.fpAction === "forget" ? "Enter your PIN to remove fingerprints"
+                            : "Enter your PIN to unblock the sensor"
+                        color: Theme.c.fg
+                        font.family: Theme.font
+                        font.pixelSize: Theme.text
+                        font.weight: Font.DemiBold
+                    }
+                    PinPad {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        entered: settings.fpPin.length
+                        busy: settings.busy
+                        onDigit: value => { if (settings.fpPin.length < 16) settings.fpPin += value; }
+                        onBackspace: settings.fpPin = settings.fpPin.slice(0, -1)
+                        onAccepted: settings.runFpAction()
+                    }
+                }
+
+                // Interactive enrolment progress step
+                Column {
+                    visible: settings.fpStep === "enrolling"
+                    width: parent.width
+                    spacing: 16
+                    FingerprintIcon {
+                        id: fpEnrollIcon
+                        objectName: "settings-fp-icon"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        sensorRadius: 52
+                        progress: settings.fpProgress
+                        hbmSpot: settings.fpHbm
+                        stateMode: settings.fpDone ? "success"
+                            : settings.fpError ? "error"
+                            : settings.fpTouching ? "scanning"
+                            : "idle"
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Math.round(settings.fpProgress * 100) + "%"
+                        color: settings.fpDone ? Theme.c.green : Theme.c.fg
+                        font.family: Theme.mono
+                        font.pixelSize: Theme.textXl
+                        font.weight: Font.Bold
+                    }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: settings.fpMessage
+                        color: settings.fpError ? Theme.c.red : Theme.c.muted
+                        font.family: Theme.font
+                        font.pixelSize: Theme.text
+                        wrapMode: Text.WordWrap
+                    }
+                    ObButton {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        kind: settings.fpDone ? "primary" : "ghost"
+                        text: settings.fpDone ? "Done" : "Cancel"
+                        onClicked: settings.cancelFpFlow()
+                    }
                 }
             }
 
@@ -855,17 +1440,18 @@ Rectangle {
 
     TouchKeyboard {
         id: typist
-        visible: settings.page === "join"
+        visible: settings.page === "join" || backupPage.typing
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        into: joinField
+        readonly property var box: backupPage.typing ? backupPage.box : joinField
+        into: typist.box
         kind: "password"
         enter: "go"
-        onKeyPressed: t => joinField.insert(t)
-        onBackspacePressed: joinField.erase()
-        onEnterPressed: settings.joinNetwork()
+        onKeyPressed: t => typist.box.insert(t)
+        onBackspacePressed: typist.box.erase()
+        onEnterPressed: { if (backupPage.typing) backupPage.enter(); else settings.joinNetwork(); }
     }
     PhoneSelect { id: picker; keysH: typist.visible ? typist.height + 12 : 0 }
     PhoneSheet {
@@ -875,5 +1461,18 @@ Rectangle {
         items: settings.buttonActions.filter(a => a.id !== "volume" || settings.picking.startsWith("volume"))
         onChosen: id => settings.setButton(settings.picking, id)
         onCloseRequested: settings.picking = ""
+    }
+    PhoneFiles {
+        id: chooser
+        visible: settings.choosing !== "" && settings.visible
+        anchors.fill: parent
+        service: "setchooser"
+        onChosen: paths => {
+            const what = settings.choosing;
+            settings.choosing = "";
+            if (paths.length === 0) return;
+            if (what === "update") updatesPage.take(paths[0]); else backupPage.take(paths[0]);
+        }
+        onCloseRequested: settings.choosing = ""
     }
 }

@@ -6,7 +6,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
 
 /// The format counts in 32 bits: stop well before.
-const FULL: u64 = 1 << 31;
+pub const FULL: u64 = 1 << 31;
 
 pub struct Avi {
     file: File,
@@ -41,8 +41,8 @@ impl Avi {
         self.index.len()
     }
 
-    pub fn is_full(&self) -> bool {
-        self.at >= FULL
+    pub fn bytes(&self) -> u64 {
+        self.at
     }
 
     pub fn add(&mut self, jpeg: &[u8]) -> io::Result<()> {

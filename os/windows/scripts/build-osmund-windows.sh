@@ -28,7 +28,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${SYS}/lib/rustlib/x86_64-unk
 mkdir -p "${OUT_DIR}"
 cp "${WIN_WS}/target/x86_64-pc-windows-msvc/release/"osmund-win.exe "${OUT_DIR}/"
 cp "${WIN_WS}/target/x86_64-pc-windows-msvc/release/"osmund.exe "${OUT_DIR}/"
-cp "${WIN_WS}/target/x86_64-pc-windows-msvc/release/"obuntu-win*.exe "${OUT_DIR}/"
-(cd "${OUT_DIR}" && sha256sum osmund-win.exe osmund.exe obuntu-win*.exe > SHA256SUMS)
+cp "${WIN_WS}/target/x86_64-pc-windows-msvc/release/"{obuntu-win,osmund-win-shell,osmund-win-files,osmund-win-wm}.exe "${OUT_DIR}/"
+(cd "${OUT_DIR}" && sha256sum *.exe > SHA256SUMS)
 ls -lh "${OUT_DIR}"
 cat "${OUT_DIR}/SHA256SUMS"

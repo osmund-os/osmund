@@ -4,28 +4,23 @@ import QtQuick
 import qs.controls
 import qs.theme
 
-// iOS / Android-inspired "About This Device" & Zero-Restart OTA panel for OSmund Mobile.
-// Reads real runtime state from /usr/lib/osmund/ota-update, /usr/lib/osmund/bootloader,
-// /usr/lib/osmund/android-apps, and /proc/version.
+// What this phone is. Reads /usr/lib/osmund/bootloader, /proc/version, and the version from Updates (PhoneUpdates.qml).
 Rectangle {
     id: about
     objectName: "phone-about"
     Accessible.role: Accessible.Pane
     Accessible.name: "About this phone"
     signal closeRequested()
+    signal updatesRequested()
 
     property string deviceModel: "Google Pixel 6 Pro (raven)"
     property string kernelVer: "Linux 7.4-osmund (ARM64)"
-    property string osVersion: "0.1.0-dev"
-    property string activeSlot: "a"
+    property string osVersion: "Set up by hand"
     property string verifiedBoot: "yellow (custom AVB)"
     property bool oemUnlockAllowed: true
-    property string otaMessage: "Up to date · Live hot-swap ready (0 reboots)"
-    property bool checkingOta: false
 
     Component.onCompleted: {
         kernelProc.running = true;
-        otaProc.running = true;
         bootProc.running = true;
     }
 
@@ -35,42 +30,12 @@ Rectangle {
         stdout: StdioCollector { id: kOut }
         onExited: (code, status) => { if (code === 0 && kOut.text.trim() !== "") about.kernelVer = kOut.text.trim(); }
     }
-    Process {
-        id: otaProc
-        command: ["/usr/lib/osmund/ota-update", "status"]
-        stdout: StdioCollector { id: oOut }
-        onExited: (code, status) => {
-            about.checkingOta = false;
-            try {
-                const j = JSON.parse(oOut.text);
-                if (j && j.ok) {
-                    about.osVersion = j.current_version || about.osVersion;
-                    about.activeSlot = j.active_slot || about.activeSlot;
-                    about.otaMessage = j.pending_slot
-                        ? ("Update staged to slot " + j.pending_slot + " (activates on next natural restart)")
-                        : "Up to date · Live hot-swap ready (0 reboots)";
-                }
-            } catch (e) {}
-        }
-    }
-    Process {
-        id: otaPullProc
-        command: ["sudo", "-n", "/usr/lib/osmund/ota-update", "pull-live"]
-        stdout: StdioCollector { id: oPullOut }
-        onExited: (code, status) => {
-            about.checkingOta = false;
-            try {
-                const j = JSON.parse(oPullOut.text);
-                if (j && j.ok && j.mode === "live-hot-swap-zero-reboot") {
-                    about.osVersion = j.version || about.osVersion;
-                    about.otaMessage = "Updated live to " + about.osVersion + " (0 reboots!)";
-                } else if (j && j.ok) {
-                    about.otaMessage = "Up to date (" + (j.current_version || about.osVersion) + ") · 0 reboots";
-                } else if (j && j.error) {
-                    about.otaMessage = "OTA: " + j.error;
-                }
-            } catch (e) {}
-        }
+    FileView {
+        path: "/run/osmund/updates.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { const v = JSON.parse(text()).version; if (v.number > 0) about.osVersion = v.name; } catch (e) {} }
     }
     Process {
         id: bootProc
@@ -128,9 +93,8 @@ Rectangle {
             Repeater {
                 model: [
                     { k: "Device", v: about.deviceModel },
-                    { k: "OSmund Mobile", v: about.osVersion + " (Native Linux ARM64)" },
+                    { k: "OSmund Mobile", v: about.osVersion },
                     { k: "Kernel", v: about.kernelVer },
-                    { k: "Active A/B Slot", v: "Slot " + about.activeSlot.toUpperCase() + " · Zero-Restart OTA" },
                     { k: "Verified Boot", v: about.verifiedBoot },
                     { k: "OEM Unlocking", v: about.oemUnlockAllowed ? "Allowed (Hardware Ownership)" : "Locked" },
                     { k: "App Sandbox", v: "Zero-Telemetry · Zero-Tracking · 0% Idle CPU" },
@@ -174,22 +138,12 @@ Rectangle {
                 }
             }
 
-            Text {
-                width: col.width
-                text: about.checkingOta ? "Checking signed OSmund OTA feed…" : about.otaMessage
-                color: Theme.c.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.textSm
-                wrapMode: Text.WordWrap
-            }
-
             ObButton {
-                semanticId: "about-check-ota"
+                semanticId: "about-updates"
                 width: col.width
                 kind: "primary"
-                text: about.checkingOta ? "Updating live (0 reboots)…" : "Check & Apply Live Update (0 Reboots)"
-                enabled_: !about.checkingOta
-                onClicked: { about.checkingOta = true; otaPullProc.running = true; }
+                text: "Updates"
+                onClicked: about.updatesRequested()
             }
         }
     }

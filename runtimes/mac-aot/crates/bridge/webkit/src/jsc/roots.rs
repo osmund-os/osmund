@@ -143,12 +143,24 @@ unsafe fn looks_like_guest_context(a: usize) -> bool {
 /// stacks of the translated Apple-chip frames on it.
 #[inline(never)]
 pub fn scan_current_thread(visit: &mut dyn FnMut(usize)) {
-    let mut regs = [0usize; 6];
+    let mut regs = [0usize; 11];
     #[cfg(target_arch = "x86_64")]
     unsafe {
         std::arch::asm!(
             "mov [{0}], rbx", "mov [{0} + 8], rbp", "mov [{0} + 16], r12",
             "mov [{0} + 24], r13", "mov [{0} + 32], r14", "mov [{0} + 40], r15",
+            in(reg) regs.as_mut_ptr(), options(nostack, preserves_flags)
+        );
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!(
+            "stp x19, x20, [{0}]",
+            "stp x21, x22, [{0}, #16]",
+            "stp x23, x24, [{0}, #32]",
+            "stp x25, x26, [{0}, #48]",
+            "stp x27, x28, [{0}, #64]",
+            "str x29, [{0}, #80]",
             in(reg) regs.as_mut_ptr(), options(nostack, preserves_flags)
         );
     }

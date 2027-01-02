@@ -1,6 +1,8 @@
 //! Native `extern "win64"` `advapi32.dll` (Registry APIs, `GetUserName`, `CryptGenRandom`, `RtlGenRandom`).
 
-use obuntu_win_platform::linux_security::OpenSsl3;
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
+use obuntu_win_platform::host_security::OpenSsl3;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::registry::RegValue;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_cstr, write_utf16z};
@@ -341,6 +343,201 @@ pub extern "win64" fn CryptDestroyHash(h: usize) -> i32 {
     1
 }
 
+/// Real `advapi32.dll!GetTokenInformation` supporting `TokenUser` (1), `TokenGroups` (2),
+/// `TokenElevationType` (18), `TokenElevation` (20), and `TokenIntegrityLevel` (25).
+pub extern "win64" fn GetTokenInformation(
+    _token: usize,
+    info_class: u32,
+    info: *mut u8,
+    info_len: u32,
+    ret_len: *mut u32,
+) -> i32 {
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    // Standard S-1-5-21-1000-1000-1000-1000 SID (28 bytes)
+    let sid_bytes: [u8; 28] = [
+        1, 5, 0, 0, 0, 0, 0, 5, // revision=1, subauth=5, authority=NT (5)
+        21, 0, 0, 0, // SECURITY_NT_NON_UNIQUE (21)
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+    ];
+    match info_class {
+        1 | 25 => {
+            // TOKEN_USER / TOKEN_MANDATORY_LABEL: { PSID (8 bytes), DWORD Attributes (4 bytes), pad (4 bytes) } + SID
+            let needed = 16 + sid_bytes.len() as u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            unsafe {
+                let sid_ptr = info.add(16);
+                std::ptr::copy_nonoverlapping(sid_bytes.as_ptr(), sid_ptr, sid_bytes.len());
+                (info as *mut usize).write_unaligned(sid_ptr as usize);
+                (info.add(8) as *mut u32).write_unaligned(0);
+            }
+            1
+        }
+        2 => {
+            // TOKEN_GROUPS: { DWORD GroupCount = 0 }
+            let needed = 8u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            unsafe { std::ptr::write_bytes(info, 0, needed as usize) };
+            1
+        }
+        18 | 20 => {
+            // TokenElevationType (1 = Default) / TokenElevation (0 = not elevated)
+            let needed = 4u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            let val: u32 = if info_class == 18 { 1 } else { 0 };
+            unsafe { (info as *mut u32).write_unaligned(val) };
+            1
+        }
+        _ => {
+            if !ret_len.is_null() { unsafe { *ret_len = 4 }; }
+            if !info.is_null() && info_len >= 4 {
+                unsafe { (info as *mut u32).write_unaligned(0) };
+            }
+            1
+        }
+    }
+}
+
+const DEFAULT_USER_SID: [u8; 28] = [
+    1, 5, 0, 0, 0, 0, 0, 5, // revision=1, subauth=5, authority=NT (5)
+    21, 0, 0, 0, // SECURITY_NT_NON_UNIQUE (21)
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+];
+
+#[inline]
+fn sid_len_bytes(sid: *const u8) -> usize {
+    if sid.is_null() {
+        return 0;
+    }
+    let rev = unsafe { *sid };
+    let sub_count = unsafe { *sid.add(1) } as usize;
+    if rev != 1 || sub_count > 15 {
+        return 0;
+    }
+    8 + sub_count * 4
+}
+
+pub extern "win64" fn IsValidSid(sid: *const u8) -> i32 {
+    if sid_len_bytes(sid) >= 8 { 1 } else { 0 }
+}
+
+pub extern "win64" fn GetLengthSid(sid: *const u8) -> u32 {
+    sid_len_bytes(sid) as u32
+}
+
+pub extern "win64" fn EqualSid(sid1: *const u8, sid2: *const u8) -> i32 {
+    let l1 = sid_len_bytes(sid1);
+    let l2 = sid_len_bytes(sid2);
+    if l1 == 0 || l1 != l2 {
+        return 0;
+    }
+    let a = unsafe { std::slice::from_raw_parts(sid1, l1) };
+    let b = unsafe { std::slice::from_raw_parts(sid2, l2) };
+    if a == b { 1 } else { 0 }
+}
+
+pub extern "win64" fn CopySid(dst_len: u32, dst: *mut u8, src: *const u8) -> i32 {
+    let len = sid_len_bytes(src);
+    if len == 0 || dst.is_null() || (dst_len as usize) < len {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(src, dst, len) };
+    1
+}
+
+/// Real `advapi32.dll!GetSecurityInfo` returning a heap-allocated self-relative
+/// `SECURITY_DESCRIPTOR` with an authentic owner/group SID (freed by caller via `LocalFree`).
+pub extern "win64" fn GetSecurityInfo(
+    _handle: usize,
+    _obj_type: u32,
+    _sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    // Layout: [0..20] SECURITY_DESCRIPTOR_RELATIVE | [24..52] owner/group SID (28 bytes)
+    let sd = obuntu_win_ntdll::RtlAllocateHeap(0, 8 /* HEAP_ZERO_MEMORY */, 64);
+    if sd.is_null() {
+        return 8; // ERROR_NOT_ENOUGH_MEMORY
+    }
+    unsafe {
+        *sd = 1; // Revision = SECURITY_DESCRIPTOR_REVISION
+        *(sd.add(2) as *mut u16) = 0x8000; // SE_SELF_RELATIVE
+        *(sd.add(4) as *mut u32) = 24; // Owner offset
+        *(sd.add(8) as *mut u32) = 24; // Group offset
+        let sid_ptr = sd.add(24);
+        std::ptr::copy_nonoverlapping(DEFAULT_USER_SID.as_ptr(), sid_ptr, DEFAULT_USER_SID.len());
+        if !ppsid_owner.is_null() { *ppsid_owner = sid_ptr; }
+        if !ppsid_group.is_null() { *ppsid_group = sid_ptr; }
+        if !pp_dacl.is_null() { *pp_dacl = std::ptr::null_mut(); }
+        if !pp_sacl.is_null() { *pp_sacl = std::ptr::null_mut(); }
+        if !pp_sd.is_null() { *pp_sd = sd; }
+    }
+    0 // ERROR_SUCCESS
+}
+
+pub extern "win64" fn GetNamedSecurityInfoW(
+    _name: *const u16,
+    obj_type: u32,
+    sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    GetSecurityInfo(0, obj_type, sec_info, ppsid_owner, ppsid_group, pp_dacl, pp_sacl, pp_sd)
+}
+
+pub extern "win64" fn GetNamedSecurityInfoA(
+    _name: *const u8,
+    obj_type: u32,
+    sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    GetSecurityInfo(0, obj_type, sec_info, ppsid_owner, ppsid_group, pp_dacl, pp_sacl, pp_sd)
+}
+
+pub extern "win64" fn DuplicateToken(existing: usize, _level: u32, out_dup: *mut usize) -> i32 {
+    if out_dup.is_null() { return 0; }
+    unsafe { *out_dup = if existing != 0 { existing } else { 0x7001 } };
+    1
+}
+
+pub extern "win64" fn DuplicateTokenEx(
+    existing: usize,
+    _access: u32,
+    _attrs: *mut c_void,
+    _level: u32,
+    _tok_type: u32,
+    out_dup: *mut usize,
+) -> i32 {
+    DuplicateToken(existing, _level, out_dup)
+}
+
 pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many(
         "advapi32.dll",
@@ -367,6 +564,19 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CryptHashData", CryptHashData as *const () as usize),
             ("CryptGetHashParam", CryptGetHashParam as *const () as usize),
             ("CryptDestroyHash", CryptDestroyHash as *const () as usize),
+            ("GetTokenInformation", GetTokenInformation as *const () as usize),
+            ("DuplicateToken", DuplicateToken as *const () as usize),
+            ("DuplicateTokenEx", DuplicateTokenEx as *const () as usize),
+            ("GetSecurityInfo", GetSecurityInfo as *const () as usize),
+            ("GetNamedSecurityInfoW", GetNamedSecurityInfoW as *const () as usize),
+            ("GetNamedSecurityInfoA", GetNamedSecurityInfoA as *const () as usize),
+            ("EqualSid", EqualSid as *const () as usize),
+            ("IsValidSid", IsValidSid as *const () as usize),
+            ("GetLengthSid", GetLengthSid as *const () as usize),
+            ("CopySid", CopySid as *const () as usize),
         ],
     );
 }
+
+}
+pub use __win_abi_impl::*;

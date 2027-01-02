@@ -28,8 +28,10 @@ import uuid
 from typing import Any
 
 from ai import usage as au
+from ai.tasks import attach
 from ai.tasks import orchestra
 from ai.tasks import route as rt
+from ai.tasks import rules as rl
 from ai.tasks import sandbox as sbx
 from ai.tasks import store
 
@@ -58,14 +60,19 @@ def uses_claude_cli(pid: str) -> bool:
 
 
 def build_cmd(pid: str, model: str | None, mode: str, prompt: str, cwd: str,
-              session: str | None = None, resume: bool = False) -> dict[str, Any]:
-    """argv, stdin text, extra env and output format for one headless run."""
+              session: str | None = None, resume: bool = False, effort: str | None = None,
+              extra: list[str] | None = None, rules_file: str | None = None) -> dict[str, Any]:
+    """argv, stdin text, extra env and output format for one headless run. `extra`: flags for
+    attachments (attach.for_provider), always followed by another flag because some take a list."""
+    more = list(extra or [])
+    effort = effort if effort in rt.efforts(pid, model) else None
     plan = mode == "plan"
     env: dict[str, str] = {}
     stdin: str | None = None
     fmt = "text"
     if uses_claude_cli(pid):
-        argv = ["claude", "-p", "--output-format", "stream-json", "--verbose",
+        argv = ["claude", "-p", *more, *(["--append-system-prompt-file", rules_file] if rules_file else []),
+                *(["--effort", effort] if effort else []), "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "plan" if plan else "acceptEdits"]
         if model:
             argv += ["--model", model]
@@ -77,29 +84,29 @@ def build_cmd(pid: str, model: str | None, mode: str, prompt: str, cwd: str,
     elif pid == "ollama":
         argv, stdin = ["ollama", "run", model or "llama3.2"], prompt
     elif pid == "grok-sub":     # Grok Build: -p reads the prompt from stdin; --cwd is its working folder
-        argv = ["grok", "--cwd", cwd, "-p", "--permission-mode", "plan" if plan else "acceptEdits"]
+        argv = ["grok", *more, *(["--reasoning-effort", effort] if effort else []), "--cwd", cwd, "-p", "--permission-mode", "plan" if plan else "acceptEdits"]
         if model:
             argv += ["-m", model]
         stdin = prompt
     elif pid in ("codex-sub", "openai"):     # openai = the same CLI, signed in with an API key
-        argv = ["codex", "exec", "--skip-git-repo-check", "--color", "never",
+        argv = ["codex", "exec", *more, *(["-c", f"model_reasoning_effort={effort}"] if effort else []), "--skip-git-repo-check", "--color", "never",
                 "--sandbox", "read-only" if plan else "workspace-write", "-C", cwd]
         if model:
             argv += ["-m", model]
         argv.append("-")
         stdin = prompt
     elif pid == "gemini-sub":
-        argv = ["gemini", "--skip-trust", "--approval-mode", "plan" if plan else "auto_edit", "-o", "text"]
+        argv = ["gemini", *more, "--skip-trust", "--approval-mode", "plan" if plan else "auto_edit", "-o", "text"]
         if model:
             argv += ["-m", model]
         argv += ["-p", prompt]
     elif pid == "antigravity-sub":
-        argv = ["agy", "--mode", "plan" if plan else "accept-edits", "--disable-slash-commands"]
+        argv = ["agy", *more, "--mode", "plan" if plan else "accept-edits", "--disable-slash-commands"]
         if model:
             argv += ["--model", model]
         argv += ["-p", prompt]
     elif pid == "opencode-sub":
-        argv = ["opencode", "run"] + (["-m", model] if model else []) + ["--", prompt]
+        argv = ["opencode", "run"] + (["-m", model] if model else []) + more + ["--", prompt]
     else:
         raise ValueError(f"{pid} can't run threads")
     return {"argv": argv, "stdin": stdin, "env": env, "fmt": fmt}
@@ -242,11 +249,15 @@ class Supervisor:
         self.cancel = False
         self.child: subprocess.Popen | None = None
 
-    def control(self) -> dict[str, Any] | None:
+    def control(self, t: dict[str, Any] | None = None) -> dict[str, Any] | None:
         p = store.task_dir(self.tid) / "control.json"
         try:
             d = json.loads(p.read_text())
             p.unlink()
+            if isinstance(d, dict) and d.get("action") == "switch" and t is not None:
+                for k in ("model_pref", "effort"):      # the command wrote them too, but this helper's copy wins
+                    if k in d:
+                        t[k] = d[k]
             if isinstance(d, dict) and d.get("action") == "stop" and d.get("cancel"):
                 self.cancel = True
             return d if isinstance(d, dict) else None
@@ -262,11 +273,14 @@ class Supervisor:
         for it in got:
             kind, text = it.get("kind"), str(it.get("text") or "")
             if kind in ("queue", "steer") and text.strip():
-                store.add_event(t, "user", text, pending=True, queued=kind == "queue", steered=kind == "steer")
+                store.add_event(t, "user", text, pending=True, queued=kind == "queue", steered=kind == "steer",
+                                **orchestra.extras(it))
             elif kind == "child":
                 store.add_event(t, "child", text, **(it.get("data") if isinstance(it.get("data"), dict) else {}))
             elif kind == "group":
                 t["group"] = text or None
+            elif kind == "title" and text:
+                orchestra.retitle(t, text, it.get("origin"))
         if got:
             store.save(t)
         return got
@@ -293,6 +307,8 @@ class Supervisor:
             return
         store.set_status(t, "preparing", "making the sandbox")
         store.save(t)
+        if store.walled(self.tid):
+            sbx.check_project(t["project"])
         ws = sbx.prepare(t["project"], store.task_dir(self.tid) / "work", float(rt.cfg()["sandbox_max_mb"]))
         ws["ready"] = True
         t["workspace"] = ws
@@ -301,18 +317,47 @@ class Supervisor:
         store.add_event(t, "status", f"Working in a sandbox ({kind}); your folder changes only when you press Apply",
                         status="preparing", sandbox=ws["kind"])
 
+    def _wall(self, t: dict[str, Any]) -> None:
+        """Before every run of a walled thread: a program for the sandbox, and a copy fit for it."""
+        ws = t.get("workspace") or {}
+        if not shutil.which("osmund-hub-link") or not shutil.which("bwrap"):
+            raise RuntimeError("osmund-hub-link or bubblewrap isn't installed")
+        if ws.get("kind") not in ("worktree", "copy"):
+            raise RuntimeError("this thread has no copy of its own")
+        sbx.check_project(t["project"])
+        sbx.hide_git(ws)
+        t["workspace"] = ws
+        store.save(t)
+
+    def walled_argv(self, t: dict[str, Any], pid: str, argv: list[str], env: dict[str, str], read: list[str]) -> list[str]:
+        """The same command in the sandbox of `osmund-headless dev`. It sees the copy, a home folder of its own and
+        `read`. The sign-in stays outside: what the AI says to its service gets it on the way out."""
+        sign_in = "ollama=" + env["ANTHROPIC_BASE_URL"] if pid == "ollama" else \
+            "claude=" + (env.get("CLAUDE_CONFIG_DIR") or str(pathlib.Path.home() / ".claude"))
+        ws = t.get("workspace") or {}
+        # --kept holds the AI's own home folder, for the next run. The AI wrote everything in it: nothing of ours may ever
+        # read, run or open what is there. It is only mounted again, for the same thread.
+        return ["osmund-hub-link", "box", "--folder", ws.get("path") or t["cwd"], "--start-in", t["cwd"],
+                "--kept", str(store.task_dir(self.tid) / "box"), "--sign-in", sign_in,
+                *(["--read-only"] if t.get("mode") == "plan" else []),
+                *[x for r in read for x in ("--read", r)], "--", *argv]
+
     def run(self) -> int:
         t = store.load(self.tid)
         if not t:
             return 1
         before = t.get("supervisor_pid")
         t["supervisor_pid"] = os.getpid()
+        t["helper"] = [os.getpid(), store.HELPER]
+        t.pop("queued_again", None)
         if before and before != os.getpid() and store.pid_alive(before, self.tid):
             # Our helper of the turn before is still writing things down. Ours is known already; then take what it wrote
             store.save(t)
             wait_for_helper(before, self.tid)
             t = store.load(self.tid) or t
             t["supervisor_pid"] = os.getpid()
+            t["helper"] = [os.getpid(), store.HELPER]       # the other one wrote its own
+            t.pop("queued_again", None)
         t["_in_process"] = self.in_process
         force: str | None = t.pop("force_key", None)
         why_switch = t.pop("handoff_reason", "") or ""
@@ -343,8 +388,13 @@ class Supervisor:
                     why_switch = why_switch or (f"you switched it to {rt.provider_label(force)}" if force else "")
                 with store.lock():
                     t = store.load(self.tid) or t
+                    # First every word there is, then whether some may be a phone's: store.walled says why in this order
+                    self.drain_inbox(t)
+                    if store.walled(self.tid):
+                        orchestra.put_behind_wall(t)
+                    inp = rt.gather(exclude=self.tid)
                     r = rt.decide(t.get("job") or "coding", au.estimate_tokens(t.get("prompt", "")),
-                                  rt.gather(exclude=self.tid), avoid=avoid, force=force, prefer=prefer,
+                                  rt.walled(inp) if t.get("walled") else inp, avoid=avoid, force=force, prefer=prefer,
                                   pinned=t.get("pinned"), model_pref=t.get("model_pref"),
                                   tier=rt.resolve_tier(t))
                     if r["pick"]:
@@ -367,9 +417,15 @@ class Supervisor:
                 t["no_scope"] = True
                 store.add_event(t, "status", "Programs an AI leaves running can't be ended between turns on this computer, because it has no "
                                 "systemd user session", status=t.get("status"))
+            if t.get("walled"):
+                try:
+                    self._wall(t)
+                except Exception as e:  # noqa: BLE001
+                    return self.finish("failed", f"The sandbox didn't start, so neither did the AI: {e}", needs=True)
             ws = t.get("workspace") or {}
-            new = sbx.new_starts(ws)
-            if sbx.LIMIT in (ws.get("starts") or {}) and not t.get("limit_said"):
+            # A walled thread's tool starts in the sandbox too, whatever it is told to run
+            new = [] if t.get("walled") else sbx.new_starts(ws)
+            if not t.get("walled") and sbx.LIMIT in (ws.get("starts") or {}) and not t.get("limit_said"):
                 t["limit_said"] = True
                 store.add_event(t, "status", "This project's settings name more scripts than the hub looks through before each turn, so it may "
                                 "not notice when one of them was changed", status=t.get("status"))
@@ -393,6 +449,21 @@ class Supervisor:
                                 frm=prev.get("key"), to=key, model=model, how=how, reason=note)
             session = sessions.get(key) if native else (str(uuid.uuid4()) if uses_claude_cli(pid) else None)
             prompt = build_prompt(t, why_switch, native=native)
+            # A resumed session has seen the earlier files; any other start gets them again.
+            added, more, cant = attach.for_provider(self.tid, pid, uses_claude_cli(pid),
+                                                    attach.of(t, pending_only=native)[-attach.MAX_PER_MESSAGE:])
+            prompt += "\n\n" + added if added else ""
+            for c_ in cant:
+                store.add_event(t, "status", f"{rt.provider_label(key)} didn't get {c_}", status=t.get("status"), attachment=True)
+            rules = rl.effective(t)
+            rules_file = None
+            if rules and uses_claude_cli(pid):
+                rules_file = str(store.task_dir(self.tid) / "rules-given.md")
+                store.write_private(pathlib.Path(rules_file), rl.block(rules))
+            if store.walled(self.tid) and not t.get("walled"):
+                continue        # since the choice was made; the rules just read may be a phone's. Choose again
+            if rules and not rules_file:
+                prompt = rl.block(rules) + "\n\n---\n\n" + prompt
             if prev:
                 store.write_private(store.task_dir(self.tid) / f"handoff-{len(t.get('attempts', []))}.md", prompt)
             sent = [e["seq"] for e in t.get("events", []) if e["kind"] == "user" and e["data"].get("pending")]
@@ -400,7 +471,7 @@ class Supervisor:
             if session:
                 sessions[key] = session
             store.save(t)
-            out = self.attempt(t, key, pid, acct, model, prompt, c, session, native)
+            out = self.attempt(t, key, pid, acct, model, prompt, c, session, native, more, rules_file)
             t = store.load(self.tid) or t
             kind, detail = out["kind"], out["detail"]
             if kind == "ok":
@@ -475,7 +546,7 @@ class Supervisor:
         if status == "done":
             d, unseen = {}, ""
             try:
-                d = sbx.diff(t.get("workspace") or {}, max_patch=0)
+                d = sbx.diff(t.get("workspace") or {}, max_patch=0, marks=bool(t.get("walled")))
             except sbx.SandboxError as e:
                 unseen = str(e)
             except Exception as e:  # noqa: BLE001
@@ -487,6 +558,8 @@ class Supervisor:
                 notify(t, f"Something needs you: {title}", t["needs_user"])
             elif n:
                 msg = f"{n} file{'s' if n != 1 else ''} changed in the sandbox: review, then Apply or Discard"
+                if d.get("look_at") and t.get("walled"):
+                    msg += ". Look closely at " + ", ".join(d["look_at"][:5]) + ": they can run something on this computer"
                 t["needs_user"] = msg
                 store.add_event(t, "diff", msg, files=[{"path": f["path"], "status": f["status"]} for f in d["files"]][:50])
                 notify(t, f"Ready to review: {title}", msg)
@@ -504,9 +577,10 @@ class Supervisor:
                 store.save(t)
             elif str(it.get("kind")) in ("queue", "steer") and str(it.get("text") or "").strip() and status != "stopped":
                 t = store.load(self.tid) or t
-                store.add_event(t, "user", str(it["text"]), pending=True, queued=True)
+                store.add_event(t, "user", str(it["text"]), pending=True, queued=True, **orchestra.extras(it))
                 t["needs_user"] = None
                 store.set_status(t, "queued", "new message")
+                t["queued_again"] = time.time()
                 store.save(t)
                 if not self.in_process:
                     spawn(self.tid)
@@ -515,8 +589,10 @@ class Supervisor:
         return 0 if status == "done" else 1
 
     def attempt(self, t: dict[str, Any], key: str, pid: str, acct: str | None, model: str | None, prompt: str,
-                c: dict[str, Any], session: str | None, native: bool) -> dict[str, Any]:
-        spec = build_cmd(pid, model, t.get("mode", "edit"), prompt, t["cwd"], session, resume=native)
+                c: dict[str, Any], session: str | None, native: bool, more: list[str] | None = None,
+                rules_file: str | None = None) -> dict[str, Any]:
+        spec = build_cmd(pid, model, t.get("mode", "edit"), prompt, t["cwd"], session, resume=native,
+                         effort=t.get("effort"), extra=more, rules_file=rules_file)
         try:
             env = rt.account_env(pid, acct, dict(os.environ))
         except Exception as e:  # noqa: BLE001
@@ -524,6 +600,9 @@ class Supervisor:
         env.update(spec["env"])
         env.update(provider_env(pid))
         env["OBUNTU_THREAD_ID"] = self.tid
+        if t.get("walled"):
+            seen = [str(attach.folder(self.tid))] if attach.folder(self.tid).is_dir() else []
+            spec["argv"] = self.walled_argv(t, pid, spec["argv"], env, seen + ([rules_file] if rules_file else []))
         self.log(f"\n── {rt.provider_label(key)}{(' · ' + model) if model else ''} · {time.strftime('%H:%M:%S')} ──\n")
         started = time.time()
         rec = {"key": key, "provider": pid, "account": acct, "model": model, "started": au.iso(started),
@@ -601,7 +680,7 @@ class Supervisor:
                     store.save(t)
                     dirty = False
             if user is None:
-                ctl = self.control()
+                ctl = self.control(t)
                 got = self.drain_inbox(t)
                 if self.stop_flag or (ctl or {}).get("action") == "stop":
                     user = {"kind": "stop", "detail": "stopped"}

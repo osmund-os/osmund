@@ -18,3 +18,6 @@ SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
 
 # ModemManager 5G/VoLTE/eSIM device tagging (Samsung S5123 / Qualcomm QMI / MBIM)
 SUBSYSTEM=="wwan", ENV{ID_MM_DEVICE_PROCESS}="1"
+
+# Trusty TEE IPC character device: tag for systemd so osmund-fingerprint.service waits for it at boot
+KERNEL=="trusty-ipc-dev0", TAG+="systemd"

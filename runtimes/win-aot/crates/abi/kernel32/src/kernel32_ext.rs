@@ -2,18 +2,79 @@
 //! and `oleaut32.dll` implementations needed by real-world Rust MSVC, C++ MSVC, and
 //! MinGW Windows binaries (`7z`, `rg`, `fd`, `jq`, `sqlite3`, `putty`, `notepad++`, `SumatraPDF`).
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use crate::kernel32_impl::{FileTime, SystemTime};
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap};
-use obuntu_win_platform::linux_security::OpenSsl3;
-use obuntu_win_platform::OsPlatform;
+use obuntu_win_platform::host_security::OpenSsl3;
+use obuntu_win_platform::{OsPlatform, HOST_PLATFORM};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::handles::{KernelObject, WAIT_OBJECT_0};
 use obuntu_win_runtime::peb_teb;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_cstr, write_utf16z};
 use obuntu_win_runtime::WinRuntime;
 use std::ffi::c_void;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[inline]
+fn meta_ctime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.ctime() }
+    #[cfg(not(unix))]
+    {
+        m.created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_atime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.atime() }
+    #[cfg(not(unix))]
+    {
+        m.accessed()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_mtime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.mtime() }
+    #[cfg(not(unix))]
+    {
+        m.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_nlink(m: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    { m.nlink() as u32 }
+    #[cfg(not(unix))]
+    { let _ = m; 1 }
+}
+
+#[inline]
+fn meta_ino(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    { m.ino() }
+    #[cfg(not(unix))]
+    { let _ = m; 1 }
+}
 
 #[repr(C)]
 pub struct ConsoleScreenBufferInfo {
@@ -329,21 +390,21 @@ pub extern "win64" fn WaitOnAddress(
                 Some(((dl - now).as_millis() as u32).max(1))
             }
         };
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wait(aligned, cur_word, slice_ms);
+        HOST_PLATFORM.futex_wait(aligned, cur_word, slice_ms);
     }
 }
 
 pub extern "win64" fn WakeByAddressSingle(addr: *const u8) {
     if !addr.is_null() {
         let aligned = ((addr as usize) & !3) as *const u32;
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wake(aligned, 1);
+        HOST_PLATFORM.futex_wake(aligned, 1);
     }
 }
 
 pub extern "win64" fn WakeByAddressAll(addr: *const u8) {
     if !addr.is_null() {
         let aligned = ((addr as usize) & !3) as *const u32;
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wake(aligned, u32::MAX);
+        HOST_PLATFORM.futex_wake(aligned, u32::MAX);
     }
 }
 
@@ -573,15 +634,15 @@ pub extern "win64" fn GetFileInformationByHandle(h: usize, out: *mut ByHandleFil
     unsafe {
         *out = ByHandleFileInformation {
             dw_file_attributes: attrs,
-            ft_creation_time: unix_secs_to_filetime(m.ctime()),
-            ft_last_access_time: unix_secs_to_filetime(m.atime()),
-            ft_last_write_time: unix_secs_to_filetime(m.mtime()),
+            ft_creation_time: unix_secs_to_filetime(meta_ctime_secs(&m)),
+            ft_last_access_time: unix_secs_to_filetime(meta_atime_secs(&m)),
+            ft_last_write_time: unix_secs_to_filetime(meta_mtime_secs(&m)),
             dw_volume_serial_number: 0x0B00_7001,
             n_file_size_high: (sz >> 32) as u32,
             n_file_size_low: (sz & 0xFFFF_FFFF) as u32,
-            n_number_of_links: m.nlink() as u32,
-            n_file_index_high: (m.ino() >> 32) as u32,
-            n_file_index_low: (m.ino() & 0xFFFF_FFFF) as u32,
+            n_number_of_links: meta_nlink(&m),
+            n_file_index_high: (meta_ino(&m) >> 32) as u32,
+            n_file_index_low: (meta_ino(&m) & 0xFFFF_FFFF) as u32,
         };
     }
     1
@@ -612,7 +673,7 @@ pub extern "win64" fn GetFileInformationByHandleEx(
                 std::ptr::write_bytes(buf, 0, 24);
                 (buf as *mut i64).write_unaligned(sz);
                 (buf.add(8) as *mut i64).write_unaligned(sz);
-                (buf.add(16) as *mut u32).write_unaligned(m.nlink() as u32);
+                (buf.add(16) as *mut u32).write_unaligned(meta_nlink(&m));
                 *buf.add(21) = if m.is_dir() { 1 } else { 0 };
             }
             1
@@ -700,9 +761,9 @@ pub extern "win64" fn GetFileAttributesExW(path: *const u16, _level: u32, out: *
     unsafe {
         *out = Win32FileAttributeData {
             dw_file_attributes: if m.is_dir() { 0x10 } else { 0x80 },
-            ft_creation_time: unix_secs_to_filetime(m.ctime()),
-            ft_last_access_time: unix_secs_to_filetime(m.atime()),
-            ft_last_write_time: unix_secs_to_filetime(m.mtime()),
+            ft_creation_time: unix_secs_to_filetime(meta_ctime_secs(&m)),
+            ft_last_access_time: unix_secs_to_filetime(meta_atime_secs(&m)),
+            ft_last_write_time: unix_secs_to_filetime(meta_mtime_secs(&m)),
             n_file_size_high: (sz >> 32) as u32,
             n_file_size_low: (sz & 0xFFFF_FFFF) as u32,
         };
@@ -893,7 +954,125 @@ pub extern "win64" fn GetExitCodeProcess(_h: usize, code: *mut u32) -> i32 {
     if !code.is_null() { unsafe { *code = 0 }; }
     1
 }
-pub extern "win64" fn CreatePipe(_r: *mut usize, _w: *mut usize, _sec: usize, _sz: u32) -> i32 { 0 }
+pub extern "win64" fn GetProcessId(_h: usize) -> u32 {
+    WinRuntime::global().pid
+}
+
+pub extern "win64" fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32 {
+    if path.is_null() { return u32::MAX; }
+    let w = unsafe { read_utf16z(path) };
+    let host = WinRuntime::global().vfs.resolve_to_host(&w);
+    match std::fs::metadata(&host) {
+        Ok(m) => {
+            let sz = m.len();
+            if !high.is_null() { unsafe { *high = (sz >> 32) as u32 }; }
+            (sz & 0xFFFF_FFFF) as u32
+        }
+        Err(_) => {
+            peb_teb::set_last_error(2);
+            u32::MAX
+        }
+    }
+}
+
+pub extern "win64" fn GetCompressedFileSizeA(path: *const u8, high: *mut u32) -> u32 {
+    if path.is_null() { return u32::MAX; }
+    let s = unsafe { read_cstr(path) };
+    let host = WinRuntime::global().vfs.resolve_to_host(&s);
+    match std::fs::metadata(&host) {
+        Ok(m) => {
+            let sz = m.len();
+            if !high.is_null() { unsafe { *high = (sz >> 32) as u32 }; }
+            (sz & 0xFFFF_FFFF) as u32
+        }
+        Err(_) => {
+            peb_teb::set_last_error(2);
+            u32::MAX
+        }
+    }
+}
+
+pub extern "win64" fn CreatePipe(r: *mut usize, w: *mut usize, _sec: usize, _sz: u32) -> i32 {
+    if r.is_null() || w.is_null() {
+        peb_teb::set_last_error(87);
+        return 0;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::FromRawFd;
+        extern "C" {
+            fn pipe(fds: *mut std::ffi::c_int) -> std::ffi::c_int;
+        }
+        let mut fds = [-1 as std::ffi::c_int; 2];
+        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+            peb_teb::set_last_error(8);
+            return 0;
+        }
+        let rf = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        let wf = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let rt = WinRuntime::global();
+        let hr = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(rf),
+                host_path: std::path::PathBuf::from("/dev/pipe-read"),
+                writable: false,
+                executable: false,
+            },
+        )));
+        let hw = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(wf),
+                host_path: std::path::PathBuf::from("/dev/pipe-write"),
+                writable: true,
+                executable: false,
+            },
+        )));
+        unsafe {
+            *r = hr;
+            *w = hw;
+        }
+        return 1;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            #[link_name = "CreatePipe"]
+            fn host_create_pipe(r: *mut *mut c_void, w: *mut *mut c_void, sec: *mut c_void, sz: u32) -> i32;
+        }
+        let mut rh: *mut c_void = std::ptr::null_mut();
+        let mut wh: *mut c_void = std::ptr::null_mut();
+        if unsafe { host_create_pipe(&mut rh, &mut wh, std::ptr::null_mut(), _sz) } == 0 {
+            peb_teb::set_last_error(8);
+            return 0;
+        }
+        let rf = unsafe { std::fs::File::from_raw_handle(rh) };
+        let wf = unsafe { std::fs::File::from_raw_handle(wh) };
+        let rt = WinRuntime::global();
+        let hr = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(rf),
+                host_path: std::path::PathBuf::from("pipe-read"),
+                writable: false,
+                executable: false,
+            },
+        )));
+        let hw = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(wf),
+                host_path: std::path::PathBuf::from("pipe-write"),
+                writable: true,
+                executable: false,
+            },
+        )));
+        unsafe {
+            *r = hr;
+            *w = hw;
+        }
+        return 1;
+    }
+}
 pub extern "win64" fn CreateWaitableTimerExW(_sec: usize, _name: usize, _flags: u32, _acc: u32) -> usize {
     crate::kernel32_impl::CreateEventW(std::ptr::null_mut(), 1, 1, std::ptr::null())
 }
@@ -1674,6 +1853,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("SetThreadDescription", SetThreadDescription as *const () as usize),
         ("SetProcessMitigationPolicy", SetProcessMitigationPolicy as *const () as usize),
         ("GetCurrentPackageId", GetCurrentPackageId as *const () as usize),
+        ("GetProcessId", GetProcessId as *const () as usize),
+        ("GetCompressedFileSizeA", GetCompressedFileSizeA as *const () as usize),
+        ("GetCompressedFileSizeW", GetCompressedFileSizeW as *const () as usize),
         ("GetTempPath2W", GetTempPath2W as *const () as usize),
         ("GetLongPathNameW", GetLongPathNameW as *const () as usize),
         ("GetLocaleInfoW", GetLocaleInfoW as *const () as usize),
@@ -1790,3 +1972,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     );
     let _ = WAIT_OBJECT_0;
 }
+
+}
+pub use __win_abi_impl::*;

@@ -50,13 +50,13 @@ fn types() -> &'static OverlayTypes {
     })
 }
 
-extern "sysv64" fn ma_url_components(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_url_components(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().components.0, state: 0 }
-}
+} }
 
-extern "sysv64" fn ma_url_query_item(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_url_query_item(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().query_item.0, state: 0 }
-}
+} }
 
 // --- Frame helpers ---
 

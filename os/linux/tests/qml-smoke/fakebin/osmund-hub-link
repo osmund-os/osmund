@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Stand-in for osmund-hub-link in the offscreen QML smoke test: keeps made-up settings in $HOME and logs every call."""
+import json
+import os
+import pathlib
+import sys
+
+home = pathlib.Path(os.environ["HOME"])
+a = sys.argv[1:]
+with open(home / "hub-link-calls.log", "a") as f:
+    f.write(json.dumps(a) + "\n")
+p = home / "hub-link-state.json"
+new = lambda i, n, d: {"id": i, "name": n, "on": False, "device": d, "last_seen": 0, "level": "read", "projects": [],  # noqa: E731
+                       "no_project": False, "answer": False}
+s = json.loads(p.read_text()) if p.exists() else {
+    "enabled": False, "companion": True, "phones": [new("00000000000000aa", "Zyxqa <b>phone</b>", "pixel"), new("00000000000000bb", "Zyxqb tablet", "")]}
+if a[:1] == ["status"]:
+    print(json.dumps(s))
+elif a[:1] in (["on"], ["off"]):
+    s["enabled"] = a[0] == "on"
+elif a[:1] == ["log"]:
+    print(json.dumps([{"ts": 1798762402, "name": "Zyxqa phone", "op": "new", "thread": "", "result": "ok"},
+                      {"ts": 1798762502, "name": "Zyxqa phone", "op": "apply", "thread": "0101-fix-it", "result": "not_allowed"}]))
+elif a[:1] == ["phone"]:
+    ph = next(x for x in s["phones"] if x["id"] == a[1])
+    w = a[2:]
+    if w[0] in ("on", "off"):
+        ph["on"] = w[0] == "on"
+    elif w[0] == "level":
+        ph["level"] = w[1]
+    elif w[0] == "add":
+        if w[1] == "/":
+            sys.exit("/ is too much to hand over. Pick a project folder inside it")
+        ph["projects"].append(w[1])
+    elif w[0] == "drop":
+        ph["projects"].remove(w[1])
+    elif w[0] == "device":
+        ph["device"] = w[1]
+    else:
+        ph[w[0].replace("-", "_")] = w[1] == "on"
+p.write_text(json.dumps(s))

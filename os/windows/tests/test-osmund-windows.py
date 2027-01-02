@@ -734,7 +734,7 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn("--clipboard", sources["main.rs"])
         self.assertIn("--notes", sources["main.rs"])
         self.assertIn("--cheatsheet", sources["main.rs"])
-        self.assertIn("obuntu-win-shell.exe", sources["setup_app.rs"])
+        self.assertIn("osmund-win-shell.exe", sources["setup_app.rs"])
 
 
 if __name__ == "__main__":

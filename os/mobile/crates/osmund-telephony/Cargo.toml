@@ -12,5 +12,8 @@ description = "Calls, texts and contacts for OSmund's phone: one private store, 
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

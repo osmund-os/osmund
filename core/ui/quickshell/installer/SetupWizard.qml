@@ -118,6 +118,8 @@ FloatingWindow {
     readonly property var layoutsModel: [
         { id: "freedom", title: "Freedom — Floating / Overlay", badge: "Familiar", icon: "󰖯",
           summary: "Floating windows with drag, snap, and overlay controls — effortless for macOS & Windows switchers." },
+        { id: "morphglass", title: "MorphGlass — Fused Windows", badge: "Fluid", icon: "󰖯",
+          summary: "Floating windows that fuse into one group when dragged together, then move and resize as one." },
         { id: "stacked", title: "Stacked — Tabbed", badge: "Focused", icon: "󰓩",
           summary: "Clean tabbed window stacks that maximize screen area for focused single-task flow." },
         { id: "tiling", title: "Tiling — Splits", badge: "Dynamic", icon: "󰕰",

@@ -203,7 +203,7 @@ fn ipc_and_footprint_and_launcher_work() {
         explorer_ram_mb: 0,
         waste_ram_mb: 0,
         c_free_gb: 84.5,
-        active_shell: "obuntu-win-shell.exe --supervisor".into(),
+        active_shell: "osmund-win-shell.exe --supervisor".into(),
         ..before.clone()
     };
     let delta = after.diff_since(&before);
@@ -387,31 +387,39 @@ fn ai_control_policy_mcp_schemas_and_windows_ai_purge_guards_hold() {
     assert!(cu.iter().any(|t| t["name"] == "computer_browser"));
     assert!(cu.iter().any(|t| t["name"] == "computer_request_access"));
 
-    let exe = r"C:\Program Files\Obuntu\bin\obuntu-win.exe";
+    let exe = r"C:\Program Files\OSmund\bin\osmund-win.exe";
     let cfg = render_mcp_client_config(exe, true);
-    assert!(cfg.contains("obuntu-local"));
-    assert!(cfg.contains("obuntu-computer"));
+    assert!(cfg.contains("osmund-local"));
+    assert!(cfg.contains("osmund-computer"));
 
     // Non-destructive JSON MCP registration (Claude / Gemini) preserves existing entries
-    let existing_json = r#"{"security":{"auth":{"selectedType":"oauth-personal"}},"mcpServers":{"custom":{"command":"foo","args":[]}}}"#;
+    let existing_json = r#"{"security":{"auth":{"selectedType":"oauth-personal"}},"mcpServers":{"obuntu-local":{"command":"old"},"obuntu-computer":{"command":"old"},"custom":{"command":"foo","args":[]}}}"#;
     let merged_json = crate::ai_control::merge_mcp_json_config(existing_json, exe).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&merged_json).unwrap();
     assert_eq!(parsed["security"]["auth"]["selectedType"], "oauth-personal");
     assert_eq!(parsed["mcpServers"]["custom"]["command"], "foo");
-    assert_eq!(parsed["mcpServers"]["obuntu-local"]["command"], exe);
+    assert_eq!(parsed["mcpServers"]["obuntu-local"]["command"], exe, "previous names keep answering");
     assert_eq!(parsed["mcpServers"]["obuntu-computer"]["args"][1], "--computer");
+    let fresh = crate::ai_control::merge_mcp_json_config("", exe).unwrap();
+    assert!(!fresh.contains("obuntu"), "previous names must not be added to a new config");
+    assert!(!crate::ai_control::merge_codex_toml_mcp_config("", exe).contains("obuntu"));
+    assert_eq!(parsed["mcpServers"]["osmund-local"]["command"], exe);
+    assert_eq!(parsed["mcpServers"]["osmund-computer"]["args"][1], "--computer");
 
     // Non-destructive TOML MCP registration (Codex) preserves other tables & is idempotent
-    let existing_toml = "model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
+    let existing_toml = "model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n\n[mcp_servers.obuntu-local]\ncommand = \"old\"\n";
     let merged_toml = crate::ai_control::merge_codex_toml_mcp_config(existing_toml, exe);
     assert!(merged_toml.contains("model = \"gpt-5\""));
     assert!(merged_toml.contains("[mcp_servers.other]"));
-    assert!(merged_toml.contains("[mcp_servers.obuntu-local]"));
-    assert!(merged_toml.contains("[mcp_servers.obuntu-computer]"));
-    assert!(merged_toml.contains(r"C:\\Program Files\\Obuntu\\bin\\obuntu-win.exe"));
+    assert_eq!(merged_toml.matches("[mcp_servers.obuntu-local]").count(), 1);
+    assert!(!merged_toml.contains("[mcp_servers.obuntu-computer]"));
+    assert!(!merged_toml.contains("\"old\""), "the previous name must run the current program");
+    assert!(merged_toml.contains("[mcp_servers.osmund-local]"));
+    assert!(merged_toml.contains("[mcp_servers.osmund-computer]"));
+    assert!(merged_toml.contains(r"C:\\Program Files\\OSmund\\bin\\osmund-win.exe"));
     let merged_toml_2 = crate::ai_control::merge_codex_toml_mcp_config(&merged_toml, exe);
-    assert_eq!(merged_toml_2.matches("[mcp_servers.obuntu-local]").count(), 1);
-    assert_eq!(merged_toml_2.matches("[mcp_servers.obuntu-computer]").count(), 1);
+    assert_eq!(merged_toml_2.matches("[mcp_servers.osmund-local]").count(), 1);
+    assert_eq!(merged_toml_2.matches("[mcp_servers.osmund-computer]").count(), 1);
 
     // Installed default policy enables MCP control while keeping all safety shields active
     let inst_pol = crate::ai_control::default_installed_ai_policy();
@@ -1240,6 +1248,7 @@ Problem Code:               0x0000001C (28)
     assert!(is_protected_scheduled_task(r"\Microsoft\Windows\WindowsUpdate\Scheduled Start"));
     assert!(is_protected_scheduled_task(r"\Microsoft\Windows\Windows Defender\Windows Defender Scheduled Scan"));
     assert!(is_protected_scheduled_task(r"\Microsoft\Windows\Defrag\ScheduledDefrag"));
+    assert!(is_protected_scheduled_task(r"\OSmundShellWatchdog"));
     assert!(is_protected_scheduled_task(r"\ObuntuWinShellWatchdog"));
     assert!(!is_protected_scheduled_task(r"\Microsoft\Windows\Maintenance\WinSAT"));
 
@@ -1637,6 +1646,18 @@ fn phase8_super_hotkeys_extended_ipc_and_110_plus_qml_shims() {
     assert!(win_menu["menus"]["windows.tools"]["items"].as_array().map(|a| a.len()).unwrap_or(0) >= 15);
     assert!(win_menu_str.contains("Control Panel"));
     assert!(win_menu_str.contains("Windows Defender Firewall"));
+
+    // MorphGlass is a window layout of its own, and a switch on Freedom.
+    let win_items = win_menu["menus"]["look.windows"]["items"].as_array().expect("look.windows items");
+    let layouts: Vec<&str> = win_items[0]["choices"]
+        .as_array()
+        .expect("window layout choices")
+        .iter()
+        .filter_map(|c| c["value"].as_str())
+        .collect();
+    let known: Vec<&str> = crate::blood_ipc::MENU_LAYOUTS.iter().map(|(n, _, _)| *n).collect();
+    assert_eq!(layouts, known);
+    assert!(win_items.iter().any(|i| i["action"] == "obuntu-morphglass toggle"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-install-item"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-pkg"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-win-tool"));
@@ -1972,10 +1993,10 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert!(is_safe_stale_runonce_bloat("msedge_cleanup_{F3017}", r#"...EdgeWebView\setup.exe --delete-old-versions"#));
     assert!(!is_safe_stale_runonce_bloat("WindowsUpdateCleanup", "wusa.exe /quiet"));
     assert!(!is_safe_stale_runonce_bloat("DefenderRepair", "MpCmdRun.exe"));
-    assert!(!is_safe_stale_runonce_bloat("ObuntuSetup", "obuntu-win.exe"));
+    assert!(!is_safe_stale_runonce_bloat("ObuntuSetup", "osmund-win.exe"));
 
     // 4. Native Task Scheduler XML (zero PowerShell) & PT3M logon delay
-    let wd_xml = build_watchdog_task_xml("Jordan", r"C:\Obuntu\obuntu-win-shell.exe", "--supervisor", true);
+    let wd_xml = build_watchdog_task_xml("Jordan", r"C:\Obuntu\osmund-win-shell.exe", "--supervisor", true);
     assert!(wd_xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
     assert!(wd_xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
     assert!(wd_xml.contains("<RestartOnFailure>"));
@@ -2071,7 +2092,7 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert_eq!(compute_primary_card_center(-1920, 0, 1920, 1080, 3840, 1080), (2880, 540));
 
     // 6. Security: LeastPrivilege watchdog XML & .deb path-traversal rejection
-    let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\OSmund\bin\obuntu-win-shell.exe", "--supervisor", false);
+    let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\OSmund\bin\osmund-win-shell.exe", "--supervisor", false);
     assert!(wd_least.contains("<RunLevel>LeastPrivilege</RunLevel>"));
     assert!(wd_least.contains("<Author>OSmund for Windows</Author>"));
     assert!(crate::theme::canonical_state_root().ends_with("osmund-win") || crate::theme::canonical_state_root().ends_with("OSmund"));
@@ -2344,7 +2365,7 @@ fn aero_shake_state_machine_and_linux_parity_ui_toggle_configs() {
     let bin_dir = tmp.join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
     let blood_wm = bin_dir.join("osmund-wm-win.exe");
-    let legacy_wm = bin_dir.join("obuntu-win-wm.exe");
+    let legacy_wm = bin_dir.join("osmund-win-wm.exe");
     let blood_shell = bin_dir.join("osmund-shell.exe");
     let legacy_shell = bin_dir.join("quickshell.exe");
     for p in [&blood_wm, &legacy_wm, &blood_shell, &legacy_shell] {

@@ -434,8 +434,10 @@ Rectangle {
 
     // ---- What is drawn
     MouseArea { anchors.fill: parent }                   // nothing behind gets a tap
+    // Only while it shows: every page has a keyboard, and our engine has a limit to how many items there can be
+    readonly property var drawn: kbd.visible || kbd.apps ? kbd.cells : []
     Repeater {
-        model: kbd.cells
+        model: kbd.drawn
         delegate: Rectangle {
             id: cap
             visible: kbd.sheet === ""
@@ -473,7 +475,7 @@ Rectangle {
         }
     }
     Repeater {
-        model: kbd.cells.filter(c => c.pic)
+        model: kbd.drawn.filter(c => c.pic)
         delegate: Glyph {
             visible: kbd.sheet === ""
             required property var modelData

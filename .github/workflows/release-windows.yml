@@ -70,7 +70,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           Push-Location rust\obuntu-win
           cargo test --workspace --all-targets
           cargo build --release --workspace --target x86_64-pc-windows-msvc
@@ -79,15 +81,17 @@ jobs:
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win.exe dist\windows\ -Force
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund.exe dist\windows\ -Force
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-shell.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-wm.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-files.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-shell.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-wm.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-files.exe dist\windows\ -Force
 
       - name: Build OSmundCredentialProvider.dll (MSVC C++20)
         shell: pwsh
         working-directory: os/windows
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S windows\greeter\ObuntuCredentialProvider -B build\cp -A x64
           cmake --build build\cp --config Release
           Copy-Item build\cp\Release\OSmundCredentialProvider.dll dist\windows\OSmundCredentialProvider.dll -Force
@@ -120,7 +124,7 @@ jobs:
           trusted-signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || steps.meta.outputs.ts_account }}
           certificate-profile-name: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE || steps.meta.outputs.ts_profile }}
           files-folder: os/windows/dist
-          files-folder-filter: 'osmund-win.exe,osmund.exe,obuntu-win.exe,obuntu-win-shell.exe,obuntu-win-wm.exe,obuntu-win-files.exe,OSmundCredentialProvider.dll,ObuntuCredentialProvider.dll,quickshell.exe,qs.exe,flea.exe,flea-gui.exe'
+          files-folder-filter: 'osmund-win.exe,osmund.exe,obuntu-win.exe,osmund-win-shell.exe,osmund-win-wm.exe,osmund-win-files.exe,OSmundCredentialProvider.dll,ObuntuCredentialProvider.dll,quickshell.exe,qs.exe,flea.exe,flea-gui.exe'
           files-folder-recurse: true
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
@@ -130,7 +134,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --no-progress -y
           }
@@ -153,7 +159,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $exe = "dist\installer\${{ steps.meta.outputs.prefix }}-v${{ steps.meta.outputs.version }}-x64.exe"
           $sig = Get-AuthenticodeSignature -FilePath $exe
           if ($sig.Status -ne "Valid") { throw "Signed installer signature invalid: $($sig.Status)" }

@@ -5,6 +5,7 @@
 //! All hot-path contracts in this crate are static-dispatch friendly (zero `dyn`) and
 //! compiled with `#![forbid(unsafe_code)]`.
 
+pub mod biometric;
 pub mod cli;
 pub mod companion;
 pub mod glass;
@@ -12,6 +13,8 @@ pub mod json;
 pub mod layout;
 pub mod morphglass;
 pub mod paths;
+pub mod pqc;
+pub mod privacy;
 pub mod safe_area;
 pub mod screen_damage;
 pub mod sha256;
@@ -22,6 +25,10 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
+pub use biometric::{
+    verify_with_gate, BiometricAuthenticator, BiometricGate, BiometricKind, BiometricPolicy,
+    BiometricState, BiometricVerifyResult, DEFAULT_MAX_BIOMETRIC_FAILS,
+};
 pub use cli::{
     is_canonical_or_legacy_cli, parse_cli_invocation, CliCommand, CliInvocation, CANONICAL_CLI_NAME,
     LEGACY_CLI_ALIASES,
@@ -41,10 +48,10 @@ pub use glass::{
 pub use json::{encode_json_string, push_json_string};
 pub use layout::{
     apply_builtin_layout, builtin_layout, builtin_layouts, install_validated_addon_layout,
-    switch_layout_package, BarPosition, DockMode, LauncherStyle, LayoutPackageManager, LayoutSpec,
-    LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode, TitlebarButtons, WindowLayoutMode,
-    BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID, LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY,
-    LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
+    switch_layout_package, BarPosition, DockMode, FleaLayoutMode, LauncherStyle,
+    LayoutPackageManager, LayoutSpec, LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode,
+    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
+    LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY, LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
 };
 pub use morphglass::{
     ClusterDivider, DividerAxis, DockEdge, FusionOutcome, MetaballBridge, MorphCluster,
@@ -52,10 +59,20 @@ pub use morphglass::{
     MIN_MORPH_WINDOW_W, MORPHGLASS_CONFIG_SCHEMA,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
+pub use pqc::{
+    audit_pqc_posture, parse_ssh_config_ml_kem, parse_tls_groups_ml_kem,
+    validate_pqc_update_manifest, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm,
+    PqcSigAlgorithm, CE_PQC_CONTROL_ID, CE_PQC_CONTROL_TITLE,
+};
+pub use privacy::{
+    enforce_app_policy, enforce_system_privacy_policy, AppPermission, AppPermissionEnforcer,
+    AppPermissionPolicy, IdleRadioPolicy, LocationPrivacyMode, ProfileKind, SystemPrivacyEnforcer,
+    SystemPrivacyPolicy,
+};
 pub use safe_area::{
     is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
-    ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME, MAX_INSET_PX, MIN_USABLE_HEIGHT,
-    MIN_USABLE_WIDTH,
+    NotchCutout, NotchSplitBar, ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME,
+    MAX_INSET_PX, MIN_USABLE_HEIGHT, MIN_USABLE_WIDTH,
 };
 pub use screen_damage::{
     DamageChoice, DamagedZone, DisplayDamage, GoodPart, KeptKind, KeptZone, PartLimits,
@@ -664,6 +681,12 @@ impl TrustPosture {
             && self.pii_redaction_enabled
             && self.human_takeover_gate_enabled
             && self.ce_plus_complete_pass
+    }
+
+    /// Returns `true` when both the `TRUST.md` charter AND console-level PQC posture hold.
+    #[inline]
+    pub const fn is_pqc_charter_compliant(self, pqc: PqcConsolePosture) -> bool {
+        self.is_charter_compliant() && pqc.is_pqc_ready()
     }
 }
 
@@ -1707,6 +1730,14 @@ mod tests {
                 control.title()
             );
         }
+        assert!(
+            spec.contains(&format!("\"id\": \"{CE_PQC_CONTROL_ID}\"")),
+            "controls-v3.3.1.json missing {CE_PQC_CONTROL_ID}"
+        );
+        assert!(
+            spec.contains(&format!("\"title\": \"{CE_PQC_CONTROL_TITLE}\"")),
+            "controls-v3.3.1.json missing {CE_PQC_CONTROL_TITLE}"
+        );
     }
 
     #[test]

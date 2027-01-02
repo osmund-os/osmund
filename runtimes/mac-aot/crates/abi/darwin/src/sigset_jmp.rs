@@ -17,10 +17,14 @@ use std::ffi::c_int;
 
 /// Darwin `NSIG`: valid signal numbers are `1..NSIG`.
 const DARWIN_NSIG: c_int = 32;
+#[cfg(target_arch = "x86_64")]
 const DARWIN_SIG_SETMASK: c_int = 3;
 /// Byte offsets of our saved-mask record inside a Darwin `jmp_buf`, past glibc's 68 bytes.
+#[cfg(target_arch = "x86_64")]
 const JMP_MASK_FLAG: usize = 68;
+#[cfg(target_arch = "x86_64")]
 const JMP_MASK: usize = 72;
+#[cfg(target_arch = "x86_64")]
 const JMP_MASK_SAVED: u32 = 0x4d41_534b; // "MASK"
 
 fn einval() -> c_int {
@@ -103,6 +107,7 @@ pub extern "C" fn darwin_sigsuspend(mask: *const u32) -> c_int {
 
 /// Records (or clears) the current signal mask in a Darwin `jmp_buf`; called by the
 /// `setjmp` entry points before they jump to glibc `_setjmp`.
+#[cfg(target_arch = "x86_64")]
 extern "C" fn darwin_jmp_save_mask(env: *mut u8, save: c_int) {
     if env.is_null() {
         return;

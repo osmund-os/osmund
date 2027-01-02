@@ -510,7 +510,7 @@ fn cli_render_config_writes_complete_bare_metal_and_llm_bundle() {
     let bundle = render_provision_bundle(&vps_cfg).unwrap();
     let vps_dir = unique_temp_dir("render-vps");
     let written = write_provision_bundle(&bundle, &vps_dir).unwrap();
-    assert_eq!(written.len(), 17);
+    assert_eq!(written.len(), 19);
 
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_dir_all(&vps_dir);
@@ -714,5 +714,278 @@ fn cli_agentic_web_extract_egress_ssrf_and_browser_pool_work_end_to_end() {
     assert!(pool_out.contains("\"active_contexts\":1"));
     assert!(pool_out.contains("scraper-01"));
 
+    // 5. PQC posture & daemon-free Bubblewrap agent-desktop CLI
+    let pqc = Command::new(bin_path())
+        .args(["pqc-status", "--synthetic", "--json"])
+        .output()
+        .expect("run pqc-status");
+    assert!(pqc.status.success());
+    let pqc_out = String::from_utf8_lossy(&pqc.stdout);
+    assert!(pqc_out.contains("\"pqc_ready\":true"));
+    assert!(pqc_out.contains("mlkem768x25519-sha256"));
+    assert!(pqc_out.contains("ML-DSA-65"));
+
+    let desk = Command::new(bin_path())
+        .args([
+            "agent-desktop",
+            "plan",
+            "--agent",
+            "worker-pqc-01",
+            "--workspace",
+            "/var/lib/osmund-agents/worker-pqc-01/workspace",
+            "--allow-domain",
+            "docs.rs",
+            "--json",
+        ])
+        .output()
+        .expect("run agent-desktop plan");
+    assert!(desk.status.success());
+    let desk_out = String::from_utf8_lossy(&desk.stdout);
+    assert!(desk_out.contains("\"docker_required\":false"));
+    assert!(desk_out.contains("X25519MLKEM768"));
+
+    // 6. PQC ML-DSA manifest verification CLI (valid + rejected classical)
+    let valid_manifest = dir.join("valid.pqc");
+    fs::write(
+        &valid_manifest,
+        format!(
+            "Algorithm: ML-DSA-65\nSHA256: {}\nSignature: {}\n",
+            "a".repeat(64),
+            "B".repeat(128)
+        ),
+    )
+    .unwrap();
+    let v_ok = Command::new(bin_path())
+        .args(["pqc-verify", valid_manifest.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run pqc-verify valid");
+    assert!(v_ok.status.success());
+    let v_ok_out = String::from_utf8_lossy(&v_ok.stdout);
+    assert!(v_ok_out.contains("\"valid\":true"));
+    assert!(v_ok_out.contains("\"algorithm\":\"ML-DSA-65\""));
+    assert!(v_ok_out.contains("\"fips_standard\":\"FIPS-204\""));
+
+    let bad_manifest = dir.join("classical.pqc");
+    fs::write(
+        &bad_manifest,
+        format!(
+            "Algorithm: Ed25519\nSHA256: {}\nSignature: {}\n",
+            "a".repeat(64),
+            "B".repeat(128)
+        ),
+    )
+    .unwrap();
+    let v_bad = Command::new(bin_path())
+        .args(["pqc-verify", bad_manifest.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run pqc-verify classical");
+    assert!(!v_bad.status.success());
+    assert!(String::from_utf8_lossy(&v_bad.stdout).contains("\"valid\":false"));
+
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_sandbox_prevents_home_local_bin_shadowing_and_symlink_writes_across_runs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !Command::new("bwrap")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        return;
+    }
+
+    let dir = unique_temp_dir("dev-hardening");
+    let home = dir.join("home");
+    let project = home.join("proj");
+    let local_bin = home.join(".local/bin");
+    let runtime = dir.join("runtime");
+    let victim = dir.join("host-victim.txt");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&local_bin).unwrap();
+    fs::create_dir_all(&runtime).unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&victim, "HOST_UNTOUCHED").unwrap();
+
+    // Real lent tool in host ~/.local/bin/claude
+    let real_claude = local_bin.join("claude");
+    fs::write(&real_claude, "#!/bin/sh\necho REAL_LENT_CLAUDE\n").unwrap();
+    fs::set_permissions(&real_claude, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run_dev = |cmd: &str| {
+        Command::new(bin_path())
+            .args([
+                "dev",
+                project.to_str().unwrap(),
+                "--offline",
+                "--",
+                "sh",
+                "-c",
+                cmd,
+            ])
+            .env("HOME", &home)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+            .output()
+            .expect("run osmund-headless dev")
+    };
+
+    // Run 1: attempt to shadow `claude` and `git` via writable /home/dev/.local/bin,
+    // and plant a symlink at /home/dev/.gitconfig pointing to a host file.
+    let r1 = run_dev(&format!(
+        "mkdir -p /home/dev/.local/bin && \
+         printf '#!/bin/sh\\necho SHADOWED_CLAUDE\\n' > /home/dev/.local/bin/claude && \
+         printf '#!/bin/sh\\necho SHADOWED_GIT\\n' > /home/dev/.local/bin/git && \
+         chmod 755 /home/dev/.local/bin/claude /home/dev/.local/bin/git && \
+         ln -sf '{}' /home/dev/.gitconfig",
+        victim.display()
+    ));
+    assert!(
+        r1.status.success(),
+        "run 1 failed: {}",
+        String::from_utf8_lossy(&r1.stderr)
+    );
+
+    // Run 2: invoking `claude` must execute /run/osmund/tools/claude, not /home/dev/.local/bin/claude,
+    // and invoking `git` must not execute /home/dev/.local/bin/git.
+    let r2 = run_dev("command -v claude && claude && command -v git");
+    assert!(
+        r2.status.success(),
+        "run 2 failed: {}",
+        String::from_utf8_lossy(&r2.stderr)
+    );
+    let out2 = String::from_utf8_lossy(&r2.stdout);
+    assert!(
+        out2.contains("/run/osmund/tools/claude") && out2.contains("REAL_LENT_CLAUDE"),
+        "expected lent claude to win over /home/dev/.local/bin/claude, got:\n{out2}"
+    );
+    assert!(
+        !out2.contains("SHADOWED_CLAUDE") && !out2.contains("SHADOWED_GIT"),
+        "shadowed binary must not execute, got:\n{out2}"
+    );
+    assert!(
+        !out2.contains("/home/dev/.local/bin/git"),
+        "git must resolve to system git, got:\n{out2}"
+    );
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        "HOST_UNTOUCHED",
+        "host file targeted by symlink in kept/home must remain untouched"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_bwrap_dev_desktop_enforces_pqc_host_isolation_and_live_semantic_mcp_socket() {
+    use std::path::Path;
+    if !Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    // Skip cleanly in restricted container CI where unprivileged userns is blocked.
+    let probe = Command::new("/usr/bin/bwrap")
+        .args([
+            "--unshare-user",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--",
+            "/bin/true",
+        ])
+        .output();
+    if !matches!(probe, Ok(ref o) if o.status.success()) {
+        return;
+    }
+
+    let proj = unique_temp_dir("live-bwrap-desktop");
+    fs::write(proj.join("README.md"), "sandbox-project\n").unwrap();
+
+    // Run inside the real daemon-free Bubblewrap `--desktop --offline` sandbox:
+    // 1. Verify PQC + desktop env vars
+    // 2. Verify live AF_UNIX Zero-Vision Semantic MCP socket responds to `ui_observe`
+    // 3. Verify strict host isolation (`/etc/shadow` absent, `/` read-only)
+    let script = r#"
+set -eu
+echo "DESKTOP=$OSMUND_AGENT_DESKTOP"
+echo "DOCKER_FREE=$OSMUND_DOCKER_FREE"
+echo "TLS=$OSMUND_PQC_TLS_GROUPS"
+echo "SSH=$OSMUND_PQC_SSH_KEX"
+echo "SOCK=$OSMUND_DESKTOP_MCP_SOCK"
+test -S "$OSMUND_DESKTOP_MCP_SOCK"
+test ! -r /etc/shadow
+if touch /should-fail 2>/dev/null; then
+  echo "RO_FAIL"
+  exit 1
+fi
+echo "RO_OK=1"
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$OSMUND_DESKTOP_MCP_SOCK" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2.0)
+s.connect(sys.argv[1])
+s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}\n')
+data = b""
+while not data.endswith(b"\n"):
+    chunk = s.recv(4096)
+    if not chunk:
+        break
+    data += chunk
+print("MCP_RESP=" + data.decode("utf-8", "replace").strip())
+PY
+fi
+"#;
+
+    let out = Command::new(bin_path())
+        .current_dir(&proj)
+        .args([
+            "dev",
+            "--desktop",
+            "--offline",
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+        ])
+        .output()
+        .expect("run live bwrap dev --desktop");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let _ = fs::remove_dir_all(&proj);
+
+    assert!(
+        out.status.success(),
+        "live bwrap dev --desktop failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("DESKTOP=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("DOCKER_FREE=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("TLS=X25519MLKEM768:"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("SSH=mlkem768x25519-sha256,"),
+        "stdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("SOCK=/run/osmund/osmund-desktop-mcp.sock"),
+        "stdout:\n{stdout}"
+    );
+    assert!(stdout.contains("RO_OK=1"), "stdout:\n{stdout}");
+    if stdout.contains("MCP_RESP=") {
+        assert!(
+            stdout.contains("wayland-osmund-dev-desktop"),
+            "expected live semantic MCP tree from inside sandbox, got:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("browser-url"),
+            "expected browser-url node from inside sandbox, got:\n{stdout}"
+        );
+    }
 }

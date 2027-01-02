@@ -4,6 +4,7 @@
 //! Tailscale-only SSH/MCP networking, Btrfs GRUB auto-rollback, 0%-idle 4-tier `osmund-llm` routing,
 //! deferred-restart self-healing, and deterministic provisioning.
 
+pub mod agent_desktop;
 pub mod browser;
 pub mod btrfs;
 pub mod delta;
@@ -18,6 +19,8 @@ pub mod llm;
 pub mod mcp;
 pub mod network;
 pub mod provision;
+#[cfg(target_os = "linux")]
+pub mod runs;
 pub mod sandbox;
 pub mod seccomp;
 pub mod semantic;
@@ -28,8 +31,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use osmund_core::{
     AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    OsPaths, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, TrustPosture,
-    CE_PLUS_STANDARD,
+    OsPaths, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm, PqcSigAlgorithm,
+    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, TrustPosture, CE_PLUS_STANDARD,
 };
 use osmund_doctor_core::{DoctorEngine, DoctorFinding, DoctorProbe, Severity, StaticDoctorRunner};
 
@@ -141,6 +144,36 @@ impl HeadlessNode {
     /// Resolves canonical OSmund Headless XDG/state paths via `osmund_core::OsPaths`.
     pub fn canonical_paths(home: &str) -> OsPaths {
         OsPaths::resolve(OsKind::Headless, home, None, None, None)
+    }
+}
+
+impl PostQuantumAuditor for HeadlessNode {
+    fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        let tls_ml_kem_active = self.state.tls_pqc_kem.is_some();
+        let ssh_ml_kem_active = self.state.ssh_pqc_kem.is_some() && self.state.sshd_hardened;
+        let update_ml_dsa_verified =
+            self.state.update_pqc_sig.is_some() && self.state.unattended_upgrades_enabled;
+        let console_kex_enforced = ssh_ml_kem_active
+            && self.state.console_hardening_active
+            && self.state.bwrap_available
+            && self.state.firewall_default_deny;
+        let kem_algorithm = self
+            .state
+            .ssh_pqc_kem
+            .or(self.state.tls_pqc_kem)
+            .unwrap_or(PqcKemAlgorithm::MlKem768X25519);
+        let sig_algorithm = self
+            .state
+            .update_pqc_sig
+            .unwrap_or(PqcSigAlgorithm::MlDsa65);
+        Ok(PqcConsolePosture {
+            tls_ml_kem_active,
+            ssh_ml_kem_active,
+            update_ml_dsa_verified,
+            console_kex_enforced,
+            kem_algorithm,
+            sig_algorithm,
+        })
     }
 }
 

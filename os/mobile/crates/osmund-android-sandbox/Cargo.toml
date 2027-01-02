@@ -1,0 +1,15 @@
+[package]
+name = "osmund-android-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Starts an Android userland in a locked-down container: own user range, own binder, no host files, no network unless given."
+
+[dependencies]
+libc = "0.2"
+
+# The kernel calls live in src/sys.rs, the only file allowed to use unsafe.
+[lints.rust]
+unsafe_code = "deny"

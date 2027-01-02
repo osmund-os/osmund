@@ -102,11 +102,23 @@ jobs:
       - name: Build osmund-linux .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-osmund-linux-deb.sh
 
+      - name: Build osmund-hub-link .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-osmund-hub-link-deb.sh
+
       - name: Build obuntu-flea .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-flea-deb.sh
 
       - name: Build obuntu-gliff .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-gliff-deb.sh
+
+      # A preview nobody gets without asking for it: a fault in it must not hold up everything else
+      - name: Build osmund-wm and osmund-shell .debs (${{ matrix.arch }})
+        continue-on-error: true
+        run: os/linux/scripts/build-own-desktop-debs.sh
+
+      - name: Build xdg-desktop-portal-osmund .deb (${{ matrix.arch }})
+        continue-on-error: true
+        run: os/linux/scripts/build-portal-deb.sh
 
       - name: Upload native (${{ matrix.arch }}) .debs
         uses: actions/upload-artifact@v4
@@ -116,8 +128,12 @@ jobs:
             os/linux/build/debs/quickshell_*.deb
             os/linux/build/debs/waypilot-core_*.deb
             os/linux/build/debs/osmund-linux_*.deb
+            os/linux/build/debs/osmund-hub-link_*.deb
             os/linux/build/debs/obuntu-flea_*.deb
             os/linux/build/debs/obuntu-gliff_*.deb
+            os/linux/build/debs/osmund-wm_*.deb
+            os/linux/build/debs/osmund-shell_*.deb
+            os/linux/build/debs/xdg-desktop-portal-osmund_*.deb
           if-no-files-found: error
           retention-days: 7
 
@@ -184,7 +200,7 @@ jobs:
         run: |
           for arch in amd64 arm64; do
             idx="os/linux/build/apt-repo/dists/resolute/main/binary-${arch}/Packages"
-            for pkg in osmund-core osmund-desktop osmund-security osmund-ai osmund-phone osmund-workstation obuntu-core obuntu-desktop; do
+            for pkg in osmund-core osmund-desktop osmund-security osmund-ai osmund-hub-link osmund-phone osmund-workstation obuntu-core obuntu-desktop; do
               grep -qx "Package: ${pkg}" "${idx}" || { echo "ERROR: Missing ${pkg} in ${idx}" >&2; exit 1; }
             done
           done

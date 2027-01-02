@@ -2,6 +2,9 @@
 //!
 //! An alarm has a volume of its own. The media volume is the volume of the whole speaker, so while an
 //! alarm needs more than that, the speaker is turned up just enough, and put back afterwards.
+//!
+//! With headphones on, an alarm also comes from the phone itself: they may lie in a bag. Only the phone is turned
+//! up then, never what is in someone's ears.
 
 use std::env;
 use std::f64::consts::TAU;
@@ -19,27 +22,31 @@ const RISE: f64 = 30.0;
 
 pub struct Bell {
     folder: PathBuf,
-    playing: Option<Child>,
+    playing: Vec<Child>,
     ringing: Option<(String, Instant)>,
     next: Option<Instant>,
     /// The speaker as it was before an alarm turned it up
     before: Option<(f64, bool)>,
+    /// Which speaker that is, as wpctl calls it
+    turned: String,
 }
 
 impl Bell {
     pub fn new(folder: &Path) -> Self {
         let mut bell = Self {
             folder: folder.into(),
-            playing: None,
+            playing: Vec::new(),
             ringing: None,
             next: None,
             before: None,
+            turned: SPEAKER.into(),
         };
         // If the last watcher ended while it rang, the speaker is still turned up
         if let Ok(t) = fs::read_to_string(bell.note()) {
             let mut w = t.split_whitespace();
             if let Some(v) = w.next().and_then(|v| v.parse().ok()) {
                 bell.before = Some((v, w.next() == Some("muted")));
+                bell.turned = w.next().unwrap_or(SPEAKER).into();
                 bell.speaker_back();
             }
         }
@@ -76,7 +83,7 @@ impl Bell {
     /// One quiet note, for someone who is on a call.
     pub fn whisper(&mut self) {
         self.stop();
-        self.start("soft", 0.25);
+        self.start("soft", 0.25, 0.25);
     }
 
     /// How long until [`Self::tick`] has something to do.
@@ -106,7 +113,7 @@ impl Bell {
     }
 
     fn hush(&mut self) {
-        if let Some(mut child) = self.playing.take() {
+        for mut child in self.playing.drain(..) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -114,40 +121,47 @@ impl Bell {
 
     /// `want` is the share of what the speaker can do.
     fn play(&mut self, sound: &str, want: f64) {
+        let phone = speakers(&self.folder);
+        let at = phone.as_ref().map_or(SPEAKER, |p| p.0.as_str());
+        if self.turned != at {
+            self.speaker_back();
+            self.turned = at.into();
+        }
         let mut share = want;
-        if let Some((level, muted)) = speaker() {
+        if let Some((level, muted)) = speaker(at) {
             // wpctl's numbers are cube roots of the loudness
             let now = if muted { 0.0 } else { level.powi(3) };
             if now < want {
                 if self.before.is_none() {
                     self.before = Some((level, muted));
                     let mark = if muted { "muted" } else { "on" };
-                    let _ = fs::write(self.note(), format!("{level} {mark}"));
+                    let _ = fs::write(self.note(), format!("{level} {mark} {at}"));
                 }
-                wpctl(&["set-volume", SPEAKER, &format!("{:.3}", want.cbrt())]);
+                wpctl(&["set-volume", at, &format!("{:.3}", want.cbrt())]);
                 if muted {
-                    wpctl(&["set-mute", SPEAKER, "0"]);
+                    wpctl(&["set-mute", at, "0"]);
                 }
                 share = 1.0;
             } else {
                 share = want / now;
             }
         }
-        self.start(sound, share);
+        self.start(sound, share, want);
     }
 
     fn speaker_back(&mut self) {
         let Some((level, muted)) = self.before.take() else {
             return;
         };
-        wpctl(&["set-volume", SPEAKER, &format!("{level:.3}")]);
+        wpctl(&["set-volume", &self.turned, &format!("{level:.3}")]);
         if muted {
-            wpctl(&["set-mute", SPEAKER, "1"]);
+            wpctl(&["set-mute", &self.turned, "1"]);
         }
         let _ = fs::remove_file(self.note());
     }
 
-    fn start(&mut self, sound: &str, share: f64) {
+    /// `share` is for the phone's speaker as it is turned up now, `ears` for headphones, which are left as they are.
+    fn start(&mut self, sound: &str, share: f64, ears: f64) {
         self.hush();
         let path = self.folder.join(format!("clock-{sound}.wav"));
         if !path.exists() && fs::write(&path, wav(&notes(sound))).is_err() {
@@ -158,21 +172,31 @@ impl Bell {
             Some(p) => vec![p],
             None => vec!["pw-play", "paplay", "aplay"],
         };
-        self.playing = players.iter().find_map(|p| {
-            let mut player = Command::new(p);
-            if *p == "paplay" {
-                player.arg(format!("--volume={:.0}", 65536.0 * share.cbrt()));
-            } else if *p != "aplay" {
-                player.args(["--media-role", "Alarm", &format!("--volume={share:.3}")]);
-            }
-            player
-                .arg(&path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok()
-        });
+        let mut places = vec![(None, share)];
+        if let Some((_, node)) = speakers(&self.folder) {
+            places = vec![(Some(node), share), (None, ears)];
+        }
+        let play = |(node, share): &(Option<String>, f64)| {
+            players.iter().find_map(|p| {
+                let mut player = Command::new(p);
+                if *p == "paplay" {
+                    player.arg(format!("--volume={:.0}", 65536.0 * share.cbrt()));
+                } else if *p != "aplay" {
+                    player.args(["--media-role", "Alarm", &format!("--volume={share:.3}")]);
+                    if let Some(n) = node {
+                        player.args(["--target", n]);
+                    }
+                }
+                player
+                    .arg(&path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()
+            })
+        };
+        self.playing = places.iter().filter_map(play).collect();
     }
 }
 
@@ -190,10 +214,19 @@ fn wpctl(args: &[&str]) -> Option<String> {
 }
 
 /// The speaker's volume, and whether it is muted.
-fn speaker() -> Option<(f64, bool)> {
-    let said = wpctl(&["get-volume", SPEAKER])?;
+fn speaker(at: &str) -> Option<(f64, bool)> {
+    let said = wpctl(&["get-volume", at])?;
     let level = said.split_whitespace().nth(1)?.parse().ok()?;
     Some((level, said.contains("MUTED")))
+}
+
+/// The phone's own speakers while headphones have the sound: wpctl's number and `PipeWire`'s name. osmund-bluetooth
+/// says so.
+fn speakers(runtime: &Path) -> Option<(String, String)> {
+    let v: serde_json::Value =
+        serde_json::from_slice(&fs::read(runtime.join("bluetooth.json")).ok()?).ok()?;
+    let s = &v["speakers"];
+    Some((s["id"].as_u64()?.to_string(), s["node"].as_str()?.into()))
 }
 
 /// What /usr/lib/osmund/volume keeps for alarms, 0 to 100.

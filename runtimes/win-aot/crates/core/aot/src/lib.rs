@@ -344,6 +344,7 @@ pub struct WxThunkPool {
 unsafe impl Send for WxThunkPool {}
 unsafe impl Sync for WxThunkPool {}
 
+#[cfg(unix)]
 extern "C" {
     fn mmap(
         addr: *mut c_void,
@@ -357,11 +358,33 @@ extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> i32;
 }
 
+#[cfg(unix)]
 const PROT_READ: i32 = 1;
+#[cfg(unix)]
 const PROT_WRITE: i32 = 2;
+#[cfg(unix)]
 const PROT_EXEC: i32 = 4;
+#[cfg(unix)]
 const MAP_PRIVATE: i32 = 0x02;
+#[cfg(unix)]
 const MAP_ANONYMOUS: i32 = 0x20;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn VirtualAlloc(addr: *mut c_void, size: usize, alloc_type: u32, protect: u32) -> *mut c_void;
+    fn VirtualProtect(addr: *mut c_void, size: usize, new_prot: u32, old_prot: *mut u32) -> i32;
+    fn VirtualFree(addr: *mut c_void, size: usize, free_type: u32) -> i32;
+}
+
+#[cfg(windows)]
+const MEM_COMMIT_RESERVE: u32 = 0x3000;
+#[cfg(windows)]
+const MEM_RELEASE: u32 = 0x8000;
+#[cfg(windows)]
+const PAGE_READWRITE: u32 = 0x04;
+#[cfg(windows)]
+const PAGE_EXECUTE_READ: u32 = 0x20;
 
 impl WxThunkPool {
     pub fn new() -> Self {
@@ -375,11 +398,11 @@ impl WxThunkPool {
     }
 
     /// Zero-copy strict-W^X direct `mmap(PROT_READ|PROT_EXEC, MAP_PRIVATE)` of the 64 KiB-aligned
-    /// `.text` segment from a cached `.aot.elf` file (zero `memcpy`, zero RW transition!).
+    /// `.text` segment from a cached `.aot.elf` file (zero `memcpy`, zero RW transition on Unix;
+    /// W^X `VirtualAlloc` + `VirtualProtect(PAGE_EXECUTE_READ)` on Windows).
     /// Returns `(mapped_text_base, native_entry_offset)` on a valid cache hit.
     pub fn map_aot_elf_rx(&mut self, path: &std::path::Path) -> Option<(usize, u32)> {
         use std::io::Read;
-        use std::os::fd::AsRawFd;
         let mut file = std::fs::File::open(path).ok()?;
         let file_len = file.metadata().ok()?.len() as usize;
         if file_len < AOT_PAGE_ALIGN + 16 {
@@ -396,49 +419,82 @@ impl WxThunkPool {
         if text_len == 0 || AOT_PAGE_ALIGN + text_len > file_len || (entry_off as usize) >= text_len {
             return None;
         }
-        let map_len = align_up(text_len, 4096);
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                map_len,
-                PROT_READ | PROT_EXEC,
-                MAP_PRIVATE,
-                file.as_raw_fd(),
-                AOT_PAGE_ALIGN as i64,
-            )
-        };
-        if ptr.is_null() || ptr as isize == -1 {
-            return None;
-        }
-        self.pages.push((ptr as *mut u8, map_len));
-        Some((ptr as usize, entry_off))
-    }
-
-    /// Copies machine code into a fresh strict W^X page (`PROT_READ | PROT_WRITE` -> `PROT_READ | PROT_EXEC`).
-    pub fn alloc_wx_code(&mut self, code: &[u8]) -> Option<usize> {
-        let len = align_up(code.len().max(1), 4096);
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                len,
-                PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS,
-                -1,
-                0,
-            )
-        };
-        if ptr.is_null() || ptr as isize == -1 {
-            return None;
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(code.as_ptr(), ptr as *mut u8, code.len());
-            if mprotect(ptr, len, PROT_READ | PROT_EXEC) != 0 {
-                munmap(ptr, len);
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let map_len = align_up(text_len, 4096);
+            let ptr = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    map_len,
+                    PROT_READ | PROT_EXEC,
+                    MAP_PRIVATE,
+                    file.as_raw_fd(),
+                    AOT_PAGE_ALIGN as i64,
+                )
+            };
+            if ptr.is_null() || ptr as isize == -1 {
                 return None;
             }
+            self.pages.push((ptr as *mut u8, map_len));
+            Some((ptr as usize, entry_off))
         }
-        self.pages.push((ptr as *mut u8, len));
-        Some(ptr as usize)
+        #[cfg(windows)]
+        {
+            use std::io::{Seek, SeekFrom};
+            file.seek(SeekFrom::Start(AOT_PAGE_ALIGN as u64)).ok()?;
+            let mut text = vec![0u8; text_len];
+            file.read_exact(&mut text).ok()?;
+            let base = self.alloc_wx_code(&text)?;
+            Some((base, entry_off))
+        }
+    }
+
+    /// Copies machine code into a fresh strict W^X page (`RW` -> `RX`).
+    pub fn alloc_wx_code(&mut self, code: &[u8]) -> Option<usize> {
+        let len = align_up(code.len().max(1), 4096);
+        #[cfg(unix)]
+        {
+            let ptr = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if ptr.is_null() || ptr as isize == -1 {
+                return None;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), ptr as *mut u8, code.len());
+                if mprotect(ptr, len, PROT_READ | PROT_EXEC) != 0 {
+                    munmap(ptr, len);
+                    return None;
+                }
+            }
+            self.pages.push((ptr as *mut u8, len));
+            Some(ptr as usize)
+        }
+        #[cfg(windows)]
+        {
+            let ptr = unsafe { VirtualAlloc(std::ptr::null_mut(), len, MEM_COMMIT_RESERVE, PAGE_READWRITE) };
+            if ptr.is_null() {
+                return None;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), ptr as *mut u8, code.len());
+                let mut old = 0u32;
+                if VirtualProtect(ptr, len, PAGE_EXECUTE_READ, &mut old) == 0 {
+                    VirtualFree(ptr, 0, MEM_RELEASE);
+                    return None;
+                }
+            }
+            self.pages.push((ptr as *mut u8, len));
+            Some(ptr as usize)
+        }
     }
 }
 
@@ -451,8 +507,14 @@ impl Default for WxThunkPool {
 impl Drop for WxThunkPool {
     fn drop(&mut self) {
         for (ptr, len) in self.pages.drain(..) {
+            #[cfg(unix)]
             unsafe {
                 munmap(ptr as *mut c_void, len);
+            }
+            #[cfg(windows)]
+            unsafe {
+                let _ = len;
+                VirtualFree(ptr as *mut c_void, 0, MEM_RELEASE);
             }
         }
     }
@@ -475,6 +537,7 @@ mod tests {
         a1 * 1 + a2 * 2 + a3 * 3 + a4 * 4 + a5 * 5 + a6 * 6 + a7 * 7 + a8 * 8
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn wx_win64_to_sysv64_thunk_executes_with_8_args() {
         let mut pool = WxThunkPool::new();

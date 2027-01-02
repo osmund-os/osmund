@@ -1,0 +1,25 @@
+[package]
+name = "osmund-android-apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Installs and keeps Android apps for the phone: reads packages, holds permissions, and serves each app its files."
+
+[dependencies]
+osmund-android-bridge = { path = "../osmund-android-bridge" }
+osmund-android-sandbox = { path = "../osmund-android-sandbox" }
+# Unpacking, in memory-safe code
+flate2 = "1"
+# Icons, in memory-safe code. The shell only reads PNG
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+rustix = { version = "1.1", features = ["fs", "net", "process"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

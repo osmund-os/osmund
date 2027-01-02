@@ -1,0 +1,96 @@
+# osmund-wm and osmund-shell as packages that stand next to Hyprland and Quickshell: neither takes a file, a name or a
+# default from them. Built by scripts/build-own-desktop-debs.sh.
+ARG BASE_IMAGE=public.ecr.aws/docker/library/ubuntu:26.04
+FROM ${BASE_IMAGE}
+ENV DEBIAN_FRONTEND=noninteractive
+ARG BLOOD_VERSION
+ARG OSMUND_WM_REF
+ARG OSMUND_SHELL_REF
+
+RUN (for i in 1 2 3 4 5; do apt-get -o Acquire::Retries=3 update && break; sleep 30; done) && apt-get install -y --no-install-recommends \
+    ca-certificates curl git clang make dpkg-dev fakeroot libwayland-dev wayland-protocols libxkbcommon-dev \
+    libfreetype-dev libfontconfig1-dev libpng-dev libxcb1-dev python3-minimal \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; case "$(dpkg --print-architecture)" in arm64) A=arm64 ;; *) A=x86_64 ;; esac; \
+    cd /tmp; U="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"; F="blood-${BLOOD_VERSION}-linux-${A}.tar.gz"; \
+    curl -fsSL -O "$U/$F"; curl -fsSL -O "$U/SHA256SUMS.txt"; grep " [*]\?$F\$" SHA256SUMS.txt | sha256sum -c -; \
+    mkdir -p /opt/blood; tar -xzf "$F" -C /opt/blood; chmod +x /opt/blood/blood; rm -f "$F" SHA256SUMS.txt
+ENV PATH="/opt/blood:${PATH}"
+
+RUN set -eu; for p in "osmund-wm ${OSMUND_WM_REF}" "osmund-shell ${OSMUND_SHELL_REF}"; do set -- $p; \
+    git init -q "/src/$1"; cd "/src/$1"; git fetch -q --depth 1 "https://github.com/osmund-os/$1.git" "$2"; git checkout -q FETCH_HEAD; done
+
+RUN cd /src/osmund-wm && make build build-mcp
+RUN cd /src/osmund-shell && make build
+
+RUN <<'SCRIPT'
+set -eu
+ARCH="$(dpkg --print-architecture)"
+mkdir -p /out /tmp/s/debian
+when() { TZ=UTC git -C "/src/$1" log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h; }
+needs() { printf 'Source: x\n\nPackage: x\nArchitecture: any\n' > /tmp/s/debian/control; (cd /tmp/s && dpkg-shlibdeps -O "$@" | sed 's/^shlibs:Depends=//'); }
+
+# ---- osmund-shell
+P=/pkg/shell; R=/src/osmund-shell
+install -Dm755 "$R/build/osmund-shell" "$P/usr/bin/osmund-shell"
+install -Dm644 -t "$P/usr/share/doc/osmund-shell" "$R/LICENSE" "$R/THIRD-PARTY-NOTICES.md"
+# Only on the PATH of our own session, where our tools' `qs ipc` has to reach our shell
+install -d "$P/usr/lib/osmund/own-session"
+ln -s /usr/bin/osmund-shell "$P/usr/lib/osmund/own-session/qs"
+ln -s /usr/bin/osmund-shell "$P/usr/lib/osmund/own-session/quickshell"
+mkdir -p "$P/DEBIAN"
+cat > "$P/DEBIAN/control" <<EOF
+Package: osmund-shell
+Version: 0.1.0+git$(when osmund-shell)-1osmund1~26.04
+Section: x11
+Priority: optional
+Architecture: ${ARCH}
+Maintainer: OSmund Maintainers <security@osmund.uk>
+Homepage: https://osmund.uk
+Depends: $(needs "$P/usr/bin/osmund-shell")
+Description: OSmund's own desktop shell, in Bloodlang (preview)
+ Runs OSmund's desktop pages. Installing it changes nothing: the desktop keeps
+ using Quickshell until the OSmund session of osmund-wm is chosen.
+EOF
+
+# ---- osmund-wm
+P=/pkg/wm; R=/src/osmund-wm
+install -Dm755 "$R/build/osmund-wm" "$P/usr/bin/osmund-wm"
+install -Dm755 "$R/build/osmund-wm-mcp" "$P/usr/bin/osmund-wm-mcp"
+install -Dm644 -t "$P/usr/share/doc/osmund-wm" "$R/LICENSE" "$R/THIRD-PARTY-NOTICES.md"
+# Only on the PATH of our own session, so desktop tools calling `hyprctl` reach `osmund-wm ctl` without taking Hyprland's binary
+install -d "$P/usr/lib/osmund/own-session"
+printf '#!/bin/sh\nexec /usr/bin/osmund-wm ctl "$@"\n' > "$P/usr/lib/osmund/own-session/hyprctl"
+chmod 755 "$P/usr/lib/osmund/own-session/hyprctl"
+install -d "$P/usr/share/wayland-sessions" "$P/DEBIAN"
+cat > "$P/usr/share/wayland-sessions/osmund-own.desktop" <<EOF
+[Desktop Entry]
+Name=OSmund (own desktop, preview)
+Comment=OSmund on its own window manager and shell
+Exec=/usr/local/bin/osmund-own-session
+Type=Application
+DesktopNames=Hyprland
+# Not offered at sign-in until it has been tried on real hardware. To try it: sudo touch /etc/osmund/own-session
+Hidden=true
+EOF
+V="$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' "$R/wm_core/src/version.blood" | sed 's/-/~/')"
+[ -n "$V" ]
+cat > "$P/DEBIAN/control" <<EOF
+Package: osmund-wm
+Version: ${V}+git$(when osmund-wm)-1osmund1~26.04
+Section: x11
+Priority: optional
+Architecture: ${ARCH}
+Maintainer: OSmund Maintainers <security@osmund.uk>
+Homepage: https://osmund.uk
+Depends: $(needs "$P/usr/bin/osmund-wm" "$P/usr/bin/osmund-wm-mcp")
+Recommends: osmund-desktop, osmund-shell
+Description: OSmund's own window manager, in Bloodlang (preview)
+ A Wayland compositor that reads Hyprland's settings. Installing it changes
+ nothing: Hyprland stays the desktop, and the new session isn't offered at
+ sign-in yet.
+EOF
+for p in shell wm; do dpkg-deb --root-owner-group --build "/pkg/$p" /out; done
+SCRIPT
+CMD ["sh", "-c", "cp -v /out/*.deb /export/"]

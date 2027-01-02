@@ -73,15 +73,19 @@ def _new_temp_png(prefix: str) -> str:
     return path
 
 
+# The desktop shell under either engine: it draws the HUD and the approval card
+SHELL_COMMS = ("osmund-shell", "quickshell")
+
+
 def _quickshell_pids() -> set[int]:
-    """Returns PIDs of Quickshell so AT-SPI perception NEVER exposes HUD / confirm buttons to AI."""
+    """Returns PIDs of the desktop shell so AT-SPI perception NEVER exposes HUD / confirm buttons to AI."""
     pids: set[int] = set()
     try:
         for p in pathlib.Path("/proc").iterdir():
             if not p.name.isdigit():
                 continue
             try:
-                if (p / "comm").read_text().strip() == "quickshell":
+                if (p / "comm").read_text().strip() in SHELL_COMMS:
                     pids.add(int(p.name))
             except Exception:
                 pass
@@ -390,7 +394,7 @@ def _walk_atspi_elements(
             if pid and pid in qs_pids:
                 continue
             name = (app.get_name() or "").lower()
-            if "quickshell" in name:
+            if any(c in name for c in SHELL_COMMS):
                 continue
             prio = 0
             if target_pid and pid == target_pid:
@@ -611,11 +615,11 @@ def _atspi_node_safe(node: Any) -> bool:
         pid = int(app.get_process_id() or 0)
         if pid > 0:
             try:
-                if pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "quickshell":
+                if pathlib.Path(f"/proc/{pid}/comm").read_text().strip() in SHELL_COMMS:
                     return False
             except Exception:
                 pass
-        if "quickshell" in (app.get_name() or "").lower():
+        if any(c in (app.get_name() or "").lower() for c in SHELL_COMMS):
             return False
         return True
     except Exception:

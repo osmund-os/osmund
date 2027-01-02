@@ -18,6 +18,9 @@ ShellRoot {
         ["finger cannot do the first unlock", () => { lock.pin = ""; finger("match"); }, () => unlocks === 0 && !lock.fingerOn],
         ["right PIN unlocks", () => { finger("no"); lock.pin = "482615"; lock.submit(); }, () => unlocks === 1 && lock.pin === ""],
         ["unknown finger stays locked", () => { t.locked = true; }, () => unlocks === 1 && lock.fingerFails === 1],
+        ["the target is where the sensor is", () => {}, () => { const f = target(); return f && f.visible && Math.abs(f.x + f.width / 2 - lock.width / 2) < 2 && Math.abs(f.y + f.height / 2 - lock.height * 2361 / 3120) < 2; }],
+        ["no finger while the PIN pad is open", () => { lock.pinOpen = true; finger("match"); }, () => unlocks === 1 && !lock.fingerOn && !target().visible],
+        ["and again once it is closed", () => { finger(""); lock.pinOpen = false; }, () => unlocks === 1 && lock.fingerOn],
         ["enrolled finger unlocks", () => finger("match"), () => unlocks === 2],
         ["five bad fingers need the PIN", () => { finger("bad"); t.locked = true; }, () => unlocks === 2 && lock.fingerFails === 5 && !lock.fingerOn],
         ["then a good finger is ignored", () => finger("match"), () => unlocks === 2],
@@ -26,6 +29,7 @@ ShellRoot {
         ["setup hands the form to its helper", () => setup.ask("create", { name: "Sam", pin: "482615" }), () => !setup.busy && got.text().indexOf("create {") === 0 && got.text().indexOf("482615") > 0]
     ]
     function finger(what) { Quickshell.execDetached(["sh", "-c", "echo " + what + " > /tmp/finger"]); }
+    function target() { return lock.children.find(c => c.objectName === "finger-target"); }
     function report(s) { Quickshell.execDetached(["sh", "-c", "echo '" + s + "' >> /tmp/result"]); }
 
     PanelWindow {
