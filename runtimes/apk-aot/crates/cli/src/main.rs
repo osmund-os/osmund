@@ -7,10 +7,11 @@ use std::fs;
 use std::process::ExitCode;
 
 use osmund_abi_core::{AppPackageKind, HostPlatform};
-use osmund_apk_dex::{build_dex_v039, DexFile, DexValue, DexVm};
+use osmund_apk_dex::{build_dex_v039, DexClassLoader, DexFile, DexValue, DexVm};
 use osmund_apk_jni::JniEnv;
 use osmund_apk_pkg::{
-    build_stored_zip, encode_synthetic_axml_manifest, extract_primary_dex, inspect_apk,
+    build_stored_zip, encode_synthetic_axml_manifest, extract_all_dex, extract_primary_dex,
+    inspect_apk,
 };
 use osmund_apk_ui::{BgraColor, Orientation, Rect, ViewNode};
 
@@ -50,6 +51,24 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("run") => {
+            let (Some(path), Some(class_desc), Some(method_name)) =
+                (args.get(2), args.get(3), args.get(4))
+            else {
+                eprintln!("usage: osmund-apk-aot run <app.apk> <Lpkg/Class;> <method>");
+                return ExitCode::from(2);
+            };
+            match run_apk_method(path, class_desc, method_name) {
+                Ok(val) => {
+                    println!("osmund-apk-aot run OK: {class_desc}->{method_name} => {val:?}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("run failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("self-test") => match run_end_to_end_self_test() {
             Ok(result) => {
                 println!("osmund-apk-aot self-test OK: dex_result={result}");
@@ -65,6 +84,17 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn run_apk_method(path: &str, class_desc: &str, method_name: &str) -> Result<DexValue, String> {
+    let apk_bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let mut loader = DexClassLoader::new();
+    for (_name, dex_bytes) in extract_all_dex(&apk_bytes)? {
+        loader.add_dex(DexFile::parse(&dex_bytes)?);
+    }
+    let mut vm = DexVm::new();
+    let mut jni = JniEnv::new();
+    vm.execute_classloader(&loader, class_desc, method_name, &[], &mut jni)
 }
 
 fn run_end_to_end_self_test() -> Result<i32, String> {

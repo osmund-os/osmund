@@ -4,6 +4,8 @@
 //!
 //! Zero `dyn`, zero unsafe, zero third-party crates.
 
+pub mod objc_bridge;
+
 use osmund_abi_core::{
     request_validated_file_dialog, AppPackageKind, BgraImage, DamageRect, DamageRegion,
     FileDialogRequest, FileDialogResponse, FileFilter, FleaDialogBackend, FramePresentation,

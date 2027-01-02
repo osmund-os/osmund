@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use osmund_abi_core::{AppPackageKind, HostPlatform};
 use osmund_ios_ipa::{build_synthetic_ipa, inspect_ipa};
+use osmund_ios_uikit::objc_bridge::{bootstrap_uikit_objc_runtime, core_uikit_classes_registered};
 use osmund_ios_uikit::{CgRect, SwiftUiNode};
 
 fn main() -> ExitCode {
@@ -80,6 +81,10 @@ fn run_self_test() -> Result<String, String> {
     });
     if view.subviews[0].layer.frame.width != 358 {
         return Err("unexpected UIKit label width after layout".into());
+    }
+    let syms = bootstrap_uikit_objc_runtime();
+    if !core_uikit_classes_registered() || !syms.contains_key("_UIApplicationMain") {
+        return Err("mac-aot UIKit ObjC runtime classes failed to register".into());
     }
     Ok(info.bundle_id)
 }

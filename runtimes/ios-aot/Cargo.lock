@@ -3,6 +3,124 @@
 version = 4
 
 [[package]]
+name = "obuntu-abi-darwin"
+version = "0.1.0"
+dependencies = [
+ "obuntu-aot-arm64",
+ "obuntu-platform",
+ "obuntu-telemetry",
+]
+
+[[package]]
+name = "obuntu-abi-foundation"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-objc",
+ "obuntu-macho",
+]
+
+[[package]]
+name = "obuntu-abi-objc"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+]
+
+[[package]]
+name = "obuntu-aot-arm64"
+version = "0.1.0"
+dependencies = [
+ "obuntu-macho",
+ "obuntu-telemetry",
+]
+
+[[package]]
+name = "obuntu-bridge-appkit"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-bridge-assets",
+ "obuntu-bridge-cg",
+ "obuntu-bridge-gpu",
+ "obuntu-bridge-surface",
+ "obuntu-bridge-wayland",
+ "obuntu-macho",
+ "obuntu-telemetry",
+]
+
+[[package]]
+name = "obuntu-bridge-assets"
+version = "0.1.0"
+dependencies = [
+ "obuntu-mac-pkg",
+ "obuntu-platform",
+]
+
+[[package]]
+name = "obuntu-bridge-cg"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-bridge-surface",
+ "obuntu-bridge-wayland",
+ "obuntu-telemetry",
+]
+
+[[package]]
+name = "obuntu-bridge-gpu"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-bridge-surface",
+ "obuntu-platform",
+]
+
+[[package]]
+name = "obuntu-bridge-surface"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-platform",
+]
+
+[[package]]
+name = "obuntu-bridge-uikit"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-bridge-appkit",
+ "obuntu-bridge-cg",
+ "obuntu-bridge-gpu",
+]
+
+[[package]]
+name = "obuntu-bridge-wayland"
+version = "0.1.0"
+dependencies = [
+ "obuntu-platform",
+ "obuntu-telemetry",
+]
+
+[[package]]
+name = "obuntu-mac-pkg"
+version = "0.1.0"
+dependencies = [
+ "obuntu-macho",
+ "obuntu-platform",
+]
+
+[[package]]
 name = "obuntu-macho"
 version = "0.1.0"
 dependencies = [
@@ -12,6 +130,13 @@ dependencies = [
 [[package]]
 name = "obuntu-platform"
 version = "0.1.0"
+
+[[package]]
+name = "obuntu-telemetry"
+version = "0.1.0"
+dependencies = [
+ "obuntu-platform",
+]
 
 [[package]]
 name = "osmund-abi-core"
@@ -53,5 +178,7 @@ dependencies = [
 name = "osmund-ios-uikit"
 version = "0.1.0"
 dependencies = [
+ "obuntu-abi-objc",
+ "obuntu-bridge-uikit",
  "osmund-abi-core",
 ]

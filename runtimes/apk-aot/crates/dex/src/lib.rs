@@ -112,6 +112,13 @@ pub enum AotOp {
     },
     StaticGet { dst: u8, field_idx: u16 },
     StaticPut { src: u8, field_idx: u16 },
+    NewInstance { dst: u8, type_idx: u16 },
+    InstanceGet { dst: u8, obj: u8, field_idx: u16 },
+    InstancePut { src: u8, obj: u8, field_idx: u16 },
+    NewArray { dst: u8, len_reg: u8, type_idx: u16 },
+    ArrayLength { dst: u8, arr_reg: u8 },
+    ArrayGet { dst: u8, arr_reg: u8, idx_reg: u8 },
+    ArrayPut { src: u8, arr_reg: u8, idx_reg: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -457,6 +464,64 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
+            0x21 => {
+                ops.push(AotOp::ArrayLength { dst: a, arr_reg: b });
+                pc += 1;
+            }
+            0x22 => {
+                let type_idx = *insns.get(pc + 1).ok_or("truncated new-instance")?;
+                ops.push(AotOp::NewInstance { dst: aa, type_idx });
+                pc += 2;
+            }
+            0x23 => {
+                let type_idx = *insns.get(pc + 1).ok_or("truncated new-array")?;
+                ops.push(AotOp::NewArray {
+                    dst: a,
+                    len_reg: b,
+                    type_idx,
+                });
+                pc += 2;
+            }
+            0x44 => {
+                let next = *insns.get(pc + 1).ok_or("truncated aget")?;
+                let arr_reg = (next & 0xFF) as u8;
+                let idx_reg = ((next >> 8) & 0xFF) as u8;
+                ops.push(AotOp::ArrayGet {
+                    dst: aa,
+                    arr_reg,
+                    idx_reg,
+                });
+                pc += 2;
+            }
+            0x4B => {
+                let next = *insns.get(pc + 1).ok_or("truncated aput")?;
+                let arr_reg = (next & 0xFF) as u8;
+                let idx_reg = ((next >> 8) & 0xFF) as u8;
+                ops.push(AotOp::ArrayPut {
+                    src: aa,
+                    arr_reg,
+                    idx_reg,
+                });
+                pc += 2;
+            }
+            0x52 => {
+                let field_idx = *insns.get(pc + 1).ok_or("truncated iget")?;
+                ops.push(AotOp::InstanceGet {
+                    dst: a,
+                    obj: b,
+                    field_idx,
+                });
+                pc += 2;
+            }
+            0x59 => {
+                let field_idx = *insns.get(pc + 1).ok_or("truncated iput")?;
+                ops.push(AotOp::InstancePut {
+                    src: a,
+                    obj: b,
+                    field_idx,
+                });
+                pc += 2;
+            }
             0x28 => {
                 let offset = aa as i8 as isize;
                 let target_pc = (pc as isize + offset) as usize;
@@ -598,9 +663,43 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
     })
 }
 
-/// Register-based AOT/Dalvik execution engine.
+/// Multi-DEX classloader holding `classes.dex`, `classes2.dex`, ... for an APK.
+#[derive(Debug, Clone, Default)]
+pub struct DexClassLoader {
+    dex_files: Vec<DexFile>,
+}
+
+impl DexClassLoader {
+    pub fn new() -> Self {
+        Self {
+            dex_files: Vec::new(),
+        }
+    }
+
+    pub fn add_dex(&mut self, dex: DexFile) {
+        self.dex_files.push(dex);
+    }
+
+    pub fn dex_count(&self) -> usize {
+        self.dex_files.len()
+    }
+
+    pub fn find_method(&self, class_desc: &str, name: &str) -> Option<(&DexFile, &DexMethodDef)> {
+        for dex in &self.dex_files {
+            if let Some(m) = dex.find_method(class_desc, name) {
+                return Some((dex, m));
+            }
+        }
+        None
+    }
+}
+
+/// Register-based AOT/Dalvik execution engine with object/array heap and multi-DEX dispatch.
 pub struct DexVm {
     static_fields: BTreeMap<u16, DexValue>,
+    next_obj_id: u64,
+    objects: BTreeMap<u64, BTreeMap<u16, DexValue>>,
+    arrays: BTreeMap<u64, Vec<DexValue>>,
     max_steps: usize,
 }
 
@@ -614,8 +713,30 @@ impl DexVm {
     pub fn new() -> Self {
         Self {
             static_fields: BTreeMap::new(),
+            next_obj_id: 1,
+            objects: BTreeMap::new(),
+            arrays: BTreeMap::new(),
             max_steps: 1_000_000,
         }
+    }
+
+    pub fn execute_classloader<B: DexNativeBridge>(
+        &mut self,
+        loader: &DexClassLoader,
+        class_desc: &str,
+        method_name: &str,
+        args: &[DexValue],
+        bridge: &mut B,
+    ) -> Result<DexValue, String> {
+        let (dex, method) = loader
+            .find_method(class_desc, method_name)
+            .ok_or_else(|| format!("method {class_desc}->{method_name} not found in classloader"))?;
+        let code = method
+            .code
+            .as_ref()
+            .ok_or_else(|| format!("method {class_desc}->{method_name} has no code_item"))?;
+        let aot = lower_to_aot_ir(code)?;
+        self.execute_aot(dex, &aot, args, bridge)
     }
 
     pub fn execute_method<B: DexNativeBridge>(
@@ -758,6 +879,98 @@ impl DexVm {
                 AotOp::StaticPut { src, field_idx } => {
                     self.static_fields
                         .insert(*field_idx, regs[*src as usize].clone());
+                    ip += 1;
+                }
+                AotOp::NewInstance { dst, type_idx: _ } => {
+                    let id = self.next_obj_id;
+                    self.next_obj_id += 1;
+                    self.objects.insert(id, BTreeMap::new());
+                    regs[*dst as usize] = DexValue::ObjectRef(id);
+                    ip += 1;
+                }
+                AotOp::InstanceGet { dst, obj, field_idx } => {
+                    let DexValue::ObjectRef(id) = regs[*obj as usize] else {
+                        return Err("NullPointerException on iget".into());
+                    };
+                    let val = self
+                        .objects
+                        .get(&id)
+                        .and_then(|fields| fields.get(field_idx))
+                        .cloned()
+                        .unwrap_or(DexValue::Int(0));
+                    regs[*dst as usize] = val;
+                    ip += 1;
+                }
+                AotOp::InstancePut { src, obj, field_idx } => {
+                    let DexValue::ObjectRef(id) = regs[*obj as usize] else {
+                        return Err("NullPointerException on iput".into());
+                    };
+                    let val = regs[*src as usize].clone();
+                    self.objects
+                        .get_mut(&id)
+                        .ok_or("dangling object reference on iput")?
+                        .insert(*field_idx, val);
+                    ip += 1;
+                }
+                AotOp::NewArray {
+                    dst,
+                    len_reg,
+                    type_idx: _,
+                } => {
+                    let len = regs[*len_reg as usize].as_int()?;
+                    if len < 0 || len > 1_000_000 {
+                        return Err("NegativeArraySizeException or array too large".into());
+                    }
+                    let id = self.next_obj_id;
+                    self.next_obj_id += 1;
+                    self.arrays.insert(id, vec![DexValue::Int(0); len as usize]);
+                    regs[*dst as usize] = DexValue::ObjectRef(id);
+                    ip += 1;
+                }
+                AotOp::ArrayLength { dst, arr_reg } => {
+                    let DexValue::ObjectRef(id) = regs[*arr_reg as usize] else {
+                        return Err("NullPointerException on array-length".into());
+                    };
+                    let len = self
+                        .arrays
+                        .get(&id)
+                        .ok_or("invalid array handle")?
+                        .len() as i32;
+                    regs[*dst as usize] = DexValue::Int(len);
+                    ip += 1;
+                }
+                AotOp::ArrayGet {
+                    dst,
+                    arr_reg,
+                    idx_reg,
+                } => {
+                    let DexValue::ObjectRef(id) = regs[*arr_reg as usize] else {
+                        return Err("NullPointerException on aget".into());
+                    };
+                    let idx = regs[*idx_reg as usize].as_int()?;
+                    let arr = self.arrays.get(&id).ok_or("invalid array handle")?;
+                    let val = arr
+                        .get(idx as usize)
+                        .ok_or("ArrayIndexOutOfBoundsException")?
+                        .clone();
+                    regs[*dst as usize] = val;
+                    ip += 1;
+                }
+                AotOp::ArrayPut {
+                    src,
+                    arr_reg,
+                    idx_reg,
+                } => {
+                    let DexValue::ObjectRef(id) = regs[*arr_reg as usize] else {
+                        return Err("NullPointerException on aput".into());
+                    };
+                    let idx = regs[*idx_reg as usize].as_int()?;
+                    let val = regs[*src as usize].clone();
+                    let arr = self.arrays.get_mut(&id).ok_or("invalid array handle")?;
+                    let slot = arr
+                        .get_mut(idx as usize)
+                        .ok_or("ArrayIndexOutOfBoundsException")?;
+                    *slot = val;
                     ip += 1;
                 }
                 AotOp::Invoke { method_idx, args: arg_regs } => {
@@ -1098,5 +1311,48 @@ mod tests {
             )
             .unwrap();
         assert_eq!(res, DexValue::Int(110));
+    }
+
+    #[test]
+    fn executes_heap_objects_arrays_and_multi_dex_classloader() {
+        // Method: allocates object + 3-element int array, stores 13 in obj.field0,
+        // stores 29 in arr[1], returns obj.field0 + arr[1] + arr.length (= 13 + 29 + 3 = 45).
+        // v0 = obj, v1 = arr, v2 = tmp1, v3 = tmp2
+        // pc 0: new-instance v0, type@0         -> 0x0022, 0x0000
+        // pc 2: const/16 v2, 13                 -> 0x0213, 0x000D
+        // pc 4: iput v2, v0, field@0            -> 0x0259, 0x0000
+        // pc 6: const/4 v2, 3                   -> 0x3212
+        // pc 7: new-array v1, v2, type@0        -> 0x2123, 0x0000
+        // pc 9: const/4 v2, 1 (index)           -> 0x1212
+        // pc 10: const/16 v3, 29 (value)        -> 0x0313, 0x001D
+        // pc 12: aput v3, v1, v2                -> 0x034B, 0x0201
+        // pc 14: iget v3, v0, field@0           -> 0x0352, 0x0000
+        // pc 16: aget v2, v1, v2                -> 0x0244, 0x0201
+        // pc 18: add-int/2addr v3, v2           -> 0x23B0
+        // pc 19: array-length v2, v1            -> 0x1221
+        // pc 20: add-int/2addr v3, v2           -> 0x23B0
+        // pc 21: return v3                      -> 0x030F
+        let insns: [u16; 22] = [
+            0x0022, 0x0000, 0x0213, 0x000D, 0x0259, 0x0000, 0x3212, 0x2123, 0x0000, 0x1212, 0x0313,
+            0x001D, 0x034B, 0x0201, 0x0352, 0x0000, 0x0244, 0x0201, 0x23B0, 0x1221, 0x23B0, 0x030F,
+        ];
+        let dex1 = build_dex_v039("Luk/osmund/Primary;", &[], &[]);
+        let dex2 = build_dex_v039(
+            "Luk/osmund/Secondary;",
+            &[],
+            &[("heapTest", "I", Some((4, 0, 0, &insns)))],
+        );
+
+        let mut loader = DexClassLoader::new();
+        loader.add_dex(DexFile::parse(&dex1).unwrap());
+        loader.add_dex(DexFile::parse(&dex2).unwrap());
+        assert_eq!(loader.dex_count(), 2);
+
+        let mut vm = DexVm::new();
+        let mut bridge = NullNativeBridge;
+        let out = vm
+            .execute_classloader(&loader, "Luk/osmund/Secondary;", "heapTest", &[], &mut bridge)
+            .unwrap();
+        assert_eq!(out, DexValue::Int(45));
     }
 }

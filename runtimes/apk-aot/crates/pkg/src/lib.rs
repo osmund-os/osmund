@@ -3,6 +3,7 @@
 //! native `.so` ABI inventory, and `osmund-abi-core::BinaryLoaderBackend` conformance.
 
 pub mod axml;
+pub mod elf;
 pub mod inflate;
 pub mod zip;
 
@@ -14,6 +15,7 @@ use osmund_abi_core::{
 pub use axml::{
     encode_synthetic_axml_manifest, parse_arsc_string_pool, parse_axml_manifest, AndroidManifest,
 };
+pub use elf::{build_minimal_elf64_so, Elf64SharedLib};
 pub use inflate::inflate_raw;
 pub use zip::{build_stored_zip, crc32_ieee, ZipArchive, ZipEntryInfo};
 
@@ -69,6 +71,27 @@ pub fn inspect_apk(apk_bytes: &[u8]) -> Result<ApkPackageInfo, String> {
 pub fn extract_primary_dex(apk_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let archive = ZipArchive::parse(apk_bytes)?;
     archive.read_entry("classes.dex", MAX_DEX_BYTES)
+}
+
+/// Extracts all top-level `classes*.dex` payloads (multi-DEX support) sorted by entry name.
+pub fn extract_all_dex(apk_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let archive = ZipArchive::parse(apk_bytes)?;
+    let mut names: Vec<String> = archive
+        .entries()
+        .iter()
+        .filter(|e| e.name.ends_with(".dex") && !e.name.contains('/'))
+        .map(|e| e.name.clone())
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        return Err("APK contains no classes*.dex files".into());
+    }
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
+        let payload = archive.read_entry(&name, MAX_DEX_BYTES)?;
+        out.push((name, payload));
+    }
+    Ok(out)
 }
 
 /// Zero-`dyn` `osmund-abi-core::BinaryLoaderBackend` implementation for Android `.apk` / `.dex`.
