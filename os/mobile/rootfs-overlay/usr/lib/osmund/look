@@ -27,3 +27,13 @@ if command -v gsettings >/dev/null 2>&1; then
   gsettings set org.gnome.desktop.interface color-scheme "$scheme" 2>/dev/null || true
   gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
 fi
+# Flea, our file manager, follows this file while it is open
+colours() { # background, raised, text, quiet text, accent, second accent, border, green, orange
+  printf 'font = "Inter"\nbackground = "%s"\ndark_background = "%s"\nselection = "%s"\nforeground = "%s"\nbright_foreground = "%s"\ndark_foreground = "%s"\nmuted = "%s"\n' "$1" "$2" "$2" "$3" "$3" "$4" "$4"
+  printf 'accent = "%s"\naccent2 = "%s"\nborder = "%s"\nred = "#ef4456"\norange = "%s"\nyellow = "%s"\ngreen = "%s"\ncyan = "%s"\nblue = "%s"\nmagenta = "%s"\n' "$5" "$6" "$7" "$9" "$9" "$8" "$6" "$5" "$6"
+}
+f="$HOME/.config/flea/colors.toml"
+mkdir -p "${f%/*}"
+if [ "$look" = dark ]; then colours "#040b1c" "#06132e" "#f8fafc" "#94a3b8" "#3b82f6" "#38bdf8" "#1e3e82" "#22c55e" "#d97706"
+else colours "#f7f5f0" "#efece4" "#0d1b2a" "#4b5b6b" "#c8102e" "#012169" "#d8d2c5" "#2e5e4e" "#9a6b20"; fi > "$f.new"
+mv "$f.new" "$f"
