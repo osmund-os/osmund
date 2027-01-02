@@ -32,7 +32,7 @@ fn kind(t: &str) -> Option<&'static str> {
         | "SwiftArrayAllocResult" | "MethodDescription" | "StreamError" | "CVTime" | "JSValue" | "SizeAndAlign" | "HashEntry" => "Q",
         "SinCosF" => "T",
         "CAFrameRateRange" => "U",
-        "__m128" => "V",
+        "__m128" | "float32x4_t" => "V",
         "NSDecimal" => "L020",
         "MtlSize" | "MtlSizeRet" | "MtlOrigin" | "CMTime" | "NSOperatingSystemVersion" => "L024",
         "AuditToken" | "MtlScissorRect" => "L032",

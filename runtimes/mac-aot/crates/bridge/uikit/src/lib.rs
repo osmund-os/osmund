@@ -831,6 +831,10 @@ extern "C-unwind" fn ui_window_set_root_vc(obj: Id, _sel: Sel, vc: Id) {
     }
 }
 
+extern "C-unwind" fn uikit_host_view_is_flipped(_ns_view: Id, _sel: Sel) -> usize {
+    1
+}
+
 extern "C-unwind" fn uikit_host_view_draw_rect(ns_view: Id, _sel: Sel) {
     let ui_win = {
         let st = store().lock().unwrap();
@@ -860,21 +864,33 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             return;
         }
         let bg = st.colors.get(&v.background_color).copied();
-        let fg = st.colors.get(&v.text_color).copied();
+        let fg = st
+            .colors
+            .get(&v.text_color)
+            .copied()
+            .unwrap_or(Rgba { r: 0.96, g: 0.97, b: 0.99, a: 1.0 });
+        let (font_family, font_size) = st
+            .fonts
+            .get(&v.font)
+            .map(|f| (f.family.clone(), f.point_size))
+            .unwrap_or_else(|| ("Sans".to_string(), 17.0));
         let btn_title = v.button_titles.get(&0).cloned().unwrap_or_default();
         (
             v.frame,
             v.alpha,
             bg,
             fg,
+            font_family,
+            font_size,
             v.text.clone(),
             btn_title,
             v.subviews.clone(),
         )
     };
-    let (frame, alpha, bg, fg, text, btn_title, subviews) = snap;
+    let (frame, alpha, bg, fg, font_family, font_size, text, btn_title, subviews) = snap;
     let x = origin_x + frame.origin.x;
     let y = origin_y + frame.origin.y;
+    // OsmundUIKitHostView overrides `isFlipped -> YES`, so CGContext is top-left (`y = 0` at top).
     let rect = CGRect::new(x, y, frame.size.width, frame.size.height);
 
     if let Some(c) = bg {
@@ -894,27 +910,20 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
     send(view_ptr as Id, "drawRect:", 0, 0, 0, 0);
     ui_graphics_pop_context();
 
-    // Render UILabel / UIButton text directly into the active NSGraphicsContext
+    // Render UILabel / UIButton text directly into CGContext with exact color, font & baseline
     let display_text = if !text.is_empty() { &text } else { &btn_title };
     if !display_text.is_empty() {
-        let ns_str = nsstring_from_str(display_text);
-        let dict_cls = cls_by_name("NSMutableDictionary") as Id;
-        let attrs = send(dict_cls, "dictionary", 0, 0, 0, 0);
-        if let Some(c) = fg {
-            let ns_color_cls = cls_by_name("NSColor") as Id;
-            set_app_msg_fp_and_rect([c.r, c.g, c.b, c.a], [c.r, c.g, c.b, c.a]);
-            let ns_col = send(ns_color_cls, "colorWithRed:green:blue:alpha:", 0, 0, 0, 0);
-            send(
-                attrs,
-                "setObject:forKey:",
-                ns_col as usize,
-                nsstring_from_str("NSColor") as usize,
-                0,
-                0,
-            );
-        }
-        set_app_msg_fp_and_rect([x + 8.0, y + 8.0, 0.0, 0.0], [x + 8.0, y + 8.0, 0.0, 0.0]);
-        send(ns_str, "drawAtPoint:withAttributes:", attrs as usize, 0, 0, 0);
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let baseline_y = y + ((frame.size.height + font_size) * 0.5).min(frame.size.height - 4.0);
+        obuntu_bridge_cg::draw_text_in_context(
+            ctx,
+            display_text,
+            &font_family,
+            font_size,
+            [fg.r as f32, fg.g as f32, fg.b as f32, (fg.a * alpha) as f32],
+            x + 12.0,
+            baseline_y,
+        );
     }
 
     for sub in subviews {
@@ -1641,6 +1650,7 @@ pub fn init_uikit_classes() {
 
         let _responder = register_class("UIResponder", "NSObject");
         let host_view_cls = register_class("OsmundUIKitHostView", "NSView");
+        add_m(host_view_cls, "isFlipped", uikit_host_view_is_flipped as Imp);
         add_m(host_view_cls, "drawRect:", uikit_host_view_draw_rect as Imp);
 
         let app = register_class("UIApplication", "UIResponder");
@@ -2082,5 +2092,33 @@ mod tests {
         assert_eq!(rc, 0);
         assert_eq!(LAUNCHED.load(Ordering::SeqCst), 1);
         assert_eq!(TERMINATED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn uikit_renders_flipped_y_and_colored_label_pixels() {
+        init_uikit_classes();
+        let win = new_instance("UIWindow");
+        set_app_msg_fp_and_rect([0.0, 0.0, 200.0, 200.0], [0.0, 0.0, 200.0, 200.0]);
+        send(win, "initWithFrame:", 0, 0, 0, 0);
+
+        let lbl = new_instance("UILabel");
+        // Top-left UIKit rect: y=10..50 (must land in the TOP half of the 200px image, NOT bottom!)
+        set_app_msg_fp_and_rect([10.0, 10.0, 180.0, 40.0], [10.0, 10.0, 180.0, 40.0]);
+        send(lbl, "initWithFrame:", 0, 0, 0, 0);
+        let red = send(cls_by_name("UIColor") as Id, "redColor", 0, 0, 0, 0);
+        let white = send(cls_by_name("UIColor") as Id, "whiteColor", 0, 0, 0, 0);
+        send(lbl, "setBackgroundColor:", red as usize, 0, 0, 0);
+        send(lbl, "setTextColor:", white as usize, 0, 0, 0);
+        send(lbl, "setText:", nsstring_from_str("OSmund") as usize, 0, 0, 0);
+        send(win, "addSubview:", lbl as usize, 0, 0, 0);
+
+        let mut ctx = CGContext::new(200, 200);
+        render_uiview_tree(win as usize, &mut ctx as *mut CGContext as Id, 0.0, 0.0);
+        let px = ctx.pixels();
+        // Top row y=25, x=20 must have non-zero red fill; bottom row y=175, x=20 must remain transparent/0!
+        let top_idx = (25 * 200 + 20) * 4;
+        let bot_idx = (175 * 200 + 20) * 4;
+        assert!(px[top_idx + 3] > 200, "expected flipped-Y UIKit view to paint in top half");
+        assert_eq!(px[bot_idx + 3], 0, "expected bottom half outside UIKit rect to stay unpainted");
     }
 }

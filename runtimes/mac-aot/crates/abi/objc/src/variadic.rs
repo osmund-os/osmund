@@ -262,6 +262,28 @@ macro_rules! variadic_entry {
                 body = sym $body,
             )
         }
+        #[cfg(target_arch = "aarch64")]
+        #[unsafe(naked)]
+        $vis unsafe extern "C-unwind" fn $name() {
+            std::arch::naked_asm!(
+                "stp x29, x30, [sp, #-144]!",
+                "mov x29, sp",
+                "add x9, sp, #144",
+                "stp x0, x1, [sp, #16]",
+                "stp x2, x3, [sp, #32]",
+                "stp x4, x5, [sp, #48]",
+                "stp d0, d1, [sp, #64]",
+                "stp d2, d3, [sp, #80]",
+                "stp d4, d5, [sp, #96]",
+                "stp d6, d7, [sp, #112]",
+                "str x9, [sp, #128]",
+                "add x0, sp, #16",
+                "bl {body}",
+                "ldp x29, x30, [sp], #144",
+                "ret",
+                body = sym $body,
+            )
+        }
     };
 }
 

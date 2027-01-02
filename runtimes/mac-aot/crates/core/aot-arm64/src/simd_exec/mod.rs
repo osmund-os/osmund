@@ -192,6 +192,11 @@ pub extern "C" fn obuntu_a64_simd_exec(ctx: *mut Arm64Context, w: u32) {
     if execute(unsafe { &mut *ctx }, w).is_err() {
         eprintln!("[obuntu-mac-aot] illegal Apple-chip instruction {w:#010x}");
         // SAFETY: stops the program the way the real processor does.
-        unsafe { std::arch::asm!("ud2", in("rdi") ctx, in("esi") w, options(nostack)) };
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            std::arch::asm!("ud2", in("rdi") ctx, in("esi") w, options(nostack));
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        std::process::abort();
     }
 }
