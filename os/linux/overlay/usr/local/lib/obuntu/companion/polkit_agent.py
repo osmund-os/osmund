@@ -26,8 +26,8 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import core, permission
-from .permission import Answer, BusClient, DeskPrompt
+from . import permission
+from .permission import Answer, BusClient, DeskPrompt, core
 
 OBJECT_PATH = "/org/obuntu/PolkitAgent"
 IFACE = "org.freedesktop.PolicyKit1.AuthenticationAgent"
@@ -487,7 +487,9 @@ def release_desk_agent(run: Callable[..., Any] = subprocess.run, state: pathlib.
     except OSError:
         pass
     _wait(lambda: not shell_agent_registered(state), 4.0, sleep)
-    for argv in (["systemctl", "--user", "stop", "hyprpolkitagent.service"], ["pkill", "-u", str(os.getuid()), "-f", DESK_AGENT_RE]):
+    for argv in (["systemctl", "--user", "stop", "osmund-polkit-fallback.service"],
+                 ["systemctl", "--user", "stop", "hyprpolkitagent.service"],
+                 ["pkill", "-u", str(os.getuid()), "-f", DESK_AGENT_RE]):
         try:
             run(argv, capture_output=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
@@ -511,15 +513,20 @@ def restore_desk_agent(run: Callable[..., Any] = subprocess.run, exists: Callabl
             return True
     except (OSError, subprocess.SubprocessError):
         pass
-    try:
-        if run(["systemctl", "--user", "start", "hyprpolkitagent.service"], capture_output=True, timeout=15).returncode == 0:
-            return True
-    except (OSError, subprocess.SubprocessError):
-        pass
-    for binary in ("/usr/libexec/hyprpolkitagent", "/usr/lib/polkit-kde-authentication-agent-1"):
+    for unit in ("osmund-polkit-fallback.service", "hyprpolkitagent.service"):
+        try:
+            if run(["systemctl", "--user", "start", unit], capture_output=True, timeout=15).returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for binary, args in (
+        ("/usr/local/bin/obuntu-polkit-agent", ["run-desk"]),
+        ("/usr/libexec/hyprpolkitagent", []),
+        ("/usr/lib/polkit-kde-authentication-agent-1", []),
+    ):
         if exists(binary):
             try:
-                if run(["systemd-run", "--user", "--collect", "--quiet", "--unit=obuntu-desk-polkit-agent", binary], capture_output=True, timeout=15).returncode == 0:
+                if run(["systemd-run", "--user", "--collect", "--quiet", "--unit=obuntu-desk-polkit-agent", binary, *args], capture_output=True, timeout=15).returncode == 0:
                     return True
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -596,6 +603,13 @@ def main(argv: list[str]) -> int:
     if cmd == "askpass":
         permission.harden_process()
         return askpass(argv[2] if len(argv) > 2 else "Enter your password to continue")
+    if cmd == "run-desk":
+        permission.harden_process()
+        try:
+            return run_gio(Agent(Authenticator(phone_enabled=lambda: False, admin_enabled=lambda: False)))
+        except Exception as e:
+            print(f"obuntu-polkit-agent: {type(e).__name__}", file=sys.stderr, flush=True)
+            return 1
     if cmd == "run":
         permission.harden_process()
         release_desk_agent()
@@ -604,5 +618,5 @@ def main(argv: list[str]) -> int:
         except Exception as e:
             print(f"obuntu-polkit-agent: {type(e).__name__}", file=sys.stderr, flush=True)
             return 1
-    print("Usage: obuntu-polkit-agent run | allowed | phone-ready | restore | askpass PROMPT", file=sys.stderr)
+    print("Usage: obuntu-polkit-agent run | run-desk | allowed | phone-ready | restore | askpass PROMPT", file=sys.stderr)
     return 2

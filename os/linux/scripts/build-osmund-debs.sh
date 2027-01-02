@@ -153,10 +153,20 @@ def classify(rel: str) -> str | None:
     if rel in POSTINST_MANAGED:
         return None
 
+    # --- osmund-desktop polkit agent (sole desk fallback; works with or without osmund-phone) ---
+    desktop_polkit = {
+        "usr/local/bin/obuntu-polkit-agent",
+        "usr/local/lib/obuntu/companion/__init__.py",
+        "usr/local/lib/obuntu/companion/permission.py",
+        "usr/local/lib/obuntu/companion/polkit_agent.py",
+        "etc/systemd/user/osmund-polkit-fallback.service",
+    }
+    if rel in desktop_polkit:
+        return "osmund-desktop"
+
     # --- osmund-phone (standalone OPTIONAL opt-in package; never pulled in by default) ---
     phone_exact = {
         "usr/local/bin/obuntu-phone",
-        "usr/local/bin/obuntu-polkit-agent",
         "etc/systemd/user/obuntu-phone.service",
         "etc/systemd/user/obuntu-polkit-agent.service",
     }
@@ -521,14 +531,14 @@ exit 0
         "legacy": "obuntu-desktop",
         "depends": (
             f"osmund-core (= {version}), quickshell, qt6-wayland, qt6-svg-plugins, adwaita-icon-theme-legacy, mako-notifier, zenity, qrencode, wl-clipboard, brightnessctl, libnotify-bin, "
-            "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, hyprpolkitagent, pkexec, "
-            "wtype, grim, slurp, jq, python3-dbus"
+            "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, pkexec, "
+            "wtype, grim, slurp, jq, python3-dbus, python3-gi"
         ),
         "recommends": "osmund-linux, obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
         "suggests": "mpv, ddcutil, uidmap, osmund-layout-windows, osmund-layout-macos, osmund-layout-omarchy, osmund-layout-ubuntu",
         "provides": f"obuntu-desktop (= {version})",
-        "breaks": f"obuntu-desktop (<< {version})",
-        "replaces": f"obuntu-desktop (<< {version})",
+        "breaks": f"obuntu-desktop (<< {version}), osmund-phone (<< {version})",
+        "replaces": f"obuntu-desktop (<< {version}), osmund-phone (<< {version})",
         "description": "OSmund Hyprland + shared Quickshell desktop shell, canonical themes, cursors & Plymouth splash\n"
                        " Zero-GNOME, zero-XFCE Wayland desktop layer for genuine Ubuntu 26.04 LTS.",
         "postinst": """#!/bin/sh
