@@ -1,5 +1,7 @@
 //! Native `extern "win64"` `ws2_32.dll` (Winsock2) backed directly by Linux BSD sockets.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::read_cstr;
 use std::ffi::{c_int, c_void};
@@ -291,3 +293,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ],
     );
 }
+
+}
+pub use __win_abi_impl::*;

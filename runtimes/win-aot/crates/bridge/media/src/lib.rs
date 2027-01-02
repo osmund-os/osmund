@@ -3,6 +3,8 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 #[cfg(target_os = "linux")]
 use obuntu_win_platform::linux_media::{probe_media, HardwareDecodeSession, VideoCodec};
 use obuntu_win_runtime::apiset::SymbolRegistry;
@@ -133,3 +135,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ],
     );
 }
+
+}
+pub use __win_abi_impl::*;

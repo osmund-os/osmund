@@ -8,6 +8,9 @@ pub mod gui_ext;
 pub mod osmund_theme;
 pub mod winrt;
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
+use crate::{gui_ext, osmund_theme, winrt};
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap};
 use obuntu_win_platform::host_window::{rasterize_text, NativeWaylandWindow, NativeWindowEvent};
 use obuntu_win_runtime::apiset::SymbolRegistry;
@@ -5625,3 +5628,6 @@ mod tests {
         DestroyWindow(top);
     }
 }
+
+}
+pub use __win_abi_impl::*;

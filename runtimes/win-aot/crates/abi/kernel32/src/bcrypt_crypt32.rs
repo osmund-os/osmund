@@ -1,6 +1,8 @@
 //! Native `extern "win64"` `bcrypt.dll` and `crypt32.dll` backed directly by OpenSSL 3
 //! (`libcrypto.so.3`) and Obuntu DPAPI encryption.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_ntdll::{RtlAllocateHeap, STATUS_INVALID_PARAMETER, STATUS_SUCCESS};
 use obuntu_win_platform::host_security::OpenSsl3;
 use obuntu_win_runtime::apiset::SymbolRegistry;
@@ -845,3 +847,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         &[("WinVerifyTrust", WinVerifyTrust as *const () as usize)],
     );
 }
+
+}
+pub use __win_abi_impl::*;

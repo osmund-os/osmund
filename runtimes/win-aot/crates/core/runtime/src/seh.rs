@@ -630,6 +630,11 @@ pub fn capture_context(ctx: &mut Win64Context) {
 }
 
 /// Restores non-volatile + return registers from `ctx` and jumps directly to `ctx.rip` (`RtlRestoreContext`).
+#[cfg(not(target_arch = "x86_64"))]
+pub unsafe fn restore_context(_ctx: &Win64Context) -> ! {
+    std::process::abort()
+}
+
 #[cfg(target_arch = "x86_64")]
 pub unsafe fn restore_context(ctx: &Win64Context) -> ! {
     let p = ctx as *const Win64Context as *const u8;

@@ -4,6 +4,8 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use crate::raster::{RasterViewport, ScissorRect, TOPOLOGY_TRIANGLELIST};
 use crate::shader::{compile_shader_to_spirv, CompiledSpirv, ShaderStage};
 use crate::SwapChainObj;
@@ -1614,3 +1616,6 @@ mod tests {
         }
     }
 }
+
+}
+pub use __win_abi_impl::*;

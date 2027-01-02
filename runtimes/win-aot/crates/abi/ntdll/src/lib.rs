@@ -3,6 +3,8 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_platform::{ExecPlatform, MemProt, OsPlatform, HOST_PLATFORM};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::handles::{
@@ -1465,3 +1467,6 @@ mod tests {
         assert_eq!(ver.dw_build_number, 22631);
     }
 }
+
+}
+pub use __win_abi_impl::*;
