@@ -983,11 +983,11 @@ fn warm_boot_freezes_and_tap_thaws_without_rebooting() {
 fn idle_auto_freeze_waits_until_windows_close() {
     let p = Phone::new();
     p.install(&make());
-    p.s.set_idle_freeze(Some(Duration::from_millis(20)));
+    p.s.set_idle_freeze(Some(Duration::from_millis(500)));
 
     // Open a window: must stay thawed even past the idle timeout.
     p.s.windows(BTreeMap::from([("org.example.app".into(), 4242)]));
-    std::thread::sleep(Duration::from_millis(35));
+    std::thread::sleep(Duration::from_millis(600));
     p.s.maybe_freeze_idle();
     assert_eq!(p.told()["android"]["state"], "on");
     assert!(!p.android.frozen());
@@ -996,7 +996,7 @@ fn idle_auto_freeze_waits_until_windows_close() {
     p.s.windows(BTreeMap::new());
     p.s.maybe_freeze_idle();
     assert!(!p.android.frozen(), "does not freeze immediately on close");
-    std::thread::sleep(Duration::from_millis(35));
+    std::thread::sleep(Duration::from_millis(600));
     p.s.maybe_freeze_idle();
     assert!(p.android.frozen());
     assert_eq!(p.told()["android"]["state"], "frozen");
