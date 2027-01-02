@@ -43,6 +43,9 @@ Item {
     readonly property string timeText: (controller && controller.timeText) ? String(controller.timeText) : Qt.formatTime(new Date(), "HH:mm")
     readonly property string dateText: (controller && controller.dateText) ? String(controller.dateText) : ("OSmund • " + Qt.formatDate(new Date(), "ddd, dd MMM yyyy"))
     readonly property string wallpaperSource: (controller && controller.wallpaperSource) ? String(controller.wallpaperSource) : ""
+    readonly property bool biometricReady: !!(controller && controller.biometricReady)
+    readonly property string biometricState: (controller && controller.biometricState) ? String(controller.biometricState) : "ready"
+    readonly property bool biometricOptical: !!(controller && controller.biometricOptical)
 
     // Expose key geometry for automated layout / zero-overflow tests
     readonly property alias cardItem: card
@@ -52,6 +55,7 @@ Item {
     readonly property alias dateItem: dateLabel
     readonly property alias fieldItem: passBox
     readonly property alias noticeItem: noticeLabel
+    readonly property alias biometricItem: fpIndicator
 
     function focusPassword() {
         if (surface.primaryFocus && surface.visible) {
@@ -115,7 +119,8 @@ Item {
             id: card
             objectName: "lock-card"
             width: Math.min(560, Math.max(220, safeBox.width - 48))
-            height: Math.min(460, Math.max(body.implicitHeight + 48, Math.min(460, safeBox.height - 48)))
+            readonly property real targetCardH: surface.biometricReady ? 536 : 460
+            height: Math.min(targetCardH, Math.max(body.implicitHeight + 48, Math.min(targetCardH, safeBox.height - 48)))
             anchors.centerIn: parent
             radius: Theme.isGlass ? 28 : Theme.radiusLg
             color: Theme.isGlass ? Theme.alpha(Theme.c.bg, 0.53) : "transparent"
@@ -277,6 +282,20 @@ Item {
                     }
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text.trim()
+                }
+
+                // Shared Android-style fingerprint indicator (shown when fprintd / Windows Hello / UDFPS is enrolled)
+                FingerprintIndicator {
+                    id: fpIndicator
+                    visible: surface.biometricReady
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    state: surface.biometricState
+                    opticalSensor: surface.biometricOptical
+                    onTriggered: {
+                        if (surface.controller && typeof surface.controller.retryBiometric === "function") {
+                            surface.controller.retryBiometric();
+                        }
+                    }
                 }
             }
         }

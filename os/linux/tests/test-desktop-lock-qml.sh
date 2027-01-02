@@ -62,10 +62,16 @@ ShellRoot {
         property string timeText: "09:41"
         property string dateText: "OSmund • Wed, 30 Sep 2026"
         property string wallpaperSource: ""
+        property bool biometricReady: false
+        property string biometricState: "ready"
+        property bool biometricOptical: false
+        property int biometricRetries: 0
         property int submitCount: 0
         property string lastSubmitted: ""
 
         signal focusRequested()
+
+        function retryBiometric() { biometricRetries += 1; }
 
         function setPassword(t) {
             password = t;
@@ -229,6 +235,16 @@ ShellRoot {
                 console.log("FAIL typing did not clear stale auth error");
                 ok = false;
             }
+
+            // 7. FingerprintIndicator visible inside card with zero overflow
+            mockCtrl.biometricReady = true;
+            mockCtrl.biometricState = "scanning";
+            mockCtrl.biometricOptical = true;
+            if (!monA.biometricItem.visible) {
+                console.log("FAIL FingerprintIndicator not visible when biometricReady=true");
+                ok = false;
+            }
+            ok = checkLayout(monA, "1920x1080-with-fingerprint") && ok;
 
             console.log(ok ? "ALL_PASS" : "SOME_FAIL");
             Qt.exit(ok ? 0 : 1);
