@@ -35,9 +35,29 @@ LOGIND_DROPIN = pathlib.Path("/etc/systemd/logind.conf.d/50-obuntu-policy.conf")
 _SOURCE_RE = re.compile(r"^\s*source\s*=\s*(.+)$")
 
 
-def _lock() -> None:
-    if subprocess.run(["pidof", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode != 0:
-        subprocess.run(["hyprlock"], check=False)
+LOCK_QML = pathlib.Path("/usr/share/osmund/quickshell/lock.qml")
+
+
+def _lock(
+    *,
+    env: dict[str, str] | None = None,
+    lock_qml: pathlib.Path | None = None,
+    runner=subprocess.run,
+    which=None,
+) -> None:
+    import shutil
+    env_map = os.environ if env is None else env
+    qml = LOCK_QML if lock_qml is None else lock_qml
+    finder = shutil.which if which is None else which
+
+    # Inside our own session, prefer our shell's lock page (PR #218). If it exits non-zero
+    # (fail-closed because ext-session-lock-v1 could not be acquired), fall back to hyprlock.
+    if env_map.get("OSMUND_OWN_SESSION") and finder("osmund-shell") and qml.is_file():
+        res = runner(["osmund-shell", "-p", str(qml)], check=False)
+        if res.returncode == 0:
+            return
+    if runner(["pidof", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode != 0:
+        runner(["hyprlock"], check=False)
 
 
 def _runtime_dir(runtime_dir: pathlib.Path | None = None) -> pathlib.Path:
