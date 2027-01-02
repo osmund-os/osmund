@@ -16,6 +16,15 @@ Rectangle {
     property bool camOn: true
     property bool micOn: true
     property bool locOn: false
+    property var notes: null           // PhoneNotes: what goes under the switches
+    readonly property bool hasNotes: !!shade.notes && shade.notes.many > 0
+    // Where both don't fit, each has a page: always in the iOS style, and in the good part of a broken screen
+    property string face: "switches"   // switches | notes
+    readonly property bool paged: Theme.phoneIos || shade.low
+    readonly property bool listed: !!shade.notes && (shade.paged ? shade.face === "notes" : shade.hasNotes)
+    signal noteOpened(var note)
+    signal notePressed(var note, string action)
+    signal noteSettings()
     signal panelRequested(string name)
     signal keyboardRequested()
     signal lockRequested()
@@ -74,7 +83,9 @@ Rectangle {
     readonly property bool plain: Theme.phoneOsmund
     // The good part of a broken screen: every switch still in sight, without scrolling
     readonly property bool low: DisplaySafeArea.low
-    height: shade.plain ? col.height + 32 : shade.fullHeight
+    readonly property bool tight: shade.low || (shade.hasNotes && !shade.paged)      // lower tiles, to leave room for the list
+    height: !shade.plain ? shade.fullHeight : shade.listed && shade.paged ? shade.fullHeight - 2 * shade.y
+        : Math.min(shade.fullHeight - 2 * shade.y, col.height + 32 + (shade.listed ? 16 + list.wanted : 0))
     radius: shade.plain ? Theme.panelRadius(Theme.radiusLg) : 0
     color: shade.plain ? Theme.panelBg : "transparent"
     border.width: shade.plain ? 1 : 0
@@ -89,13 +100,30 @@ Rectangle {
         onReleased: m => { if (from - m.y > shade.swipe) shade.closeRequested(); }
     }
 
-    PhoneShadeIos { visible: Theme.phoneIos; anchors.fill: parent; shade: shade }
-    PhoneShadeAndroid { visible: Theme.phoneAndroid; anchors.fill: parent; shade: shade }
+    PhoneBackdrop { visible: Theme.phoneIos && shade.listed; x: 0; y: -Theme.phoneBarH; width: parent.width; height: parent.height + Theme.phoneBarH + Theme.phoneNavH }
+    Rectangle { visible: Theme.phoneIos && shade.listed; anchors.fill: parent; color: Theme.phoneVeil; MouseArea { anchors.fill: parent; property real from: 0; onPressed: m => { from = m.y; } onReleased: m => { if (from - m.y > shade.swipe || Math.abs(from - m.y) < 10) shade.closeRequested(); } } }
+    PhoneShadeIos { visible: Theme.phoneIos && !shade.listed; anchors.fill: parent; shade: shade }
+    PhoneShadeAndroid { id: android; visible: Theme.phoneAndroid; anchors.fill: parent; shade: shade }
+    PhoneNoteList {
+        id: list
+        visible: shade.listed
+        notes: shade.notes
+        swap: shade.paged
+        ground: Theme.phoneIos ? (Theme.dark ? Theme.alpha(Theme.c.surface, 0.82) : Theme.alpha(Theme.c.surface, 0.8)) : Theme.c.surface
+        x: shade.plain ? 16 : Theme.phoneIos ? 20 : 16
+        y: shade.paged ? Math.max(shade.plain ? 12 : 8, shade.plain ? 0 : DisplaySafeArea.skipTop - Theme.phoneBarH + 8) : shade.plain ? col.y + col.height + 16 : android.pageEnd + 14
+        width: parent.width - 2 * x
+        height: Math.max(0, parent.height - y - 12)
+        onOpened: note => shade.noteOpened(note)
+        onPressed: (note, action) => shade.notePressed(note, action)
+        onSwitchesRequested: shade.face = "switches"
+        onSettingsRequested: shade.noteSettings()
+    }
 
     // Whether a switch is on, and what a tap on it does: the same in every style
     function isOn(k) {
         return k === "keyboard" ? shade.keyboardOn : k === "sun" ? shade.sun : k === "torch" ? shade.torch : k === "priv-cam" ? shade.camOn
-            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : k === "half" ? DisplaySafeArea.on : false;
+            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : k === "half" ? DisplaySafeArea.on : k === "quiet" ? !!shade.notes && shade.notes.quiet.on : false;
     }
     // Bluetooth, and what is connected to it
     property var bt: ({ present: false, on: false, devices: [] })
@@ -125,6 +153,8 @@ Rectangle {
         else if (k === "keyboard") shade.keyboardRequested();
         else if (k === "lock") shade.lockRequested();
         else if (k === "half") shade.halfRequested();
+        else if (k === "quiet") { if (shade.notes) shade.notes.setQuiet(!shade.notes.quiet.on); }
+        else if (k === "notifications" && shade.notes) shade.face = "notes";
         else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
         else if (k === "priv-mic") shade.toggleSensor("microphone", shade.micOn);
         else if (k === "priv-loc") shade.toggleSensor("location", shade.locOn);
@@ -133,11 +163,11 @@ Rectangle {
 
     Column {
         id: col
-        visible: shade.plain
+        visible: shade.plain && !(shade.paged && shade.listed)
         x: 16
         y: 16
         width: parent.width - 32
-        spacing: shade.low ? 10 : 16
+        spacing: shade.tight ? 10 : 16
         Item {
             visible: !shade.low
             width: parent.width
@@ -154,7 +184,7 @@ Rectangle {
         }
         PhoneSlider { visible: Theme.phone; width: parent.width }
         PhoneSlider { visible: Theme.phone; name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
-        PhoneBattery { visible: Theme.phone && !shade.low; width: parent.width; info: shade.bat }
+        PhoneBattery { visible: Theme.phone && !shade.tight; width: parent.width; info: shade.bat }
         Grid {
             columns: 3
             spacing: 10
@@ -164,7 +194,8 @@ Rectangle {
                     { key: "bluetooth", icon: "bluetooth", label: "Bluetooth", sub: !shade.bt.on ? "Off" : shade.bt.devices.length === 0 ? "On" : shade.bt.devices[0].name },
                     { key: "audio", icon: "sound", label: "Sound" },
                     { key: "power", icon: "battery", label: "Battery" },
-                    { key: "notifications", icon: "bell", label: "Notifications" },
+                    { key: "notifications", icon: "bell", label: shade.hasNotes ? "New: " + shade.notes.many : "Notices", name: "Notifications" },
+                    { key: "quiet", icon: shade.isOn("quiet") ? "mute-bell" : "bell", label: shade.isOn("quiet") ? "Quiet: On" : "Quiet: Off", name: "Do not disturb" + (shade.isOn("quiet") ? ", on" : ", off") },
                     { key: "sun", icon: "light", label: shade.sun ? "Extra: On" : "Extra bright" },
                     { key: "torch", icon: "torch", label: shade.torch ? "Torch: On" : "Torch" },
                     { key: "half", icon: "half", label: DisplaySafeArea.on ? "Damaged: On" : "Damaged: Off", name: "Damaged screen" + (DisplaySafeArea.on ? ", on" : ", off") },
@@ -193,15 +224,15 @@ Rectangle {
                     Accessible.onPressAction: tile.go()
                     function go() { shade.go(modelData.key); }
                     width: Math.floor((col.width - 20) / 3)
-                    height: shade.low ? 48 : 84
+                    height: shade.tight ? 48 : 84
                     radius: 12
                     color: tileMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : on ? Theme.alpha(Theme.c.accent, Theme.activeAlpha) : Theme.c.surface
                     border.width: 1
                     border.color: on || tileMa.pressed ? Theme.c.accent : Theme.c.border
-                    Glyph { visible: shade.low; x: 10; anchors.verticalCenter: parent.verticalCenter; name: tile.modelData.icon; size: Theme.icon }
-                    Text { visible: shade.low; x: 36; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: tile.modelData.label; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                    Glyph { visible: shade.tight; x: 10; anchors.verticalCenter: parent.verticalCenter; name: tile.modelData.icon; size: Theme.icon }
+                    Text { visible: shade.tight; x: 36; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: tile.modelData.label; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
                     Column {
-                        visible: !shade.low
+                        visible: !shade.tight
                         anchors.centerIn: parent
                         spacing: tile.modelData.sub ? 4 : 8
                         Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: tile.modelData.icon; size: 26 }
@@ -238,6 +269,6 @@ Rectangle {
                 }
             }
         }
-        Rectangle { visible: !shade.low; anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 4; radius: 2; color: Theme.c.border }
+        Rectangle { visible: !shade.tight; anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 4; radius: 2; color: Theme.c.border }
     }
 }

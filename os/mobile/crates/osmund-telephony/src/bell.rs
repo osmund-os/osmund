@@ -53,8 +53,9 @@ impl Bell {
         self.next_ring = Some(Instant::now() + gap(name));
     }
 
+    /// Do not disturb and the setting for Messages silence a text, never a call: osmund-notify leaves a file
     pub fn text(&mut self) {
-        if silent() {
+        if silent() || self.folder.join("texts-quiet").exists() {
             return;
         }
         self.play("text");
