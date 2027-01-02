@@ -15,8 +15,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 UI="${1:-$HERE/../../../core/ui/quickshell}"
-QS="$(command -v quickshell || command -v qs || true)"
+QS="${OSMUND_QS_BIN:-$(command -v quickshell || command -v qs || true)}"
 [ -n "$QS" ] || { echo "SKIP: desktop lock QML test needs quickshell"; exit 0; }
+EXTRA_ARGS=()
+case "$(basename "$QS")" in osmund-shell*) EXTRA_ARGS=(--headless) ;; esac
 
 # Static contract checks on lock.qml (fail-closed + PAM config)
 python3 - "$UI/lock.qml" <<'PY'
@@ -254,7 +256,7 @@ ShellRoot {
 QML
 
 env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" QT_QPA_PLATFORM=offscreen \
-    timeout 30 "$QS" -p "$T/q/test_lock_surface.qml" > "$T/log" 2>&1 || true
+    timeout 30 "$QS" "${EXTRA_ARGS[@]}" -p "$T/q/test_lock_surface.qml" > "$T/log" 2>&1 || true
 
 cat "$T/log" | grep -E "PASS |FAIL |ALL_PASS|SOME_FAIL" || true
 if ! grep -q "ALL_PASS" "$T/log"; then

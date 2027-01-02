@@ -8,8 +8,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 UI="${1:-$HERE/../../../core/ui/quickshell}"
-QS="$(command -v quickshell || command -v qs || true)"
+QS="${OSMUND_QS_BIN:-$(command -v quickshell || command -v qs || true)}"
 [ -n "$QS" ] || { echo "SKIP: responsive controls QML test needs quickshell"; exit 0; }
+EXTRA_ARGS=()
+case "$(basename "$QS")" in osmund-shell*) EXTRA_ARGS=(--headless) ;; esac
 
 T="$(mktemp -d)"
 trap 'rm -rf "${T:?}"' EXIT
@@ -119,7 +121,7 @@ for mode in desktop phone; do
     [ "$mode" = "phone" ] && FORM="phone"
     env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" \
         QT_QPA_PLATFORM=offscreen OSMUND_FORM="$FORM" \
-        timeout 30 "$QS" -p "$T/q/test_responsive_controls.qml" > "$T/$mode.log" 2>&1 || true
+        timeout 30 "$QS" "${EXTRA_ARGS[@]}" -p "$T/q/test_responsive_controls.qml" > "$T/$mode.log" 2>&1 || true
     cat "$T/$mode.log" | grep -E "PASS_|FAIL" || true
     if ! grep -q "PASS_$(echo "$mode" | tr a-z A-Z)" "$T/$mode.log"; then
         echo "FAIL: responsive controls test failed in $mode mode"
