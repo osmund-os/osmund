@@ -1,0 +1,14 @@
+[package]
+name = "osmund-bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Just enough of D-Bus for OSmund's phone programs: calls, answers, signals and being called. No C and no library around it."
+
+[dependencies]
+rustix = { version = "1.1", features = ["net", "process"] }
+
+[lints]
+workspace = true

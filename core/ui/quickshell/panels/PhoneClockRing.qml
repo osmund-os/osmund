@@ -17,8 +17,9 @@ Rectangle {
     readonly property var front: screen.alarms ? screen.alarms.ring : null
     onFrontChanged: if (screen.front) screen.ring = screen.front
     readonly property bool timer: screen.ring !== null && screen.ring.kind === "timer"
+    readonly property bool reminder: screen.ring !== null && screen.ring.kind === "reminder"
     readonly property string label: screen.ring ? screen.ring.label : ""
-    readonly property string title: screen.timer ? "Timer finished" : "Alarm " + (screen.ring ? screen.ring.time : "")
+    readonly property string title: screen.timer ? "Timer finished" : screen.reminder ? "Calendar" : "Alarm " + (screen.ring ? screen.ring.time : "")
     readonly property bool canSnooze: screen.timer || screen.ring !== null && screen.ring.snooze > 0
     readonly property string again: screen.timer ? "1 more minute" : "Snooze " + (screen.ring ? screen.ring.snooze : 10) + " min"
     readonly property int others: screen.alarms ? screen.alarms.rings.length - 1 : 0
@@ -32,7 +33,7 @@ Rectangle {
         y: DisplaySafeArea.low ? Theme.space4 : DisplaySafeArea.beside(Math.round(screen.height * 0.12), height, 0, screen.height)
         width: parent.width
         spacing: Theme.space2
-        Glyph { visible: !DisplaySafeArea.low; anchors.horizontalCenter: parent.horizontalCenter; name: screen.timer ? "timer" : "bell"; size: 44; ink: Theme.redText }
+        Glyph { visible: !DisplaySafeArea.low; anchors.horizontalCenter: parent.horizontalCenter; name: screen.timer ? "timer" : screen.reminder ? "calendar" : "bell"; size: 44; ink: Theme.redText }
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: screen.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: DisplaySafeArea.low ? 64 : 112; font.weight: Font.Light }
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: screen.title; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl; font.weight: Font.DemiBold }
         Text {

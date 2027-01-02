@@ -1,0 +1,29 @@
+[package]
+name = "osmund-everyday"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "What stands behind the phone's everyday apps: exact sums, notes as plain files, a calendar as .ics files, and the weather. One program, one request at a time."
+
+[dependencies]
+# Whole numbers of any length, so that sums are exact. No C.
+num-bigint = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
+# The time zone of this phone, files written whole, and alarms
+osmund-clock = { path = "../osmund-clock" }
+# The Trash, where deleted notes go
+osmund-files = { path = "../osmund-files" }
+# Safe calls to the kernel: moving without replacing. No C.
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

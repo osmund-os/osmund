@@ -16,11 +16,14 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal openBluetoothRequested()
+    property string bluetoothSub: "Headphones, car, keyboard and more"
     signal damageRequested()
 
     property var openApps: []
     readonly property alias updates: updatesPage
     readonly property alias backup: backupPage
+    property var notes: null           // PhoneNotes
     readonly property var rows: rootRows.model     // for the menu's search, so there is one list
     property string page: "root" // root | wifi | join | display | sounds | battery | keyboard | termkeys | buttons | assistant | links | updates | backup | privacy | fingerprint | developer
     property bool busy: false
@@ -129,6 +132,7 @@ Rectangle {
     function openRow(id) {
         if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
         else if (id === "assistant") settings.openAssistantRequested();
+        else if (id === "bluetooth") settings.openBluetoothRequested();
         else {
             settings.page = id;
             if (id === "wifi") { settings.refreshWifi(); settings.scanNetworks(true); }
@@ -515,6 +519,7 @@ Rectangle {
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
+                        : settings.page === "notifications" ? "Notifications"
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "battery" ? "Battery"
                         : settings.page === "links" ? "Maps & Email"
@@ -559,8 +564,10 @@ Rectangle {
                             id: rootRows
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
+                                { id: "bluetooth", icon: "bluetooth", title: "Bluetooth", sub: settings.bluetoothSub },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "notifications", icon: "bell", title: "Notifications", sub: settings.notes && settings.notes.quiet.on ? "Do not disturb is on" : "Lock screen, quiet hours, and each app" },
                                 { id: "battery", icon: "battery", title: "Battery", sub: "What used it, and what may go on out of sight" },
                                 { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
@@ -920,6 +927,7 @@ Rectangle {
                 }
             }
 
+            PhoneNoteSettings { visible: settings.page === "notifications"; width: parent.width; notes: settings.notes }
             PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
             // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
             Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }

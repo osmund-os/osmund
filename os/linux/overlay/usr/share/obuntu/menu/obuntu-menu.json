@@ -1067,7 +1067,7 @@
           "label": "Bluetooth",
           "action": "obuntu-setup bluetooth",
           "hint": "Super+Ctrl+B",
-          "phone": "open:shade"
+          "phone": "open:bluetooth"
         },
         {
           "id": "share",

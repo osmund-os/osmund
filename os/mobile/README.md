@@ -31,6 +31,7 @@
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
 | [`docs/MODEM.md`](./docs/MODEM.md) | How calls, texts, mobile data and sound work on the Pixel 6 Pro: our own Rust services, how the modem's memory is kept safe, and how to move a phone over |
+| [`docs/BLUETOOTH.md`](./docs/BLUETOOTH.md) | Pairing, headphones and keyboards, what the kernel lacks, and how calls could go to a headset |
 | [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
 | [`docs/GPU.md`](./docs/GPU.md) | The Pixel 6 Pro's graphics chip: what Mesa and the kernel need, the tests from harmless to heavy, and what comes after |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
@@ -101,6 +102,8 @@ Apps pick text their own way. Firefox and web apps have handles and a menu, whic
 
 `crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md). The OSmund AI app, with threads on the phone and on your computer, is in the same program: [`docs/AI-APP.md`](./docs/AI-APP.md).
 
+`crates/osmund-notify` takes notifications from apps and from the phone itself, and says what the shell may show where: [`docs/NOTIFICATIONS.md`](./docs/NOTIFICATIONS.md).
+
 `crates/osmund-speech` turns speech into words on the phone, with our own engine and nothing sent. The model, its licence, how many mistakes it makes, and voice typing: [`docs/SPEECH.md`](./docs/SPEECH.md).
 
 ```bash
@@ -129,6 +132,10 @@ It goes to `/usr/local/bin/osmund-battery` (`build-osmund-mobile-os.sh --battery
 ## Files
 
 `crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).
+
+## The everyday apps
+
+`crates/osmund-everyday` is behind Calculator, Notes, Calendar and Weather; Photos uses `osmund-files`. What each keeps and where, what they don't do, and why a new page of ours is made only when it is opened: [`docs/EVERYDAY.md`](./docs/EVERYDAY.md). Where weather may come from: [`docs/WEATHER.md`](./docs/WEATHER.md).
 
 ## Quick Verification
 

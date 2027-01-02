@@ -1,0 +1,26 @@
+[package]
+name = "osmund-notify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Notifications for OSmund's phone: takes them from apps and from the phone itself, cleans them, keeps a short private list, and says what the shell may show."
+
+[dependencies]
+# The time zone of this phone, for the hours of Do not disturb
+osmund-clock = { path = "../osmund-clock" }
+# Which texts hold a one-time code: the lock screen never shows those
+osmund-text = { path = "../osmund-text" }
+# Pictures from apps are decoded here, in memory-safe code. The shell only gets small ones we wrote
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Safe calls to the kernel: who we are, ending with the shell, and opening files without following links. No C.
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

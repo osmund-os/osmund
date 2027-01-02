@@ -540,8 +540,9 @@ Singleton {
     readonly property var phoneTints: ({
         dialer: "#1fb441", messages: "#1fb441", contacts: "#7d8089",
         camera: "#3c3e44", clock: "#0c0c0d", settings: "#64666e",
-        terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8",
-        display: "#3a5bd9", sounds: "#e8305a", buttons: "#64666e",
+        terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8", bluetooth: "#0a72e8",
+        display: "#3a5bd9", sounds: "#e8305a", notifications: "#e8305a", battery: "#1fb441", ai: "#7a4fd6", buttons: "#64666e",
+        calculator: "#c96a12", notes: "#b98900", calendar: "#d93a3a", photos: "#8a3fc4", weather: "#1c7fd6",
         privacy: "#1f5fd6", developer: "#111113", about: "#64666e",
         updates: "#1fb441", backup: "#0a72e8"
     })

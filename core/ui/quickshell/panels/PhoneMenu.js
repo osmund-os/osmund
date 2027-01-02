@@ -4,7 +4,7 @@
 // search finds, in which order. Nothing here draws or runs anything. Tested by os/mobile/tests/test-phone-menu.mjs.
 
 const PAGES = { wifi: "wifi", display: "sun", sounds: "sound", keyboard: "keyboard", buttons: "power", links: "pin", privacy: "shield", developer: "terminal", updates: "download", backup: "drive" };
-const OPENS = { apps: "apps", shade: "flip", tailscale: "net", share: "share", downloads: "android", appsettings: "android", remove: "trash", clock: "clock", about: "info", assistant: "mic", ai: "chat", camera: "camera", damage: "half" };
+const OPENS = { apps: "apps", shade: "flip", tailscale: "net", bluetooth: "bluetooth", share: "share", downloads: "android", appsettings: "android", remove: "trash", clock: "clock", about: "info", assistant: "mic", ai: "chat", camera: "camera", damage: "half" };
 const DOES = { ask: "chat", talk: "mic", screenshot: "screen", lock: "lock", reboot: "restart", poweroff: "power" };
 const SECTIONS = { apps: "apps", connect: "wifi", look: "image", ai: "mic", capture: "screen", devices: "phone", privacy: "shield", system: "settings", help: "info", apps_get: "download", apps_remove: "trash", apps_android: "android",
     apps_games: "play", get_browser: "globe", get_apps: "apps", get_editor: "edit", get_ai: "chat", get_dev: "terminal", get_game: "play", dev_lang: "words", dev_lang2: "words", dev_cli: "terminal", dev_kb: "keyboard", sys_updates: "download", sys_power: "power", priv_tel: "eye", priv_signin: "lock" };
