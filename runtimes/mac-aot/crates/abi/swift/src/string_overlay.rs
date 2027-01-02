@@ -1264,8 +1264,6 @@ crate::swift_entry!(obuntu_aot_substr_lower, body_substring_lowercased);
 #[cfg(target_arch = "x86_64")]
 crate::swift_entry!(obuntu_aot_substr_upper, body_substring_uppercased);
 
-#[cfg(target_arch = "x86_64")]
-
 #[inline]
 fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     idx = idx.min(s.len());

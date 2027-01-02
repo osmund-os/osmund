@@ -238,6 +238,23 @@ pub unsafe fn call_frame(frame: &mut CallFrame, imp: *const c_void) {
     unsafe { obuntu_call_frame(frame, imp) }
 }
 
+#[cfg(target_arch = "aarch64")]
+pub unsafe fn call_frame(frame: &mut CallFrame, imp: *const c_void) {
+    let f: unsafe extern "C-unwind" fn(
+        u64, u64, u64, u64, u64, u64,
+        f64, f64, f64, f64, f64, f64, f64, f64,
+    ) -> u64 = unsafe { std::mem::transmute(imp) };
+    frame.int_result[0] = unsafe {
+        f(
+            frame.ints[0], frame.ints[1], frame.ints[2], frame.ints[3], frame.ints[4], frame.ints[5],
+            f64::from_bits(frame.vectors[0][0]), f64::from_bits(frame.vectors[1][0]),
+            f64::from_bits(frame.vectors[2][0]), f64::from_bits(frame.vectors[3][0]),
+            f64::from_bits(frame.vectors[4][0]), f64::from_bits(frame.vectors[5][0]),
+            f64::from_bits(frame.vectors[6][0]), f64::from_bits(frame.vectors[7][0]),
+        )
+    };
+}
+
 /// Builds the `NSInvocation` for a frame, sends `forwardInvocation:`, and leaves the result
 /// in the frame. False when the receiver has no signature for the message.
 pub type InvocationHandler = fn(frame: &mut CallFrame, stret: bool) -> bool;

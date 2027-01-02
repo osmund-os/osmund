@@ -328,6 +328,15 @@ pub fn call_catching_with(f: unsafe extern "C-unwind" fn(*mut c_void), ctx: *mut
     false
 }
 
+#[cfg(not(target_arch = "x86_64"))]
+pub fn call_catching_with(
+    f: unsafe extern "C-unwind" fn(*mut c_void),
+    ctx: *mut c_void,
+    _caught: &mut dyn FnMut(*mut c_void, *const c_void),
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { f(ctx) })).is_ok()
+}
+
 #[cfg(all(test, target_arch = "x86_64"))]
 mod catch_tests {
     use super::*;

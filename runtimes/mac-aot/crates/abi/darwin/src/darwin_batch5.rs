@@ -413,6 +413,14 @@ pub extern "C" fn simd_sin_f4(v: std::arch::x86_64::__m128) -> std::arch::x86_64
     unsafe { std::mem::transmute(out) }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[allow(improper_ctypes_definitions)]
+pub extern "C" fn simd_sin_f4(v: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float32x4_t {
+    let lanes: [f32; 4] = unsafe { std::mem::transmute(v) };
+    let out = [lanes[0].sin(), lanes[1].sin(), lanes[2].sin(), lanes[3].sin()];
+    unsafe { std::mem::transmute(out) }
+}
+
 /// 2D orientation predicate `(a - c) x (b - c)` for three double2 points.
 pub extern "C" fn simd_orient_pd2(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
     (ax - cx) * (by - cy) - (ay - cy) * (bx - cx)
