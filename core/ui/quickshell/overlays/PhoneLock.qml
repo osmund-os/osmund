@@ -30,9 +30,13 @@ Item {
     property bool lockdownActive: false
     property int fingerFails: 0
     property string fingerSeen: ""
+    property bool fingerTouching: false
+    property bool fingerError: false
+    property bool fingerMatched: false
     readonly property bool fingerOn: visible && !pinOpen && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
+    readonly property bool aodFingerReady: fingerReady && !pinNeeded && !lockdownActive && fingerFails < 5
     property bool fingerReady: false
-    // Where the sensor is under the screen: { x, y, r } on a screen of w by h. null when it is not under it
+    // Where the sensor is under the screen: { x, y, r, w, h, hbm }. null when it is not under it
     property var sensor: null
     readonly property var fingerCommand: [Quickshell.env("OSMUND_FINGER") || "/usr/local/bin/osmund-fingerprint", "finger"]
     // Set when we end a read ourselves, so that end is not taken for a broken reader
@@ -41,6 +45,11 @@ Item {
         fingerRetry.stop();
         if (fingerOn && !fingerDropped) fingerCheck.running = true;
         else if (!fingerOn && fingerCheck.running) { fingerDropped = true; fingerCheck.running = false; }
+        if (!fingerOn) fingerTouching = false;
+    }
+
+    function haptic(kind) {
+        Quickshell.execDetached(["/usr/lib/osmund/phone-haptics", kind]);
     }
 
     signal unlocked()
@@ -54,6 +63,9 @@ Item {
     function open() {
         failedAttempts = 0;
         fingerFails = 0;
+        fingerTouching = false;
+        fingerError = false;
+        fingerMatched = false;
         pinNeeded = false;
         lockdownActive = false;
         pin = "";
@@ -65,16 +77,41 @@ Item {
         const matched = code === 0 && fingerSeen === "verify-match";
         const result = fingerSeen;
         fingerSeen = "";
+        fingerTouching = false;
         if (fingerDropped) {
             fingerDropped = false;
             if (fingerOn) fingerCheck.running = true;
             return;
         }
         if (!fingerOn) return;
-        if (matched) { open(); return; }
-        if (result === "verify-no-match") { fingerFails += 1; message = "Finger not recognised"; }
-        else if (result === "verify-blocked") { fingerFails = 5; message = "Too many tries. Enter your PIN"; }
-        else if (result !== "verify-timeout") fingerReady = false;
+        if (matched) {
+            fingerError = false;
+            fingerMatched = true;
+            haptic("confirm");
+            open();
+            return;
+        }
+        if (result === "verify-no-match") {
+            fingerFails += 1;
+            fingerError = true;
+            target.shake();
+            haptic("reject");
+            if (fingerFails >= 5) {
+                message = "Too many tries. Enter your PIN";
+                pinOpen = true;
+            } else {
+                message = "Finger not recognised";
+            }
+        } else if (result === "verify-blocked") {
+            fingerFails = 5;
+            fingerError = true;
+            target.shake();
+            haptic("reject");
+            message = "Too many tries. Enter your PIN";
+            pinOpen = true;
+        } else if (result !== "verify-timeout") {
+            fingerReady = false;
+        }
         if (fingerOn) fingerRetry.restart();
     }
     // Asked afresh each time the lock screen shows: a finger may have been added or removed
@@ -96,7 +133,17 @@ Item {
         command: lockRoot.fingerCommand.concat(["verify"])
         stdout: SplitParser {
             onRead: line => {
-                const m = line.match(/verify-[a-z-]+/);
+                const trimmed = line.trim();
+                if (trimmed === "touch-down") {
+                    lockRoot.fingerTouching = true;
+                    lockRoot.fingerError = false;
+                    lockRoot.haptic("tick");
+                } else if (trimmed === "touch-up") {
+                    lockRoot.fingerTouching = false;
+                } else if (trimmed.indexOf("touch-again") === 0) {
+                    lockRoot.message = "Hold your finger steady on the sensor";
+                }
+                const m = trimmed.match(/verify-[a-z-]+/);
                 if (m) lockRoot.fingerSeen = m[0];
             }
         }
@@ -173,29 +220,31 @@ Item {
         font.pixelSize: Theme.textLg
     }
 
-    // The sensor. Under the screen, it shows exactly where to touch
-    Rectangle {
+    // Android-style under-display optical fingerprint target positioned over the physical sensor
+    FingerprintIcon {
         id: target
         objectName: "finger-target"
         readonly property real across: lockRoot.sensor ? lockRoot.width / lockRoot.sensor.w : 1
         readonly property real down: lockRoot.sensor ? lockRoot.height / lockRoot.sensor.h : 1
-        function has(px, py) { return Math.hypot(px - x - radius, py - y - radius) <= radius * 1.25; }
+        function has(px, py) { return Math.hypot(px - x - sensorRadius, py - y - sensorRadius) <= sensorRadius * 1.25; }
         visible: lockRoot.fingerOn
-        radius: lockRoot.sensor ? Math.round(lockRoot.sensor.r * across) : 32
-        width: radius * 2
-        height: radius * 2
-        x: lockRoot.sensor ? Math.round(lockRoot.sensor.x * across) - radius : (lockRoot.width - width) / 2
-        y: lockRoot.sensor ? Math.round(lockRoot.sensor.y * down) - radius : lockRoot.height - 200
-        color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
-        border.width: 2
-        border.color: Theme.c.accent
+        sensorRadius: lockRoot.sensor ? Math.round(lockRoot.sensor.r * across) : 34
+        x: lockRoot.sensor ? Math.round(lockRoot.sensor.x * across) - sensorRadius : (lockRoot.width - width) / 2
+        y: lockRoot.sensor ? Math.round(lockRoot.sensor.y * down) - sensorRadius : lockRoot.height - 200
+        stateMode: lockRoot.fingerMatched ? "success"
+            : lockRoot.fingerError ? "error"
+            : (lockRoot.fingerTouching || targetTouch.pressed) ? "scanning"
+            : "idle"
+        hbmSpot: lockRoot.sensor !== null
         Accessible.role: Accessible.StaticText
         Accessible.name: "Fingerprint sensor"
-        Glyph {
-            anchors.centerIn: parent
-            name: "finger"
-            size: Math.round(target.width * 0.55)
-            ink: Theme.c.fg
+        MouseArea {
+            id: targetTouch
+            anchors.fill: parent
+            onPressed: {
+                lockRoot.fingerError = false;
+                lockRoot.haptic("tick");
+            }
         }
     }
 

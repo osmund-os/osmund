@@ -26,6 +26,7 @@ use std::process::ExitCode;
 const USE: &str = "\
 osmund-fingerprint finger list|verify|enroll|forget|unblock [USER]
     the reader, for the lock screen and setup. The last three want the owner's PIN on standard input
+osmund-fingerprint pam [USER]      verify PAM_USER via the reader for pam_exec.so (exits 0 on match)
 
 osmund-fingerprint status          what is here and what is missing; changes nothing
 osmund-fingerprint look            start only what writes nothing, and ask Trusty which services answer
@@ -79,13 +80,15 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 }
 
 fn run(args: &[&str]) -> Result<ExitCode> {
-    let needs_root = !matches!(args.first(), Some(&"finger" | &"extract") | None);
+    let needs_root = !matches!(args.first(), Some(&"finger" | &"pam" | &"extract") | None);
     if needs_root && !rustix::process::geteuid().is_root() {
         return fail("root only");
     }
     let phone = guard::Phone::real();
     match args {
         ["finger", rest @ ..] => return finger::run(rest),
+        ["pam"] => return finger::pam_real(None),
+        ["pam", user] => return finger::pam_real(Some(user)),
         ["status"] => println!("{}", stack::status(&phone)),
         ["look"] => return stack::start(&phone, "look"),
         ["copy"] => println!("{}", guard::copy(&phone)?),

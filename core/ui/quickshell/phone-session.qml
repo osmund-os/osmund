@@ -276,7 +276,7 @@ ShellRoot {
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
     }
 
-    // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
+    // Lock screen, and the OLED-black Always-On Display (AOD) when the screen is off.
     PanelWindow {
         visible: root.locked || root.screenOff
         anchors { top: true; bottom: true; left: true; right: true }
@@ -284,13 +284,42 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-lock"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        // lint-ok: OLED black keeps off pixels unlit on Always-On Display
         color: "#000000"
         PhoneLock {
+            id: lockScreen
             anchors.fill: parent
             visible: root.locked && !root.screenOff
             onUnlocked: root.locked = false
         }
-        MouseArea { anchors.fill: parent; visible: root.screenOff; enabled: root.screenOff }
+        // Always-On Display (AOD): dimmed time + under-display fingerprint target on pure black
+        Item {
+            id: aodLayer
+            objectName: "aod-layer"
+            anchors.fill: parent
+            visible: root.screenOff && root.locked
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.20)
+                text: root.timeText
+                color: Theme.alpha(Theme.c.fg, 0.55)
+                font.family: Theme.font
+                font.pixelSize: 64
+                font.weight: Font.Light
+            }
+            FingerprintIcon {
+                objectName: "aod-finger-target"
+                readonly property var s: lockScreen.sensor
+                readonly property real across: s ? aodLayer.width / s.w : 1
+                readonly property real down: s ? aodLayer.height / s.h : 1
+                visible: lockScreen.aodFingerReady
+                stateMode: "aod"
+                sensorRadius: s ? Math.round(s.r * across) : 34
+                x: s ? Math.round(s.x * across) - sensorRadius : (aodLayer.width - width) / 2
+                y: s ? Math.round(s.y * down) - sensorRadius : aodLayer.height - 200
+            }
+            MouseArea { anchors.fill: parent; enabled: aodLayer.visible }
+        }
     }
 
     // Volume and screenshot message

@@ -293,7 +293,8 @@ impl Reader {
                     0
                 };
                 let ([x, y, r], (w, h)) = (bridge.sensor, PANEL);
-                return Ok(format!("{{\"reader\": true, \"enrolled\": {n}, \"x\": {x}, \"y\": {y}, \"r\": {r}, \"w\": {w}, \"h\": {h}}}"));
+                let hbm = self.light.exists();
+                return Ok(format!("{{\"reader\": true, \"enrolled\": {n}, \"x\": {x}, \"y\": {y}, \"r\": {r}, \"w\": {w}, \"h\": {h}, \"hbm\": {hbm}}}"));
             }
             "verify" => {
                 if owner.is_none() || self.fingers(bridge)?.is_empty() {
@@ -379,7 +380,7 @@ impl Reader {
                 let n = screen.read(&mut b)?;
                 b[..n].as_chunks().0.iter().for_each(|e| touches.event(e));
             }
-            self.follow(touches.on(bridge.sensor), &mut lit, bridge)?;
+            self.follow(touches.on(bridge.sensor), &mut lit, asker, bridge)?;
             if ready[0] {
                 bridge.lines.fill()?;
             }
@@ -408,6 +409,7 @@ impl Reader {
         &self,
         finger: Option<(i32, i32)>,
         lit: &mut Option<Lit>,
+        asker: &mut Lines,
         bridge: &mut Bridge,
     ) -> Result<()> {
         let now = Instant::now();
@@ -416,6 +418,7 @@ impl Reader {
                 // Without its light the sensor sees nothing, and each blind look counts as a wrong finger
                 fs::write(&self.light, "1")
                     .map_err(|e| format!("the panel refused the light: {e}"))?;
+                let _ = asker.send("touch-down");
                 *lit = Some(Lit {
                     at: (x, y),
                     since: now,
@@ -428,6 +431,7 @@ impl Reader {
             (Some(_), Some(l)) if l.on && now - l.since > LIGHT_LONGEST => {
                 l.on = false;
                 self.dark();
+                let _ = asker.send("touch-up");
                 let (x, y) = l.at;
                 bridge.lines.send(&format!("up {x} {y}"))
             }
@@ -442,6 +446,7 @@ impl Reader {
                     return Ok(());
                 }
                 self.dark();
+                let _ = asker.send("touch-up");
                 bridge.lines.send(&format!("up {x} {y}"))
             }
             _ => Ok(()),
@@ -485,6 +490,6 @@ fn passwd(find: impl Fn(&str, u32) -> bool) -> Option<(String, u32)> {
 fn user_id(name: &str) -> Option<u32> {
     passwd(|n, _| n == name).map(|p| p.1)
 }
-fn user_name(uid: u32) -> Option<String> {
+pub(crate) fn user_name(uid: u32) -> Option<String> {
     passwd(|_, u| u == uid).map(|p| p.0)
 }

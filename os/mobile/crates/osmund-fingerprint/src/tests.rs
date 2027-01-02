@@ -398,7 +398,7 @@ fn the_reader_from_first_finger_to_forgetting() {
     }
     let mut d = Desk::new("482615");
     assert_eq!(all(d.ask("verify\n\n")), "error no finger is added\n");
-    assert_eq!(all(d.ask("list\n\n")), "{\"reader\": true, \"enrolled\": 0, \"x\": 720, \"y\": 2361, \"r\": 120, \"w\": 1440, \"h\": 3120}\n");
+    assert_eq!(all(d.ask("list\n\n")), "{\"reader\": true, \"enrolled\": 0, \"x\": 720, \"y\": 2361, \"r\": 120, \"w\": 1440, \"h\": 3120, \"hbm\": true}\n");
     assert_eq!(all(d.ask("enroll\n000000\n")), "error wrong PIN\n");
     assert_eq!(all(d.ask("enroll\n\n")), "error wrong PIN\n");
 
@@ -406,22 +406,53 @@ fn the_reader_from_first_finger_to_forgetting() {
     std::thread::sleep(Duration::from_millis(200));
     d.finger(720);
     d.finger(720);
-    assert_eq!(all(s), "enroll-stage-passed 1\nenroll-completed\n");
+    assert_eq!(
+        all(s),
+        "touch-down\nenroll-stage-passed 1\ntouch-up\ntouch-down\nenroll-completed\n"
+    );
     assert_eq!(
         fs::read_to_string(d.dir.0.join("owner")).unwrap(),
         format!("{me}\n")
     );
 
     for (x, result) in [
-        (720, "verify-match\n"),
-        (721, "verify-no-match\n"),
-        (720, "verify-match\n"),
+        (720, "touch-down\nverify-match\n"),
+        (721, "touch-down\nverify-no-match\n"),
+        (720, "touch-down\nverify-match\n"),
     ] {
         let s = d.ask("verify\n\n");
         std::thread::sleep(Duration::from_millis(200));
         d.finger(x);
         assert_eq!(all(s), result);
         assert_eq!(d.light(), "0");
+    }
+
+    // PAM authentication via pam_exec.so: fails closed for strangers, succeeds on owner match
+    let sock = d.dir.0.join("reader");
+    let owner_path = d.dir.0.join("owner");
+    assert_eq!(
+        crate::finger::pam(&sock, &owner_path, None).unwrap(),
+        std::process::ExitCode::FAILURE
+    );
+    assert_eq!(
+        crate::finger::pam(&sock, &owner_path, Some("nobody-else")).unwrap(),
+        std::process::ExitCode::FAILURE
+    );
+    if let Some(my_name) = crate::reader::user_name(me) {
+        let sock_c = sock.clone();
+        let owner_c = owner_path.clone();
+        let name_c = my_name.clone();
+        let h = std::thread::spawn(move || crate::finger::pam(&sock_c, &owner_c, Some(&name_c)));
+        std::thread::sleep(Duration::from_millis(200));
+        d.finger(720);
+        assert_eq!(h.join().unwrap().unwrap(), std::process::ExitCode::SUCCESS);
+
+        let sock_c = sock.clone();
+        let owner_c = owner_path.clone();
+        let h = std::thread::spawn(move || crate::finger::pam(&sock_c, &owner_c, Some(&my_name)));
+        std::thread::sleep(Duration::from_millis(200));
+        d.finger(721);
+        assert_eq!(h.join().unwrap().unwrap(), std::process::ExitCode::FAILURE);
     }
     // The lock screen went away while waiting: the next question still works
     drop(d.ask("verify\n\n"));
