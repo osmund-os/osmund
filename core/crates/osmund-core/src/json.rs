@@ -128,6 +128,13 @@ impl Json {
         }
     }
 
+    pub fn as_u32(&self) -> Option<u32> {
+        match self {
+            Self::Num(n) => n.parse().ok(),
+            _ => None,
+        }
+    }
+
     pub fn items(&self) -> &[Json] {
         match self {
             Self::Arr(items) => items,

@@ -15,7 +15,7 @@ use std::str::FromStr;
 use osmund_core::{
     enforce_app_policy, enforce_system_privacy_policy, is_safe_path_segment, push_json_string,
     AppPermission, AppPermissionEnforcer, AppPermissionPolicy, IdleRadioPolicy,
-    LocationPrivacyMode, ProfileKind, SystemPrivacyEnforcer, SystemPrivacyPolicy,
+    LocationPrivacyMode, OsKind, OsPaths, ProfileKind, SystemPrivacyEnforcer, SystemPrivacyPolicy,
 };
 
 pub const DEFAULT_PRIVACY_STATE_DIR: &str = "/var/lib/osmund";
@@ -48,7 +48,9 @@ impl MobilePrivacyEnforcer {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_PRIVACY_STATE_DIR));
+            .unwrap_or_else(|| {
+                OsPaths::resolve(OsKind::Linux, "/root", None, None, None).system_state_dir()
+            });
         Self::new(dir)
     }
 

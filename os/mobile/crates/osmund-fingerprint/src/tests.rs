@@ -578,3 +578,98 @@ fn log_lines() {
     assert_eq!(stack::log_line(&line(2, 6)), None);
     assert_eq!(stack::log_line(b"short"), None);
 }
+
+#[test]
+fn biometric_provider_fails_closed_and_maps_reader_responses() {
+    use crate::finger::MobileFingerprintProvider;
+    use osmund_core::biometrics::{
+        verify_biometric_user, BiometricCapability, BiometricKind, BiometricProvider,
+        BiometricVerifyOutcome,
+    };
+
+    let d = Dir::new();
+    let missing_sock = d.0.join("missing.sock");
+    let owner_file = d.0.join("owner");
+
+    // Missing socket & owner file must fail closed.
+    let unavail = MobileFingerprintProvider::new(&missing_sock, &owner_file);
+    assert_eq!(
+        unavail.capability().unwrap(),
+        BiometricCapability::unavailable(BiometricKind::Fingerprint)
+    );
+    assert!(unavail.enrolled_ids().unwrap().is_empty());
+    assert_eq!(
+        verify_biometric_user(&unavail, "root").unwrap(),
+        BiometricVerifyOutcome::Unavailable
+    );
+
+    // Spawn a mock reader socket replying to `list` and `verify`.
+    let sock_path = d.0.join("finger.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    fs::write(&owner_file, "0\n").unwrap(); // uid 0 -> "root"
+
+    let server = std::thread::spawn(move || {
+        let replies = [
+            "{\"reader\": true, \"enrolled\": 2, \"hbm\": true}\n",
+            "{\"reader\": true, \"enrolled\": 2, \"hbm\": true}\n",
+            "{\"reader\": true, \"enrolled\": 2, \"hbm\": true}\n",
+            "verify-match\n",
+            "verify-no-match\n",
+            "verify-blocked\n",
+            "verify-timeout\n",
+        ];
+        for reply in replies {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut cmd = String::new();
+            let mut pin = String::new();
+            let _ = reader.read_line(&mut cmd);
+            let _ = reader.read_line(&mut pin);
+            conn.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let provider = MobileFingerprintProvider::new(&sock_path, &owner_file);
+    let cap = provider.capability().unwrap();
+    assert_eq!(cap.kind, BiometricKind::Fingerprint);
+    assert!(cap.hardware_present);
+    assert_eq!(cap.enrolled_count, 2);
+    assert!(cap.hbm_illuminated);
+    assert!(cap.ready);
+    assert!(cap.is_usable());
+
+    assert_eq!(
+        provider.enrolled_ids().unwrap(),
+        vec!["finger-0".to_string(), "finger-1".to_string()]
+    );
+
+    // Static-dispatch verification via osmund-core helper.
+    assert_eq!(
+        verify_biometric_user(&provider, "root").unwrap(),
+        BiometricVerifyOutcome::Matched {
+            id: "owner-0".to_string()
+        }
+    );
+
+    // Direct provider verify outcome mappings.
+    assert_eq!(
+        provider.verify("root").unwrap(),
+        BiometricVerifyOutcome::NoMatch
+    );
+    assert_eq!(
+        provider.verify("root").unwrap(),
+        BiometricVerifyOutcome::LockedOut
+    );
+    assert_eq!(
+        provider.verify("root").unwrap(),
+        BiometricVerifyOutcome::Cancelled
+    );
+
+    // Wrong user fails closed before touching socket.
+    assert_eq!(
+        provider.verify("not-the-owner").unwrap(),
+        BiometricVerifyOutcome::Unavailable
+    );
+
+    server.join().unwrap();
+}

@@ -6,6 +6,7 @@
 //! compiled with `#![forbid(unsafe_code)]`.
 
 pub mod biometric;
+pub mod biometrics;
 pub mod cli;
 pub mod companion;
 pub mod glass;
@@ -28,6 +29,10 @@ use std::str::FromStr;
 pub use biometric::{
     verify_with_gate, BiometricAuthenticator, BiometricGate, BiometricKind, BiometricPolicy,
     BiometricState, BiometricVerifyResult, DEFAULT_MAX_BIOMETRIC_FAILS,
+};
+pub use biometrics::{
+    biometric_capability_json, verify_biometric_user, BiometricCapability, BiometricProvider,
+    BiometricVerifyOutcome,
 };
 pub use cli::{
     is_canonical_or_legacy_cli, parse_cli_invocation, CliCommand, CliInvocation, CANONICAL_CLI_NAME,

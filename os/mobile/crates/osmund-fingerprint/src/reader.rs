@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const SOCKET: &str = "/run/osmund-finger.sock";
 /// The touchscreen driver's name for the screen
 const TOUCHSCREEN: &str = "s6sy761";
 const PANEL: (i32, i32) = (1440, 3120);
@@ -197,10 +196,12 @@ impl Reader {
         let Some(screen) = screen else {
             return fail("there is no touchscreen");
         };
+        let paths =
+            osmund_core::OsPaths::resolve(osmund_core::OsKind::Linux, "/root", None, None, None);
         Ok(Reader {
-            socket: SOCKET.into(),
-            bridge: "/run/osmund-fingerprint/bridge/socket".into(),
-            owner_file: "/var/lib/osmund/fingerprint/owner".into(),
+            socket: paths.fingerprint_socket(),
+            bridge: paths.fingerprint_bridge_socket(),
+            owner_file: paths.fingerprint_owner_file(),
             touchscreen: Path::new("/dev/input").join(screen.file_name()),
             light: allow_light()?,
             pin_checker: "/usr/sbin/unix_chkpwd".into(),

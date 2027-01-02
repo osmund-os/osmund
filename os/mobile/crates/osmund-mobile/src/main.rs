@@ -1077,7 +1077,11 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
 fn cmd_daemon(args: &[String]) -> Result<(), String> {
     let mut device = DeviceProfile::pixel_6_pro();
     let mut track_override: Option<MobileTrack> = None;
-    let mut state_out = "/run/osmund/mobile-state.json".to_string();
+    let mut state_out =
+        osmund_core::OsPaths::resolve(osmund_core::OsKind::Linux, "/root", None, None, None)
+            .mobile_state_json()
+            .to_string_lossy()
+            .into_owned();
     let mut once = false;
     let mut interval_secs = 5u64;
 
