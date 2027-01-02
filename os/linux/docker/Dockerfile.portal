@@ -1,0 +1,49 @@
+ARG BASE_IMAGE=public.ecr.aws/docker/library/ubuntu:26.04
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+ARG PORTAL_VERSION=0.1.0
+
+RUN (for i in 1 2 3 4 5; do apt-get -o Acquire::Retries=3 update && break; sleep 30; done) && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    rustc \
+    cargo \
+    gcc \
+    libc6-dev \
+    dpkg-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src/xdg-desktop-portal-osmund
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+
+RUN cargo test --locked && cargo build --release --locked
+RUN /src/xdg-desktop-portal-osmund/target/release/xdg-desktop-portal-osmund --version
+
+RUN <<'SCRIPT'
+set -eux
+VER="${PORTAL_VERSION#v}"
+PKG_VER="${VER}-1osmund1~26.04"
+ARCH="$(dpkg --print-architecture)"
+mkdir -p /pkg/usr/local/bin /pkg/DEBIAN /out /tmp/shlibs/debian
+install -m 0755 /src/xdg-desktop-portal-osmund/target/release/xdg-desktop-portal-osmund /pkg/usr/local/bin/xdg-desktop-portal-osmund
+printf 'Source: xdg-desktop-portal-osmund\n\nPackage: xdg-desktop-portal-osmund\nArchitecture: any\n' > /tmp/shlibs/debian/control
+SHLIBS="$(cd /tmp/shlibs && dpkg-shlibdeps -O /pkg/usr/local/bin/xdg-desktop-portal-osmund | sed 's/^shlibs:Depends=//')"
+cat > /pkg/DEBIAN/control <<EOF
+Package: xdg-desktop-portal-osmund
+Version: ${PKG_VER}
+Section: x11
+Priority: optional
+Architecture: ${ARCH}
+Maintainer: OSmund Maintainers <security@osmund.uk>
+Homepage: https://osmund.uk
+Depends: ${SHLIBS}, xdg-desktop-portal, grim, slurp
+Description: Zero-unsafe Rust XDG Desktop Portal backend for OSmund (osmund-wm)
+ Implements org.freedesktop.impl.portal.Screenshot, ScreenCast (with
+ obuntu-share-picker), and GlobalShortcuts side by side with
+ xdg-desktop-portal-hyprland.
+EOF
+dpkg-deb --root-owner-group --build /pkg "/out/xdg-desktop-portal-osmund_${PKG_VER}_${ARCH}.deb"
+SCRIPT
+
+CMD ["sh", "-c", "rm -f /export/xdg-desktop-portal-osmund_*_$(dpkg --print-architecture).deb && cp -v /out/*.deb /export/"]

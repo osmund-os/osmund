@@ -426,6 +426,10 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-flea-setup",
         "usr/share/mime/packages/obuntu-appimage.xml",
         "usr/share/wayland-sessions/obuntu.desktop",
+        "usr/share/xdg-desktop-portal/portals/osmund.portal",
+        "usr/share/xdg-desktop-portal/osmund-portals.conf",
+        "usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.osmund.service",
+        "etc/systemd/user/xdg-desktop-portal-osmund.service",
     }
     desk_prefixes = (
         "usr/local/lib/obuntu/desktop/",

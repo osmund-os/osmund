@@ -112,7 +112,7 @@ if [[ "$compositor" != "Hyprland" ]]; then
     # desktop we fall back to knows nothing of this.
     own=()
     if [[ -n "${OSMUND_OWN_SESSION:-}" ]] && command -v osmund-shell >/dev/null 2>&1; then
-      own=(env "PATH=${OSMUND_OWN_BIN:-/usr/lib/osmund/own-session}:${PATH}" OSMUND_SHELL_ENGINE=osmund-shell)
+      own=(env "PATH=${OSMUND_OWN_BIN:-/usr/lib/osmund/own-session}:${PATH}" OSMUND_SHELL_ENGINE=osmund-shell XDG_CURRENT_DESKTOP=osmund:Hyprland)
     fi
     set +e
     "${own[@]}" "$compositor" "$@"
