@@ -79,6 +79,7 @@ fn explain(g: &Gio, error: Ptr) -> String {
 }
 
 /// Text as `GVariant`'s own notation writes it.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn quoted(s: &str) -> String {
     let mut out = String::from("'");
     for c in s.chars() {
@@ -91,6 +92,7 @@ fn quoted(s: &str) -> String {
     out + "'"
 }
 /// A path as bytes, which `GVariant` ends with a zero by itself.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn bytes(path: &str) -> String {
     let body: String = path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/._- ".contains(&b) { (b as char).to_string() } else { format!("\\{b:03o}") }).collect();
     format!("b'{body}'")
@@ -112,6 +114,7 @@ pub struct Request {
     pub others: bool,
 }
 impl Request {
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     fn arguments(&self, token: &str) -> String {
         let mut o = vec![format!("'handle_token': <{}>", quoted(token)), "'modal': <true>".into()];
         if !self.accept.is_empty() {
