@@ -14,8 +14,10 @@ type Ptr = *mut c_void;
 
 macro_rules! gio {
     ($($name:ident($($arg:ty),*) -> $ret:ty;)*) => {
+        #[cfg_attr(target_os = "windows", allow(dead_code))]
         #[allow(non_snake_case)]
         struct Gio { $($name: unsafe extern "C" fn($($arg),*) -> $ret,)* }
+        #[cfg_attr(target_os = "windows", allow(dead_code))]
         fn gio() -> Option<&'static Gio> {
             unsafe extern "C" {
                 fn dlopen(name: *const c_char, flags: i32) -> Ptr;
@@ -60,6 +62,7 @@ gio! {
     g_error_free(Ptr) -> ();
 }
 /// The message in a `GError`, which is let go.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn explain(g: &Gio, error: Ptr) -> String {
     if error.is_null() {
         return "no answer".into();
@@ -157,6 +160,7 @@ impl Asking {
 static TEST_BUS: Mutex<Option<CString>> = Mutex::new(None);
 /// A connection of our own to the session's bus. The one GLib shares may belong to a library
 /// that uses it in another way.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn connect(g: &Gio) -> Result<Ptr, String> {
     const SESSION: i32 = 2;
     // As a client of a message bus.
@@ -178,9 +182,72 @@ fn connect(g: &Gio) -> Result<Ptr, String> {
     let bus = unsafe { (g.g_dbus_connection_new_for_address_sync)(address.as_ptr(), CLIENT, std::ptr::null_mut(), std::ptr::null_mut(), &mut error) };
     if bus.is_null() { Err(explain(g, error)) } else { Ok(bus) }
 }
+/// Routes a panel request through OSmund's validated zero-`dyn` `FleaDialogBackend`
+/// (OSmund Flea picker on Linux when `OSMUND_FLEA_BIN` is set, or native Win32 `comdlg32.dll`
+/// on Windows) and returns RFC 8089 `file://` URIs.
+fn ask_via_flea_backend(request: &Request) -> Result<Vec<String>, String> {
+    use obuntu_platform::osmund_abi_core::{
+        request_validated_file_dialog, FileDialogMode, FileDialogRequest, FileFilter,
+    };
+    let mode = if request.save {
+        FileDialogMode::SaveFile
+    } else if request.directory {
+        FileDialogMode::SelectDirectory
+    } else if request.multiple {
+        FileDialogMode::OpenMultiple
+    } else {
+        FileDialogMode::OpenFile
+    };
+    let title = if request.title.trim().is_empty() {
+        if request.save { "Save".to_owned() } else { "Open".to_owned() }
+    } else {
+        request.title.clone()
+    };
+    let exts: Vec<String> = request
+        .patterns
+        .iter()
+        .map(|p| p.trim_start_matches("*.").trim_start_matches('.').to_owned())
+        .filter(|e| !e.is_empty())
+        .collect();
+    let filters = if exts.is_empty() {
+        Vec::new()
+    } else {
+        vec![FileFilter::new("Allowed Files", exts)]
+    };
+    let req = FileDialogRequest {
+        mode,
+        title,
+        initial_dir: (!request.folder.is_empty()).then(|| request.folder.clone()),
+        suggested_name: (request.save && !request.name.is_empty()).then(|| request.name.clone()),
+        filters,
+        allow_hidden: false,
+        sandbox_root: None,
+    };
+    let resp = request_validated_file_dialog(&obuntu_platform::platform().desktop, &req)?;
+    if resp.cancelled {
+        return Ok(Vec::new());
+    }
+    Ok(resp
+        .selected_paths
+        .iter()
+        .map(|p| obuntu_platform::path_to_file_uri(p))
+        .collect())
+}
+
 /// Asks the desktop, waiting for the answer: the chosen files' URLs, none when it was
 /// cancelled, or what went wrong.
+#[cfg(target_os = "windows")]
+fn ask(request: &Request, _asking: &Asking) -> Result<Vec<String>, String> {
+    ask_via_flea_backend(request)
+}
+
+/// Asks the desktop, waiting for the answer: the chosen files' URLs, none when it was
+/// cancelled, or what went wrong.
+#[cfg(not(target_os = "windows"))]
 fn ask(request: &Request, asking: &Asking) -> Result<Vec<String>, String> {
+    if std::env::var_os("OSMUND_FLEA_BIN").is_some() {
+        return ask_via_flea_backend(request);
+    }
     let g = gio().ok_or("GLib's libgio-2.0 is not installed")?;
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     const BUS: &CStr = c"org.freedesktop.portal.Desktop";
