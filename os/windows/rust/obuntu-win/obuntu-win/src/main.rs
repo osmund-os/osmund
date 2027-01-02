@@ -484,6 +484,121 @@ fn main() {
                 }
             }
         }
+        "privacy" => {
+            use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+            use osmund_core::{
+                enforce_app_policy, enforce_system_privacy_policy, AppPermission,
+                AppPermissionEnforcer, IdleRadioPolicy, LocationPrivacyMode,
+                SystemPrivacyEnforcer,
+            };
+            let adapter = WindowsOsAdapter::for_live_system();
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+            match sub {
+                "app" => {
+                    let action = args.get(2).map(|s| s.as_str()).unwrap_or("get");
+                    let app_id = args.get(3).map(|s| s.as_str()).unwrap_or("");
+                    if app_id.is_empty() {
+                        eprintln!("usage: osmund privacy app <get|set> <app_id> [perm] [allow|deny] [--json]");
+                        std::process::exit(1);
+                    }
+                    let mut policy = adapter.active_policy(app_id).unwrap_or_else(|e| {
+                        eprintln!("privacy app error: {e}");
+                        std::process::exit(1);
+                    });
+                    if action == "set" {
+                        let perm_s = args.get(4).map(|s| s.as_str()).unwrap_or("");
+                        let val_s = args.get(5).map(|s| s.as_str()).unwrap_or("");
+                        let perm: AppPermission = perm_s.parse().unwrap_or_else(|e| {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        });
+                        let allowed = matches!(
+                            val_s.trim().to_ascii_lowercase().as_str(),
+                            "allow" | "on" | "true" | "1" | "yes"
+                        );
+                        policy.set(perm, allowed);
+                        if let Err(e) = enforce_app_policy(&adapter, &policy) {
+                            eprintln!("privacy app set error: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                    if as_json {
+                        println!("{}", policy.to_json());
+                    } else {
+                        println!("App Privacy Policy ({}):", policy.app_id);
+                        println!("  network={} camera={} microphone={} sensors={} location={} clipboard={}",
+                            policy.network, policy.camera, policy.microphone,
+                            policy.sensors, policy.location, policy.clipboard);
+                    }
+                }
+                "system" => {
+                    let mut policy = adapter.active_system_policy().unwrap_or_else(|e| {
+                        eprintln!("privacy system error: {e}");
+                        std::process::exit(1);
+                    });
+                    if args.get(2).map(|s| s.as_str()) == Some("set") {
+                        let key = args.get(3).map(|s| s.as_str()).unwrap_or("");
+                        let val = args.get(4).map(|s| s.as_str()).unwrap_or("");
+                        let on = matches!(
+                            val.trim().to_ascii_lowercase().as_str(),
+                            "allow" | "on" | "true" | "1" | "yes"
+                        );
+                        match key {
+                            "camera" => policy.camera_allowed = on,
+                            "microphone" | "mic" => policy.microphone_allowed = on,
+                            "sensors" => policy.sensors_allowed = on,
+                            "mac-random" | "mac_randomisation" => policy.mac_randomisation = on,
+                            "location" => {
+                                policy.location_mode = val.parse::<LocationPrivacyMode>().unwrap_or_else(|e| {
+                                    eprintln!("{e}");
+                                    std::process::exit(1);
+                                });
+                            }
+                            "wifi-idle" => {
+                                let mins: u32 = val.parse().unwrap_or(5);
+                                policy.idle_radio = IdleRadioPolicy::from_minutes(mins, policy.idle_radio.bluetooth_idle_minutes());
+                            }
+                            "bt-idle" | "bluetooth-idle" => {
+                                let mins: u32 = val.parse().unwrap_or(5);
+                                policy.idle_radio = IdleRadioPolicy::from_minutes(policy.idle_radio.wifi_idle_minutes(), mins);
+                            }
+                            other => {
+                                eprintln!("unknown privacy system setting: {other}");
+                                std::process::exit(1);
+                            }
+                        }
+                        if let Err(e) = enforce_system_privacy_policy(&adapter, &policy) {
+                            eprintln!("privacy system set error: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                    if as_json {
+                        println!("{}", policy.to_json());
+                    } else {
+                        println!("OSmund Windows System Privacy Posture:");
+                        println!("  camera={} microphone={} sensors={} location={} wifi_idle={}m bt_idle={}m mac_random={}",
+                            policy.camera_allowed, policy.microphone_allowed, policy.sensors_allowed,
+                            policy.location_mode, policy.idle_radio.wifi_idle_minutes(),
+                            policy.idle_radio.bluetooth_idle_minutes(), policy.mac_randomisation);
+                    }
+                }
+                _ => {
+                    let policy = adapter.active_system_policy().unwrap_or_else(|e| {
+                        eprintln!("privacy status error: {e}");
+                        std::process::exit(1);
+                    });
+                    if as_json {
+                        println!("{}", policy.to_json());
+                    } else {
+                        println!("OSmund Windows System Privacy Posture:");
+                        println!("  camera={} microphone={} sensors={} location={} wifi_idle={}m bt_idle={}m mac_random={}",
+                            policy.camera_allowed, policy.microphone_allowed, policy.sensors_allowed,
+                            policy.location_mode, policy.idle_radio.wifi_idle_minutes(),
+                            policy.idle_radio.bluetooth_idle_minutes(), policy.mac_randomisation);
+                    }
+                }
+            }
+        }
         "pqc" => {
             use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
             use osmund_core::audit_pqc_posture;
@@ -1566,7 +1681,7 @@ fn main() {
                 println!("[linux] pick-file runs on Windows");
             }
         }
-        "harden" | "privacy" => {
+        "harden" => {
             #[cfg(windows)]
             {
                 if let Err(e) = win_ops::run_privacy_and_hardening(false, dry_run) {

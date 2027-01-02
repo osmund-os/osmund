@@ -772,6 +772,56 @@ impl DesktopEngineConfig {
     }
 }
 
+/// Deterministic supervisor crash-and-restart policy when Bloodlang `osmund-wm-win.exe` or
+/// `osmund-shell.exe` exits unexpectedly (Issue #208 retirement gate).
+///
+/// After `max_crashes_in_window` crashes within `window_secs`, the supervisor advances to the
+/// next fallback candidate (if any) and, once all OSmund candidates are exhausted, launches
+/// `explorer.exe` so the user is never stranded without a desktop shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupervisorCrashPolicy {
+    pub max_crashes_in_window: usize,
+    pub window_secs: u64,
+    pub terminal_fallback: String,
+}
+
+impl Default for SupervisorCrashPolicy {
+    fn default() -> Self {
+        Self {
+            max_crashes_in_window: 3,
+            window_secs: 60,
+            terminal_fallback: "explorer.exe".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashDecision {
+    RestartCurrent,
+    PromoteNextCandidate(usize),
+    FallbackToExplorer,
+}
+
+impl SupervisorCrashPolicy {
+    /// Evaluates what the supervisor should do given the crash timestamps (in seconds) within
+    /// the current sliding window, the active candidate index, and total candidate count.
+    pub fn decide(
+        &self,
+        recent_crash_count: usize,
+        current_idx: usize,
+        total_candidates: usize,
+    ) -> CrashDecision {
+        if recent_crash_count < self.max_crashes_in_window {
+            return CrashDecision::RestartCurrent;
+        }
+        if current_idx + 1 < total_candidates {
+            CrashDecision::PromoteNextCandidate(current_idx + 1)
+        } else {
+            CrashDecision::FallbackToExplorer
+        }
+    }
+}
+
 /// Seeds starter Obuntu Linux config files under `~/.config/obuntu/` & `~/.config/hypr/`
 /// if they don't already exist (never overwrites existing user customizations).
 pub fn ensure_default_obuntu_configs() {

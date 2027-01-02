@@ -14,11 +14,13 @@ use crate::obuntu_config::{
 use crate::theme::{default_state_root, load_active_theme, Theme, ThemeCatalog};
 use osmund_core::{
     builtin_layout, builtin_layouts, is_safe_path_segment, parse_ssh_config_ml_kem,
-    parse_tls_groups_ml_kem, validate_pqc_update_manifest, AuditFinding, AuditReport, BarPosition,
-    CePlusControl, ControlStatus, DockMode, HealthSnapshot, LayoutSpec, OsAdapter, OsKind,
+    parse_tls_groups_ml_kem, validate_pqc_update_manifest, AppPermissionEnforcer,
+    AppPermissionPolicy, AuditFinding, AuditReport, BarPosition, CePlusControl, ControlStatus,
+    DockMode, HealthSnapshot, IdleRadioPolicy, LayoutSpec, LocationPrivacyMode, OsAdapter, OsKind,
     PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm, PqcSigAlgorithm, SecurityAuditor,
-    ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget, TitlebarButtons,
-    WindowLayoutMode, BUILTIN_LAYOUT_IDS, CE_PLUS_STANDARD, DEFAULT_LAYOUT_ID, OSMUND_ADMIRALTY,
+    ShellLayoutAdapter, SystemPrivacyEnforcer, SystemPrivacyPolicy, SystemSnapshot, ThemePalette,
+    ThemeTarget, TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, CE_PLUS_STANDARD,
+    DEFAULT_LAYOUT_ID, OSMUND_ADMIRALTY,
 };
 use osmund_doctor_core::probes::WindowsEventLogProbe;
 use osmund_doctor_core::redact::Redactor;
@@ -745,6 +747,109 @@ impl WindowsOsAdapter {
             }
         }
         osmund_core::audit_pqc_posture(self)
+    }
+
+    fn privacy_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.state_dir.join("privacy")];
+        if let Some(xdg) = &self.xdg_config_root {
+            dirs.push(xdg.join("osmund").join("privacy"));
+        }
+        dirs
+    }
+}
+
+impl AppPermissionEnforcer for WindowsOsAdapter {
+    fn apply_app_policy(&self, policy: &AppPermissionPolicy) -> Result<(), String> {
+        if !is_safe_path_segment(&policy.app_id) {
+            return Err(format!("invalid app_id: {}", policy.app_id));
+        }
+        let json = policy.to_json();
+        for dir in self.privacy_dirs() {
+            write_file_atomic_windows_safe(
+                &dir.join("apps").join(format!("{}.json", policy.app_id)),
+                json.as_bytes(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn active_policy(&self, app_id: &str) -> Result<AppPermissionPolicy, String> {
+        let mut policy = AppPermissionPolicy::deny_all(app_id)?;
+        for dir in self.privacy_dirs() {
+            let p = dir.join("apps").join(format!("{app_id}.json"));
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    policy.network = v["network"].as_bool().unwrap_or(false);
+                    policy.camera = v["camera"].as_bool().unwrap_or(false);
+                    policy.microphone = v["microphone"].as_bool().unwrap_or(false);
+                    policy.sensors = v["sensors"].as_bool().unwrap_or(false);
+                    policy.location = v["location"].as_bool().unwrap_or(false);
+                    policy.clipboard = v["clipboard"].as_bool().unwrap_or(false);
+                    return Ok(policy);
+                }
+            }
+        }
+        Ok(policy)
+    }
+}
+
+impl SystemPrivacyEnforcer for WindowsOsAdapter {
+    fn apply_system_policy(&self, policy: &SystemPrivacyPolicy) -> Result<(), String> {
+        let json = policy.to_json();
+        for dir in self.privacy_dirs() {
+            write_file_atomic_windows_safe(&dir.join("system.json"), json.as_bytes())?;
+        }
+        // Best-effort non-elevated Windows HKCU CapabilityAccessManager consent sync
+        #[cfg(windows)]
+        {
+            let set_consent = |cap: &str, allowed: bool| {
+                let key = format!(
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{cap}"
+                );
+                let val = if allowed { "Allow" } else { "Deny" };
+                let _ = std::process::Command::new("reg.exe")
+                    .args(["add", &key, "/v", "Value", "/t", "REG_SZ", "/d", val, "/f"])
+                    .output();
+            };
+            set_consent("webcam", policy.camera_allowed);
+            set_consent("microphone", policy.microphone_allowed);
+            set_consent("location", policy.location_mode.allows_any_location());
+        }
+        Ok(())
+    }
+
+    fn active_system_policy(&self) -> Result<SystemPrivacyPolicy, String> {
+        let mut policy = SystemPrivacyPolicy::privacy_default();
+        for dir in self.privacy_dirs() {
+            let p = dir.join("system.json");
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    policy.camera_allowed = v["camera_allowed"].as_bool().unwrap_or(policy.camera_allowed);
+                    policy.microphone_allowed = v["microphone_allowed"].as_bool().unwrap_or(policy.microphone_allowed);
+                    policy.sensors_allowed = v["sensors_allowed"].as_bool().unwrap_or(policy.sensors_allowed);
+                    if let Some(lm) = v["location_mode"].as_str() {
+                        if let Ok(parsed) = lm.parse::<LocationPrivacyMode>() {
+                            policy.location_mode = parsed;
+                        }
+                    }
+                    let wifi_s = v["idle_radio"]["wifi_idle_timeout_secs"]
+                        .as_u64()
+                        .unwrap_or(u64::from(policy.idle_radio.wifi_idle_timeout_secs))
+                        as u32;
+                    let bt_s = v["idle_radio"]["bluetooth_idle_timeout_secs"]
+                        .as_u64()
+                        .unwrap_or(u64::from(policy.idle_radio.bluetooth_idle_timeout_secs))
+                        as u32;
+                    policy.idle_radio = IdleRadioPolicy {
+                        wifi_idle_timeout_secs: wifi_s,
+                        bluetooth_idle_timeout_secs: bt_s,
+                    };
+                    policy.mac_randomisation = v["mac_randomisation"].as_bool().unwrap_or(policy.mac_randomisation);
+                    return Ok(policy);
+                }
+            }
+        }
+        Ok(policy)
     }
 }
 
@@ -1675,6 +1780,48 @@ mod tests {
             assert_eq!(v["layout_id"], layout_id);
             assert_eq!(v["flea_layout"], expected_flea);
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn windows_privacy_enforcer_fails_closed_and_roundtrips_app_and_system_policies() {
+        let tmp = std::env::temp_dir().join(format!("osmund-win-privacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state_dir = tmp.join("state");
+        let xdg_dir = tmp.join("xdg");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&xdg_dir).unwrap();
+
+        let adapter = WindowsOsAdapter::new("win-privacy", &state_dir)
+            .with_xdg_config_root(&xdg_dir);
+
+        // 1. Unknown app fails closed (all 6 capabilities denied)
+        let def_app = adapter.active_policy("org.example.browser").unwrap();
+        assert!(!def_app.network && !def_app.camera && !def_app.microphone && !def_app.location);
+
+        // 2. Grant only network & clipboard; camera/mic/sensors/location stay kill-switched
+        let mut updated = def_app.clone();
+        updated.set(osmund_core::AppPermission::Network, true);
+        updated.set(osmund_core::AppPermission::Clipboard, true);
+        osmund_core::enforce_app_policy(&adapter, &updated).unwrap();
+        let reloaded = adapter.active_policy("org.example.browser").unwrap();
+        assert_eq!(reloaded, updated);
+
+        // 3. System policy defaults to privacy-first (location blocked, 5 min idle radios, MAC random)
+        let sys_def = adapter.active_system_policy().unwrap();
+        assert_eq!(sys_def.location_mode, LocationPrivacyMode::Block);
+        assert_eq!(sys_def.idle_radio.wifi_idle_minutes(), 5);
+        assert!(sys_def.mac_randomisation);
+
+        // 4. Toggle system camera & location kill-switches and verify persistence
+        let mut sys_next = sys_def;
+        sys_next.camera_allowed = false;
+        sys_next.microphone_allowed = false;
+        sys_next.location_mode = LocationPrivacyMode::Coarse;
+        sys_next.idle_radio = IdleRadioPolicy::from_minutes(15, 5);
+        osmund_core::enforce_system_privacy_policy(&adapter, &sys_next).unwrap();
+        assert_eq!(adapter.active_system_policy().unwrap(), sys_next);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
