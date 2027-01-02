@@ -57,3 +57,21 @@ jobs:
           set -euo pipefail
           cargo run --bin osmund-apk-aot -- probe
           cargo run --bin osmund-apk-aot -- self-test
+
+  apk-aot-arm64-musl:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Cross-compile static ARM64 musl osmund-apk-aot for Mobile (Pixel 6 Pro)
+        working-directory: runtimes/apk-aot
+        run: |
+          set -euo pipefail
+          cargo build --release --target aarch64-unknown-linux-musl --bin osmund-apk-aot
+          file target/aarch64-unknown-linux-musl/release/osmund-apk-aot
+          ls -lh target/aarch64-unknown-linux-musl/release/osmund-apk-aot
