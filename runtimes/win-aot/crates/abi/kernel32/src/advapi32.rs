@@ -1,6 +1,6 @@
 //! Native `extern "win64"` `advapi32.dll` (Registry APIs, `GetUserName`, `CryptGenRandom`, `RtlGenRandom`).
 
-use obuntu_win_platform::linux_security::OpenSsl3;
+use obuntu_win_platform::host_security::OpenSsl3;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::registry::RegValue;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_cstr, write_utf16z};

@@ -3,6 +3,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+#[cfg(target_os = "linux")]
 use obuntu_win_platform::linux_media::{probe_media, HardwareDecodeSession, VideoCodec};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use std::ffi::c_void;
@@ -79,6 +80,7 @@ static MF_BUF_VTBL: MfBufferVtbl = MfBufferVtbl {
 };
 
 pub extern "win64" fn MFStartup(_version: u32, _flags: u32) -> i32 {
+    #[cfg(target_os = "linux")]
     let _probe = probe_media();
     MF_STARTED.store(true, Ordering::Release);
     S_OK
@@ -103,9 +105,16 @@ pub extern "win64" fn MFCreateMemoryBuffer(max_len: u32, out: *mut *mut c_void) 
 
 pub extern "win64" fn MFCreateSample(out: *mut *mut c_void) -> i32 {
     if out.is_null() { return E_INVALIDARG; }
-    let sess = Box::new(HardwareDecodeSession::open(VideoCodec::H264, 1920, 1080));
-    unsafe { *out = Box::into_raw(sess) as *mut c_void };
-    S_OK
+    #[cfg(target_os = "linux")]
+    {
+        let sess = Box::new(HardwareDecodeSession::open(VideoCodec::H264, 1920, 1080));
+        unsafe { *out = Box::into_raw(sess) as *mut c_void };
+        return S_OK;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        MFCreateMemoryBuffer(4096, out)
+    }
 }
 
 pub extern "win64" fn MFCreateMediaType(out: *mut *mut c_void) -> i32 {

@@ -15,7 +15,6 @@ pub mod linux_exec;
 pub mod linux_media;
 #[cfg(target_os = "linux")]
 pub mod linux_security;
-#[cfg(target_os = "linux")]
 pub mod linux_vulkan;
 #[cfg(target_os = "linux")]
 pub mod linux_wayland;
@@ -24,13 +23,35 @@ pub mod win_host;
 
 pub use osmund_abi_core;
 
+#[cfg(target_os = "linux")]
+pub use linux_audio as host_audio;
+#[cfg(target_os = "windows")]
+pub use win_host::win_audio as host_audio;
+
+#[cfg(target_os = "linux")]
+pub use linux_security as host_security;
+#[cfg(target_os = "windows")]
+pub use win_host::win_security as host_security;
+
+#[cfg(target_os = "linux")]
+pub use linux_wayland as host_window;
+#[cfg(target_os = "windows")]
+pub use win_host::win_window as host_window;
+
+pub use linux_vulkan as host_vulkan;
+
 #[cfg(target_os = "windows")]
 pub use win_host::DynLib;
 
 #[cfg(target_os = "linux")]
 pub type HostPlatform = linux_exec::LinuxPlatform;
+#[cfg(target_os = "linux")]
+pub const HOST_PLATFORM: HostPlatform = linux_exec::LinuxPlatform;
+
 #[cfg(target_os = "windows")]
 pub type HostPlatform = win_host::WindowsHostPlatform;
+#[cfg(target_os = "windows")]
+pub const HOST_PLATFORM: HostPlatform = win_host::WindowsHostPlatform;
 
 #[cfg(unix)]
 use std::ffi::{c_char, c_void, CString};

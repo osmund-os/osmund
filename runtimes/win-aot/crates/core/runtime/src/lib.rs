@@ -2,6 +2,32 @@
 //! `sigaction`), Virtual Filesystem (`C:\`, `Z:\`), Windows Registry (`HKLM`/`HKCU`),
 //! Kernel Handle Table, API-Set Symbol Registry, and Contiguous VA W^X PE Loader.
 
+/// Declares a function with the native Windows calling convention for the target architecture:
+/// `extern "win64"` on `x86_64`, and `extern "C"` (Windows ARM64 AAPCS64) on `aarch64`.
+#[macro_export]
+macro_rules! win_abi_fn {
+    ($(#[$meta:meta])* $vis:vis fn $name:ident ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
+        #[cfg(target_arch = "x86_64")]
+        $(#[$meta])*
+        $vis extern "win64" fn $name ($($arg : $ty),*) $(-> $ret)? $body
+
+        #[cfg(not(target_arch = "x86_64"))]
+        $(#[$meta])*
+        $vis extern "C" fn $name ($($arg : $ty),*) $(-> $ret)? $body
+    };
+}
+
+/// Declares a Windows-ABI function pointer type alias (`extern "win64"` on `x86_64`, `extern "C"` on `aarch64`).
+#[macro_export]
+macro_rules! win_fn_alias {
+    ($vis:vis type $name:ident = fn($($ty:ty),* $(,)?) $(-> $ret:ty)?;) => {
+        #[cfg(target_arch = "x86_64")]
+        $vis type $name = extern "win64" fn($($ty),*) $(-> $ret)?;
+        #[cfg(not(target_arch = "x86_64"))]
+        $vis type $name = extern "C" fn($($ty),*) $(-> $ret)?;
+    };
+}
+
 pub mod apiset;
 pub mod cxx_eh;
 pub mod handles;

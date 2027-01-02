@@ -9,7 +9,7 @@ pub mod osmund_theme;
 pub mod winrt;
 
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap};
-use obuntu_win_platform::linux_wayland::{rasterize_text, NativeWaylandWindow, NativeWindowEvent};
+use obuntu_win_platform::host_window::{rasterize_text, NativeWaylandWindow, NativeWindowEvent};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_utf16z};
 use obuntu_win_runtime::WinRuntime;
@@ -3261,6 +3261,7 @@ pub extern "win64" fn WindowFromPoint(pt_packed: u64) -> usize {
     hit_test_descendant(&g, root, x, y).0
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct PollFd {
     fd: std::ffi::c_int,
@@ -3268,8 +3269,10 @@ struct PollFd {
     revents: i16,
 }
 
+#[cfg(unix)]
 const POLLIN: i16 = 0x0001;
 
+#[cfg(unix)]
 extern "C" {
     fn eventfd(initval: u32, flags: std::ffi::c_int) -> std::ffi::c_int;
     fn poll(fds: *mut PollFd, nfds: u64, timeout: std::ffi::c_int) -> std::ffi::c_int;
@@ -3277,8 +3280,10 @@ extern "C" {
     fn read(fd: std::ffi::c_int, buf: *mut c_void, count: usize) -> isize;
 }
 
+#[cfg(unix)]
 static GUI_WAKEUP_FD: OnceLock<std::ffi::c_int> = OnceLock::new();
 
+#[cfg(unix)]
 fn gui_wakeup_fd() -> std::ffi::c_int {
     *GUI_WAKEUP_FD.get_or_init(|| unsafe {
         // EFD_NONBLOCK (0x800) | EFD_CLOEXEC (0x80000)
@@ -3287,13 +3292,17 @@ fn gui_wakeup_fd() -> std::ffi::c_int {
 }
 
 fn signal_gui_wakeup() {
-    let fd = gui_wakeup_fd();
-    if fd >= 0 {
-        let one: u64 = 1;
-        unsafe { let _ = write(fd, (&one as *const u64) as *const c_void, 8); }
+    #[cfg(unix)]
+    {
+        let fd = gui_wakeup_fd();
+        if fd >= 0 {
+            let one: u64 = 1;
+            unsafe { let _ = write(fd, (&one as *const u64) as *const c_void, 8); }
+        }
     }
 }
 
+#[cfg(unix)]
 fn drain_gui_wakeup() {
     let fd = gui_wakeup_fd();
     if fd >= 0 {
@@ -3429,23 +3438,28 @@ pub extern "win64" fn PeekMessageW(msg: *mut Msg, _hwnd: usize, _min: u32, _max:
 /// Zero-idle-CPU event-driven Win32 message loop backed directly by Linux `poll(2)` on
 /// Wayland compositor sockets + an `eventfd` wakeup descriptor (0.0% idle CPU, sub-ms input wakeup).
 pub extern "win64" fn GetMessageW(msg: *mut Msg, hwnd: usize, min: u32, max: u32) -> i32 {
+    #[cfg(unix)]
     let mut pfds: Vec<PollFd> = Vec::with_capacity(8);
     loop {
         if PeekMessageW(msg, hwnd, min, max, 1) != 0 {
             let m = unsafe { *msg };
             return if m.message == WM_QUIT { 0 } else { 1 };
         }
-        pfds.clear();
-        let wfd = gui_wakeup_fd();
-        if wfd >= 0 {
-            pfds.push(PollFd { fd: wfd, events: POLLIN, revents: 0 });
-        }
         let mut timeout_ms: i32 = 500;
+        #[cfg(unix)]
         {
+            pfds.clear();
+            let wfd = gui_wakeup_fd();
+            if wfd >= 0 {
+                pfds.push(PollFd { fd: wfd, events: POLLIN, revents: 0 });
+            }
             let g = gui().lock().unwrap();
             for win in g.windows.values() {
                 if let Some(ref wl) = win.wayland {
-                    pfds.push(PollFd { fd: wl.raw_fd(), events: POLLIN, revents: 0 });
+                    let fd = wl.raw_fd();
+                    if fd >= 0 {
+                        pfds.push(PollFd { fd, events: POLLIN, revents: 0 });
+                    }
                 }
             }
             let now = std::time::Instant::now();
@@ -3454,12 +3468,28 @@ pub extern "win64" fn GetMessageW(msg: *mut Msg, hwnd: usize, min: u32, max: u32
                 timeout_ms = timeout_ms.min(rem.max(1));
             }
         }
+        #[cfg(not(unix))]
+        {
+            let g = gui().lock().unwrap();
+            let now = std::time::Instant::now();
+            for rec in g.timers.values() {
+                let rem = rec.next_fire.saturating_duration_since(now).as_millis() as i32;
+                timeout_ms = timeout_ms.min(rem.max(1));
+            }
+        }
         obuntu_win_runtime::peb_teb::set_kusd_idle(true);
-        if pfds.is_empty() {
-            std::thread::sleep(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
-        } else {
-            unsafe { poll(pfds.as_mut_ptr(), pfds.len() as u64, timeout_ms) };
-            drain_gui_wakeup();
+        #[cfg(unix)]
+        {
+            if pfds.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
+            } else {
+                unsafe { poll(pfds.as_mut_ptr(), pfds.len() as u64, timeout_ms) };
+                drain_gui_wakeup();
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::thread::sleep(std::time::Duration::from_millis(timeout_ms.min(16) as u64));
         }
         obuntu_win_runtime::peb_teb::set_kusd_idle(false);
     }
@@ -4198,7 +4228,7 @@ pub extern "win64" fn ReleaseDC(_hwnd: usize, hdc: usize) -> i32 {
 }
 
 pub(crate) fn system_metrics_for_dpi(idx: i32, dpi: u32) -> i32 {
-    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let m = obuntu_win_platform::host_window::host_display_metrics();
     let d = if dpi == 0 { m.dpi } else { dpi };
     let sc = |v: i32| osmund_theme::spx_dpi(v, d);
     match idx {
@@ -4231,10 +4261,10 @@ pub extern "win64" fn GetSystemMetrics(idx: i32) -> i32 {
 }
 
 pub extern "win64" fn GetDpiForWindow(_hwnd: usize) -> u32 {
-    obuntu_win_platform::linux_wayland::host_display_metrics().dpi
+    obuntu_win_platform::host_window::host_display_metrics().dpi
 }
 pub extern "win64" fn GetDpiForSystem() -> u32 {
-    obuntu_win_platform::linux_wayland::host_display_metrics().dpi
+    obuntu_win_platform::host_window::host_display_metrics().dpi
 }
 pub extern "win64" fn SetProcessDpiAwarenessContext(_ctx: usize) -> i32 { 1 }
 pub extern "win64" fn LoadCursorW(_inst: usize, _name: usize) -> usize { 1 }
@@ -4704,7 +4734,7 @@ fn draw_line_rgba(buf: &mut [u8], w: u32, h: u32, mut x0: i32, mut y0: i32, x1: 
 }
 
 pub extern "win64" fn GetDeviceCaps(_hdc: usize, index: i32) -> i32 {
-    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let m = obuntu_win_platform::host_window::host_display_metrics();
     match index {
         8 => m.physical_w as i32,   // HORZRES
         10 => m.physical_h as i32,  // VERTRES

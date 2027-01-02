@@ -5,7 +5,7 @@
 //! `OSMUND_LIQUID_GLASS_LIGHT_PALETTE`) so native Windows apps rendered via `osmund-win-aot`
 //! visually blend seamlessly with the OSmund desktop shell.
 
-use obuntu_win_platform::linux_wayland::{host_display_metrics, rasterize_text, scale_px, scale_px_for_dpi};
+use obuntu_win_platform::host_window::{host_display_metrics, rasterize_text, scale_px, scale_px_for_dpi};
 use std::sync::OnceLock;
 
 /// Active host display DPI (e.g. 96 at 1.0x, 120 at 1.25x, 144 at 1.5x, 192 at 2.0x).

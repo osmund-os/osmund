@@ -593,7 +593,7 @@ pub extern "win64" fn SetWindowPlacement(hwnd: usize, wp: *const u8) -> i32 {
         let r = (wp.add(28) as *const Rect).read_unaligned();
         (sc, r)
     };
-    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let m = obuntu_win_platform::host_window::host_display_metrics();
     if show_cmd == 3 {
         // SW_SHOWMAXIMIZED -> fit cleanly inside host work area
         let w = (m.work_right - m.work_left).max(640);
@@ -615,7 +615,7 @@ pub extern "win64" fn SetWindowPlacement(hwnd: usize, wp: *const u8) -> i32 {
 }
 pub extern "win64" fn SystemParametersInfoW(action: u32, _p1: u32, p2: *mut u8, _winini: u32) -> i32 {
     if !p2.is_null() && action == 0x0030 {
-        let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+        let m = obuntu_win_platform::host_window::host_display_metrics();
         unsafe {
             *(p2 as *mut Rect) = Rect {
                 left: m.work_left,
@@ -649,13 +649,13 @@ pub extern "win64" fn SetCoalescableTimer(hwnd: usize, id: usize, ms: u32, proc:
     SetTimer(hwnd, id, ms, proc)
 }
 pub extern "win64" fn GetDpiForMonitor(_hmon: usize, _dpi_type: i32, dpi_x: *mut u32, dpi_y: *mut u32) -> i32 {
-    let dpi = obuntu_win_platform::linux_wayland::host_display_metrics().dpi;
+    let dpi = obuntu_win_platform::host_window::host_display_metrics().dpi;
     if !dpi_x.is_null() { unsafe { *dpi_x = dpi }; }
     if !dpi_y.is_null() { unsafe { *dpi_y = dpi }; }
     0 // S_OK
 }
 pub extern "win64" fn GetScaleFactorForMonitor(_hmon: usize, scale: *mut i32) -> i32 {
-    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let m = obuntu_win_platform::host_window::host_display_metrics();
     if !scale.is_null() {
         unsafe { *scale = ((m.scale_milli + 5) / 10) as i32 }; // e.g. 125 for 1.25x
     }
@@ -1271,7 +1271,7 @@ pub extern "win64" fn MonitorFromWindow(_hwnd: usize, _flags: u32) -> usize { 0x
 pub extern "win64" fn MonitorFromRect(_rc: *const Rect, _flags: u32) -> usize { 0x4D00_0001 }
 pub extern "win64" fn GetMonitorInfoW(_hmon: usize, mi: *mut u8) -> i32 {
     if mi.is_null() { return 0; }
-    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let m = obuntu_win_platform::host_window::host_display_metrics();
     unsafe {
         let cb = (mi as *const u32).read_unaligned();
         if cb >= 40 {
@@ -1291,7 +1291,7 @@ pub extern "win64" fn EnumDisplayMonitors(
     data: isize,
 ) -> i32 {
     if cb != 0 {
-        let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+        let m = obuntu_win_platform::host_window::host_display_metrics();
         let mut r = Rect { left: 0, top: 0, right: m.physical_w as i32, bottom: m.physical_h as i32 };
         let f: extern "win64" fn(usize, usize, *mut Rect, isize) -> i32 = unsafe { std::mem::transmute(cb) };
         let _ = f(0x4D00_0001, 0, &mut r, data);

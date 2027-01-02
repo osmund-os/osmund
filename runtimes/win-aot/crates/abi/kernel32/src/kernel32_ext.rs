@@ -4,16 +4,75 @@
 
 use crate::kernel32_impl::{FileTime, SystemTime};
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap};
-use obuntu_win_platform::linux_security::OpenSsl3;
-use obuntu_win_platform::OsPlatform;
+use obuntu_win_platform::host_security::OpenSsl3;
+use obuntu_win_platform::{OsPlatform, HOST_PLATFORM};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::handles::{KernelObject, WAIT_OBJECT_0};
 use obuntu_win_runtime::peb_teb;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_cstr, write_utf16z};
 use obuntu_win_runtime::WinRuntime;
 use std::ffi::c_void;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[inline]
+fn meta_ctime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.ctime() }
+    #[cfg(not(unix))]
+    {
+        m.created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_atime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.atime() }
+    #[cfg(not(unix))]
+    {
+        m.accessed()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_mtime_secs(m: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    { m.mtime() }
+    #[cfg(not(unix))]
+    {
+        m.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+#[inline]
+fn meta_nlink(m: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    { m.nlink() as u32 }
+    #[cfg(not(unix))]
+    { let _ = m; 1 }
+}
+
+#[inline]
+fn meta_ino(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    { m.ino() }
+    #[cfg(not(unix))]
+    { let _ = m; 1 }
+}
 
 #[repr(C)]
 pub struct ConsoleScreenBufferInfo {
@@ -329,21 +388,21 @@ pub extern "win64" fn WaitOnAddress(
                 Some(((dl - now).as_millis() as u32).max(1))
             }
         };
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wait(aligned, cur_word, slice_ms);
+        HOST_PLATFORM.futex_wait(aligned, cur_word, slice_ms);
     }
 }
 
 pub extern "win64" fn WakeByAddressSingle(addr: *const u8) {
     if !addr.is_null() {
         let aligned = ((addr as usize) & !3) as *const u32;
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wake(aligned, 1);
+        HOST_PLATFORM.futex_wake(aligned, 1);
     }
 }
 
 pub extern "win64" fn WakeByAddressAll(addr: *const u8) {
     if !addr.is_null() {
         let aligned = ((addr as usize) & !3) as *const u32;
-        obuntu_win_platform::linux_exec::LinuxPlatform.futex_wake(aligned, u32::MAX);
+        HOST_PLATFORM.futex_wake(aligned, u32::MAX);
     }
 }
 
@@ -573,15 +632,15 @@ pub extern "win64" fn GetFileInformationByHandle(h: usize, out: *mut ByHandleFil
     unsafe {
         *out = ByHandleFileInformation {
             dw_file_attributes: attrs,
-            ft_creation_time: unix_secs_to_filetime(m.ctime()),
-            ft_last_access_time: unix_secs_to_filetime(m.atime()),
-            ft_last_write_time: unix_secs_to_filetime(m.mtime()),
+            ft_creation_time: unix_secs_to_filetime(meta_ctime_secs(&m)),
+            ft_last_access_time: unix_secs_to_filetime(meta_atime_secs(&m)),
+            ft_last_write_time: unix_secs_to_filetime(meta_mtime_secs(&m)),
             dw_volume_serial_number: 0x0B00_7001,
             n_file_size_high: (sz >> 32) as u32,
             n_file_size_low: (sz & 0xFFFF_FFFF) as u32,
-            n_number_of_links: m.nlink() as u32,
-            n_file_index_high: (m.ino() >> 32) as u32,
-            n_file_index_low: (m.ino() & 0xFFFF_FFFF) as u32,
+            n_number_of_links: meta_nlink(&m),
+            n_file_index_high: (meta_ino(&m) >> 32) as u32,
+            n_file_index_low: (meta_ino(&m) & 0xFFFF_FFFF) as u32,
         };
     }
     1
@@ -612,7 +671,7 @@ pub extern "win64" fn GetFileInformationByHandleEx(
                 std::ptr::write_bytes(buf, 0, 24);
                 (buf as *mut i64).write_unaligned(sz);
                 (buf.add(8) as *mut i64).write_unaligned(sz);
-                (buf.add(16) as *mut u32).write_unaligned(m.nlink() as u32);
+                (buf.add(16) as *mut u32).write_unaligned(meta_nlink(&m));
                 *buf.add(21) = if m.is_dir() { 1 } else { 0 };
             }
             1
@@ -700,9 +759,9 @@ pub extern "win64" fn GetFileAttributesExW(path: *const u16, _level: u32, out: *
     unsafe {
         *out = Win32FileAttributeData {
             dw_file_attributes: if m.is_dir() { 0x10 } else { 0x80 },
-            ft_creation_time: unix_secs_to_filetime(m.ctime()),
-            ft_last_access_time: unix_secs_to_filetime(m.atime()),
-            ft_last_write_time: unix_secs_to_filetime(m.mtime()),
+            ft_creation_time: unix_secs_to_filetime(meta_ctime_secs(&m)),
+            ft_last_access_time: unix_secs_to_filetime(meta_atime_secs(&m)),
+            ft_last_write_time: unix_secs_to_filetime(meta_mtime_secs(&m)),
             n_file_size_high: (sz >> 32) as u32,
             n_file_size_low: (sz & 0xFFFF_FFFF) as u32,
         };
