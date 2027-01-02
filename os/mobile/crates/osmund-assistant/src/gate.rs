@@ -48,11 +48,15 @@ pub struct Card {
     pub yes: String,
     /// It can't be undone
     pub grave: bool,
+    /// What the page holds already and would go along: a line each, and all in one for a low screen. Words in
+    /// other people's boxes may be in it, so it is shown and never logged
+    pub there: Vec<String>,
+    pub there_short: String,
 }
 
 impl Card {
     pub fn picture(&self) -> Value {
-        json!({"title": self.title, "lines": self.lines, "yes": self.yes, "grave": self.grave})
+        json!({"title": self.title, "lines": self.lines, "yes": self.yes, "grave": self.grave, "there": self.there, "there_short": self.there_short})
     }
 }
 
@@ -212,6 +216,8 @@ fn ask(title: String, lines: Vec<String>, yes: &str, grave: bool) -> Verdict {
         lines,
         yes: yes.into(),
         grave,
+        there: Vec::new(),
+        there_short: String::new(),
     })
 }
 
