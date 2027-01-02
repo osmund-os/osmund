@@ -341,6 +341,92 @@ pub extern "win64" fn CryptDestroyHash(h: usize) -> i32 {
     1
 }
 
+/// Real `advapi32.dll!GetTokenInformation` supporting `TokenUser` (1), `TokenGroups` (2),
+/// `TokenElevationType` (18), `TokenElevation` (20), and `TokenIntegrityLevel` (25).
+pub extern "win64" fn GetTokenInformation(
+    _token: usize,
+    info_class: u32,
+    info: *mut u8,
+    info_len: u32,
+    ret_len: *mut u32,
+) -> i32 {
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    // Standard S-1-5-21-1000-1000-1000-1000 SID (28 bytes)
+    let sid_bytes: [u8; 28] = [
+        1, 5, 0, 0, 0, 0, 0, 5, // revision=1, subauth=5, authority=NT (5)
+        21, 0, 0, 0, // SECURITY_NT_NON_UNIQUE (21)
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+        0xE8, 0x03, 0, 0, // 1000
+    ];
+    match info_class {
+        1 | 25 => {
+            // TOKEN_USER / TOKEN_MANDATORY_LABEL: { PSID (8 bytes), DWORD Attributes (4 bytes), pad (4 bytes) } + SID
+            let needed = 16 + sid_bytes.len() as u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            unsafe {
+                let sid_ptr = info.add(16);
+                std::ptr::copy_nonoverlapping(sid_bytes.as_ptr(), sid_ptr, sid_bytes.len());
+                (info as *mut usize).write_unaligned(sid_ptr as usize);
+                (info.add(8) as *mut u32).write_unaligned(0);
+            }
+            1
+        }
+        2 => {
+            // TOKEN_GROUPS: { DWORD GroupCount = 0 }
+            let needed = 8u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            unsafe { std::ptr::write_bytes(info, 0, needed as usize) };
+            1
+        }
+        18 | 20 => {
+            // TokenElevationType (1 = Default) / TokenElevation (0 = not elevated)
+            let needed = 4u32;
+            if !ret_len.is_null() { unsafe { *ret_len = needed }; }
+            if info.is_null() || info_len < needed {
+                obuntu_win_runtime::peb_teb::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            let val: u32 = if info_class == 18 { 1 } else { 0 };
+            unsafe { (info as *mut u32).write_unaligned(val) };
+            1
+        }
+        _ => {
+            if !ret_len.is_null() { unsafe { *ret_len = 4 }; }
+            if !info.is_null() && info_len >= 4 {
+                unsafe { (info as *mut u32).write_unaligned(0) };
+            }
+            1
+        }
+    }
+}
+
+pub extern "win64" fn DuplicateToken(existing: usize, _level: u32, out_dup: *mut usize) -> i32 {
+    if out_dup.is_null() { return 0; }
+    unsafe { *out_dup = if existing != 0 { existing } else { 0x7001 } };
+    1
+}
+
+pub extern "win64" fn DuplicateTokenEx(
+    existing: usize,
+    _access: u32,
+    _attrs: *mut c_void,
+    _level: u32,
+    _tok_type: u32,
+    out_dup: *mut usize,
+) -> i32 {
+    DuplicateToken(existing, _level, out_dup)
+}
+
 pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many(
         "advapi32.dll",
@@ -367,6 +453,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CryptHashData", CryptHashData as *const () as usize),
             ("CryptGetHashParam", CryptGetHashParam as *const () as usize),
             ("CryptDestroyHash", CryptDestroyHash as *const () as usize),
+            ("GetTokenInformation", GetTokenInformation as *const () as usize),
+            ("DuplicateToken", DuplicateToken as *const () as usize),
+            ("DuplicateTokenEx", DuplicateTokenEx as *const () as usize),
         ],
     );
 }

@@ -952,7 +952,125 @@ pub extern "win64" fn GetExitCodeProcess(_h: usize, code: *mut u32) -> i32 {
     if !code.is_null() { unsafe { *code = 0 }; }
     1
 }
-pub extern "win64" fn CreatePipe(_r: *mut usize, _w: *mut usize, _sec: usize, _sz: u32) -> i32 { 0 }
+pub extern "win64" fn GetProcessId(_h: usize) -> u32 {
+    WinRuntime::global().pid
+}
+
+pub extern "win64" fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32 {
+    if path.is_null() { return u32::MAX; }
+    let w = unsafe { read_utf16z(path) };
+    let host = WinRuntime::global().vfs.resolve_to_host(&w);
+    match std::fs::metadata(&host) {
+        Ok(m) => {
+            let sz = m.len();
+            if !high.is_null() { unsafe { *high = (sz >> 32) as u32 }; }
+            (sz & 0xFFFF_FFFF) as u32
+        }
+        Err(_) => {
+            peb_teb::set_last_error(2);
+            u32::MAX
+        }
+    }
+}
+
+pub extern "win64" fn GetCompressedFileSizeA(path: *const u8, high: *mut u32) -> u32 {
+    if path.is_null() { return u32::MAX; }
+    let s = unsafe { read_cstr(path) };
+    let host = WinRuntime::global().vfs.resolve_to_host(&s);
+    match std::fs::metadata(&host) {
+        Ok(m) => {
+            let sz = m.len();
+            if !high.is_null() { unsafe { *high = (sz >> 32) as u32 }; }
+            (sz & 0xFFFF_FFFF) as u32
+        }
+        Err(_) => {
+            peb_teb::set_last_error(2);
+            u32::MAX
+        }
+    }
+}
+
+pub extern "win64" fn CreatePipe(r: *mut usize, w: *mut usize, _sec: usize, _sz: u32) -> i32 {
+    if r.is_null() || w.is_null() {
+        peb_teb::set_last_error(87);
+        return 0;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::FromRawFd;
+        extern "C" {
+            fn pipe(fds: *mut std::ffi::c_int) -> std::ffi::c_int;
+        }
+        let mut fds = [-1 as std::ffi::c_int; 2];
+        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+            peb_teb::set_last_error(8);
+            return 0;
+        }
+        let rf = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        let wf = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let rt = WinRuntime::global();
+        let hr = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(rf),
+                host_path: std::path::PathBuf::from("/dev/pipe-read"),
+                writable: false,
+                executable: false,
+            },
+        )));
+        let hw = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(wf),
+                host_path: std::path::PathBuf::from("/dev/pipe-write"),
+                writable: true,
+                executable: false,
+            },
+        )));
+        unsafe {
+            *r = hr;
+            *w = hw;
+        }
+        return 1;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            #[link_name = "CreatePipe"]
+            fn host_create_pipe(r: *mut *mut c_void, w: *mut *mut c_void, sec: *mut c_void, sz: u32) -> i32;
+        }
+        let mut rh: *mut c_void = std::ptr::null_mut();
+        let mut wh: *mut c_void = std::ptr::null_mut();
+        if unsafe { host_create_pipe(&mut rh, &mut wh, std::ptr::null_mut(), _sz) } == 0 {
+            peb_teb::set_last_error(8);
+            return 0;
+        }
+        let rf = unsafe { std::fs::File::from_raw_handle(rh) };
+        let wf = unsafe { std::fs::File::from_raw_handle(wh) };
+        let rt = WinRuntime::global();
+        let hr = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(rf),
+                host_path: std::path::PathBuf::from("pipe-read"),
+                writable: false,
+                executable: false,
+            },
+        )));
+        let hw = rt.handles.insert(KernelObject::File(std::sync::Arc::new(
+            obuntu_win_runtime::handles::FileHandleData {
+                file: std::sync::Mutex::new(wf),
+                host_path: std::path::PathBuf::from("pipe-write"),
+                writable: true,
+                executable: false,
+            },
+        )));
+        unsafe {
+            *r = hr;
+            *w = hw;
+        }
+        return 1;
+    }
+}
 pub extern "win64" fn CreateWaitableTimerExW(_sec: usize, _name: usize, _flags: u32, _acc: u32) -> usize {
     crate::kernel32_impl::CreateEventW(std::ptr::null_mut(), 1, 1, std::ptr::null())
 }
@@ -1733,6 +1851,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("SetThreadDescription", SetThreadDescription as *const () as usize),
         ("SetProcessMitigationPolicy", SetProcessMitigationPolicy as *const () as usize),
         ("GetCurrentPackageId", GetCurrentPackageId as *const () as usize),
+        ("GetProcessId", GetProcessId as *const () as usize),
+        ("GetCompressedFileSizeA", GetCompressedFileSizeA as *const () as usize),
+        ("GetCompressedFileSizeW", GetCompressedFileSizeW as *const () as usize),
         ("GetTempPath2W", GetTempPath2W as *const () as usize),
         ("GetLongPathNameW", GetLongPathNameW as *const () as usize),
         ("GetLocaleInfoW", GetLocaleInfoW as *const () as usize),

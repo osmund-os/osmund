@@ -466,12 +466,21 @@ pub extern "win64" fn crt_get_osfhandle(fd: i32) -> usize {
     }
 }
 pub extern "win64" fn crt_write_fd(fd: i32, buf: *const u8, count: u32) -> i32 {
-    let s = match fd {
-        1 => __acrt_iob_func(1),
-        2 => __acrt_iob_func(2),
-        _ => return -1,
-    };
-    crt_fwrite(buf, 1, count as usize, s) as i32
+    match fd {
+        1 => crt_fwrite(buf, 1, count as usize, __acrt_iob_func(1)) as i32,
+        2 => crt_fwrite(buf, 1, count as usize, __acrt_iob_func(2)) as i32,
+        other => {
+            let Some(h) = fd_map().lock().unwrap().get(&other).copied() else {
+                return -1;
+            };
+            let mut n = 0u32;
+            if crate::kernel32_impl::WriteFile(h, buf, count, &mut n, std::ptr::null_mut()) != 0 {
+                n as i32
+            } else {
+                -1
+            }
+        }
+    }
 }
 pub extern "win64" fn crt_wfopen(path: *const u16, mode: *const u16) -> *mut c_void {
     let p = unsafe { obuntu_win_runtime::vfs::read_utf16z(path) };
@@ -1456,6 +1465,96 @@ pub extern "win64" fn crt_open(path: *const u8, oflag: i32, _pmode: i32) -> i32 
     if h == usize::MAX { -1 } else { crt_open_osfhandle(h, oflag) }
 }
 
+pub extern "win64" fn crt_pipe(pfds: *mut i32, psize: u32, textmode: i32) -> i32 {
+    if pfds.is_null() {
+        return -1;
+    }
+    let mut hr: usize = 0;
+    let mut hw: usize = 0;
+    if crate::kernel32_ext::CreatePipe(&mut hr, &mut hw, 0, psize) == 0 {
+        return -1;
+    }
+    let rfd = crt_open_osfhandle(hr, textmode);
+    let wfd = crt_open_osfhandle(hw, textmode);
+    unsafe {
+        *pfds = rfd;
+        *pfds.add(1) = wfd;
+    }
+    0
+}
+
+pub extern "win64" fn crt_spawnve(
+    mode: i32,
+    cmdname: *const u8,
+    argv: *const *const u8,
+    envp: *const *const u8,
+) -> isize {
+    if cmdname.is_null() {
+        return -1;
+    }
+    let cmd_str = unsafe { read_cstr(cmdname) };
+    let host_path = WinRuntime::global().vfs.resolve_to_host(&cmd_str);
+    let mut args: Vec<String> = Vec::new();
+    if !argv.is_null() {
+        let mut idx = 1usize; // skip argv[0]
+        loop {
+            let p = unsafe { *argv.add(idx) };
+            if p.is_null() {
+                break;
+            }
+            args.push(unsafe { read_cstr(p) });
+            idx += 1;
+            if idx > 1024 {
+                break;
+            }
+        }
+    }
+    let mut cmd = if host_path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) {
+        if let Ok(self_exe) = std::env::current_exe() {
+            let mut c = std::process::Command::new(self_exe);
+            c.arg("run").arg(&host_path);
+            c
+        } else {
+            std::process::Command::new(&host_path)
+        }
+    } else {
+        std::process::Command::new(&host_path)
+    };
+    cmd.args(&args);
+    if !envp.is_null() {
+        let mut idx = 0usize;
+        loop {
+            let p = unsafe { *envp.add(idx) };
+            if p.is_null() {
+                break;
+            }
+            let kv = unsafe { read_cstr(p) };
+            if let Some((k, v)) = kv.split_once('=') {
+                cmd.env(k, v);
+            }
+            idx += 1;
+            if idx > 1024 {
+                break;
+            }
+        }
+    }
+    if mode == 0 /* P_WAIT */ {
+        match cmd.status() {
+            Ok(st) => st.code().unwrap_or(0) as isize,
+            Err(_) => -1,
+        }
+    } else {
+        match cmd.spawn() {
+            Ok(child) => child.id() as isize,
+            Err(_) => -1,
+        }
+    }
+}
+
+pub extern "win64" fn crt_spawnv(mode: i32, cmdname: *const u8, argv: *const *const u8) -> isize {
+    crt_spawnve(mode, cmdname, argv, std::ptr::null())
+}
+
 pub extern "win64" fn crt_fdopen(fd: i32, _mode: *const u8) -> *mut c_void {
     match fd {
         0 => __acrt_iob_func(0),
@@ -1874,6 +1973,11 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("_unlock_file", crt_unlock_file as *const () as usize),
         ("_get_osfhandle", crt_get_osfhandle as *const () as usize),
         ("_open_osfhandle", crt_open_osfhandle as *const () as usize),
+        ("_pipe", crt_pipe as *const () as usize),
+        ("_spawnve", crt_spawnve as *const () as usize),
+        ("_spawnv", crt_spawnv as *const () as usize),
+        ("_spawnvp", crt_spawnv as *const () as usize),
+        ("_spawnvpe", crt_spawnve as *const () as usize),
         ("_close", crt_close_fd as *const () as usize),
         ("_read", crt_read_fd as *const () as usize),
         ("_write", crt_write_fd as *const () as usize),
