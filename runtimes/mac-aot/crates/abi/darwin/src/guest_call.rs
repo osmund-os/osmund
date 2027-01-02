@@ -189,7 +189,7 @@ pub fn set_caught_exception_handler(h: CaughtExceptionHandler) {
 
 /// The host C++ ABI routine used for guest exceptions: `libc++abi`, the runtime the guest's
 /// `__cxa_throw` goes to (its personality and catch routines must match the thrower's).
-#[cfg(all(target_arch = "x86_64", unix))]
+#[cfg(target_arch = "x86_64")]
 fn cxx_abi(name: &std::ffi::CStr) -> usize {
     extern "C" {
         fn dlopen(f: *const std::ffi::c_char, flags: i32) -> *mut c_void;
