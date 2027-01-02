@@ -705,10 +705,8 @@ fn by_itself_and_only_the_last_few() {
 #[test]
 fn a_passphrase_is_long_and_can_be_tried() {
     let a = Person::full();
-    assert!(
-        a.ask(&json!({"cmd": "make"}))["ok"] == false
-            || a.told()["note"].as_str().is_some_and(|_| true)
-    );
+    let r = a.work(&json!({"cmd": "make"}));
+    assert!(r["ok"] == false || r["note"].as_str().is_some(), "{r}");
     assert!(a.ask(&json!({"cmd": "pass", "pass": "short"}))["error"]
         .as_str()
         .unwrap()
