@@ -66,7 +66,8 @@ Scope {
     // at this file; it only counts for a few seconds, so a shell that ends never leaves the power button without its job
     function tellButtons() { askFile.setText(JSON.stringify({ until: damage.open || damage.asking ? Date.now() + 5000 : 0 }) + "\n"); nudgeFile.reload(); }
     FileView { id: askFile; path: Quickshell.env("XDG_RUNTIME_DIR") + "/ask.json"; printErrors: false }
-    FileView { id: nudgeFile; path: "/dev/null"; printErrors: false }
+    // A path whose changes our engine doesn't follow: on /dev/null it would wake for every program that throws words away
+    FileView { id: nudgeFile; path: "/proc/self/comm"; printErrors: false }
     Timer { interval: 2000; running: damage.open || damage.asking; repeat: true; onTriggered: damage.tellButtons() }
     function button(name) {
         if (damage.asking) { if (name === "power") damage.no(); else damage.yes(); }
@@ -75,6 +76,9 @@ Scope {
         else if (name === "up") marking.tryOut();
         else marking.atBottom = !marking.atBottom;
     }
+
+    // Marking needs the whole panel, and so does trying: until it is kept, only this shell knows the new marks
+    Timer { interval: 2000; repeat: true; triggeredOnStart: true; running: (damage.open || damage.asking) && DisplaySafeArea.onOsmundWm; onTriggered: Quickshell.execDetached(["osmund-mobile", "safe-area", "whole", DisplaySafeArea.screenName]) }
 
     // ---- The bad part, in black
     Variants {
@@ -111,7 +115,7 @@ Scope {
         }
     }
 
-    DeadPatches { pieces: DisplaySafeArea.pieces }
+    DeadPatches { pieces: DisplaySafeArea.pieces; block: !DisplaySafeArea.part.through }
 
     // The bars keep apps out of the top and the bottom. This does it for the sides, behind everything, where it is no
     // concern of the bars
@@ -141,10 +145,10 @@ Scope {
             id: marking
             anchors.fill: parent
             open: damage.open
-            screenW: DisplaySafeArea.screenW
-            screenH: DisplaySafeArea.screenH
+            screenW: DisplaySafeArea.panelW
+            screenH: DisplaySafeArea.panelH
             topFree: Theme.phoneBarH
-            measure: (area, reach) => DisplaySafeArea.measure(area, reach, 0)
+            measure: (area, reach) => DisplaySafeArea.onPanel(area, reach, 0)
             onTryRequested: area => damage.tryOut(area)
             onSaid: words => damage.said(words)
             onCloseRequested: damage.open = false

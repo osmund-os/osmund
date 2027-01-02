@@ -708,9 +708,9 @@ pub(super) fn prefetch_type() -> (u64, u64) {
     static T: OnceLock<(u64, u64)> = OnceLock::new();
     *T.get_or_init(|| plain_enum("7Combine10PublishersO16PrefetchStrategyO", "PrefetchStrategy", &[], 2))
 }
-extern "sysv64" fn prefetch_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn prefetch_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: prefetch_type().1 as *const c_void, state: 0 }
-}
+} }
 
 /// A `Publishers` enum that is not generic in its layout: its descriptor and metadata.
 pub(super) fn plain_enum(mangled: &str, name: &str, payloads: &[u64], empty_cases: u32) -> (u64, u64) {

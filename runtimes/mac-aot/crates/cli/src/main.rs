@@ -1081,9 +1081,24 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
         }
     }
 
-    let is_app = detect_format(target) == PackageFormat::AppBundle;
-    let macho_path = if is_app {
+    let fmt = detect_format(target);
+    let is_app = fmt == PackageFormat::AppBundle || fmt == PackageFormat::Ipa;
+    let macho_path = if fmt == PackageFormat::AppBundle {
         let insp = inspect_app_bundle(target).map_err(|e| e.to_string())?;
+        insp.main_executable
+    } else if fmt == PackageFormat::Ipa {
+        let stem = target
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("ios-app");
+        let stage = default_cache_dir().join("ipa-stage").join(stem);
+        let _ = fs::remove_dir_all(&stage);
+        let extracted = extract_package(target, &stage)?;
+        let app_bundle = extracted
+            .discovered_apps
+            .first()
+            .ok_or_else(|| format!("no .app bundle found inside {}", target.display()))?;
+        let insp = inspect_app_bundle(app_bundle).map_err(|e| e.to_string())?;
         insp.main_executable
     } else {
         target.to_path_buf()
@@ -1159,7 +1174,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             {
                 return HostSymbolKind::Data;
             }
-            if raw.starts_with("_NS")
+            if (raw.starts_with("_NS") || raw.starts_with("_UI"))
                 && (raw.ends_with("AttributeName")
                     || raw.ends_with("Notification")
                     || raw.ends_with("RunLoopMode")

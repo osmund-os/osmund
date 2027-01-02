@@ -21,7 +21,16 @@ pub enum Command<'a> {
     SwapCalls,
     /// Turns the waiting call away, or ends the held one
     DropOther,
+    /// 3GPP TS 27.007 quoted DTMF with explicit 200 ms duration: `AT+VTS="1",2`
     Tone(char),
+    /// Fallback for AT parsers that reject quotes around the DTMF character: `AT+VTS=1,2`
+    ToneUnquoted(char),
+    /// Legacy fallback for AT parsers that reject the duration argument: `AT+VTS=1`
+    ToneBare(char),
+}
+
+fn is_dtmf(key: char) -> bool {
+    key.is_ascii_digit() || "*#".contains(key)
 }
 
 impl Command<'_> {
@@ -35,10 +44,10 @@ impl Command<'_> {
             Self::HangUp => ("AT+CHUP".into(), 8),
             Self::SwapCalls => ("AT+CHLD=2".into(), 20),
             Self::DropOther => ("AT+CHLD=0".into(), 8),
-            Self::Tone(key) if key.is_ascii_digit() || "*#".contains(key) => {
-                (format!("AT+VTS={key}"), 8)
-            }
-            Self::Tone(_) => return None,
+            Self::Tone(key) if is_dtmf(key) => (format!("AT+VTS=\"{key}\",2"), 8),
+            Self::ToneUnquoted(key) if is_dtmf(key) => (format!("AT+VTS={key},2"), 8),
+            Self::ToneBare(key) if is_dtmf(key) => (format!("AT+VTS={key}"), 8),
+            Self::Tone(_) | Self::ToneUnquoted(_) | Self::ToneBare(_) => return None,
         })
     }
 }
@@ -182,5 +191,25 @@ mod tests {
         let nothing = Typed::new(Box::new(|| panic!("nothing may be sent")));
         assert_eq!(nothing.send(Command::Dial("*#06#")), Reply::Forbidden);
         assert_eq!(nothing.send(Command::Tone(';')), Reply::Forbidden);
+        assert_eq!(nothing.send(Command::ToneUnquoted(';')), Reply::Forbidden);
+        assert_eq!(nothing.send(Command::ToneBare('A')), Reply::Forbidden);
+    }
+
+    #[test]
+    fn dtmf_commands_format_all_keypad_digits_with_explicit_duration() {
+        for key in "0123456789*#".chars() {
+            assert_eq!(
+                Command::Tone(key).text(),
+                Some((format!("AT+VTS=\"{key}\",2"), 8))
+            );
+            assert_eq!(
+                Command::ToneUnquoted(key).text(),
+                Some((format!("AT+VTS={key},2"), 8))
+            );
+            assert_eq!(
+                Command::ToneBare(key).text(),
+                Some((format!("AT+VTS={key}"), 8))
+            );
+        }
     }
 }

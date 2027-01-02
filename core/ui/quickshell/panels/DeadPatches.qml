@@ -7,6 +7,7 @@ Scope {
     id: root
     property var screen: Quickshell.screens.length ? Quickshell.screens[0] : null
     property var pieces: []
+    property bool block: true          // false: a patch lets taps through as well
 
     // A patch, a line or a spot inside the part: black just where it was painted, over everything, and out of the way of
     // the finger. Small ones let a tap through, or one dead pixel would swallow it
@@ -39,7 +40,7 @@ Scope {
     }
     // What takes the taps on a patch: nothing to see, and no more than a few for each
     Variants {
-        model: root.pieces.filter(p => p.kind === "patch").reduce((all, p) => all.concat(root.covers(p)), [])
+        model: (root.block ? root.pieces : []).filter(p => p.kind === "patch").reduce((all, p) => all.concat(root.covers(p)), [])
         PanelWindow {
             id: cover
             screen: root.screen

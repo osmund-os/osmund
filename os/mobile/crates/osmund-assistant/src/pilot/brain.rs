@@ -71,7 +71,8 @@ pub struct Spent {
     pub dollars: f64,
 }
 
-pub trait Brain {
+/// Asked on a thread of its own, so that the person is watched for meanwhile.
+pub trait Brain: Send {
     fn next(&mut self, news: News, work: &Work) -> Result<Turn>;
     fn spent(&self) -> Spent;
     /// Whether `Want::raw` is a tool call, or our own shape

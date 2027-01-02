@@ -240,6 +240,7 @@ pub fn symbol_table() -> &'static HashMap<&'static str, usize> {
         obuntu_bridge_nearby::register_symbols(&mut syms);
         obuntu_bridge_print::register_symbols(&mut syms);
         obuntu_bridge_swiftui::register_symbols(&mut syms);
+        obuntu_bridge_uikit::register_symbols(&mut syms);
         syms.insert("__NSGetExecutablePath", crate::linker::dyld_ns_get_executable_path as *const () as usize);
         syms.insert("__NSGetMachExecuteHeader", crate::linker::dyld_ns_get_mach_execute_header as *const () as usize);
         syms.insert("__dyld_is_objc_constant", crate::linker::dyld_is_objc_constant as *const () as usize);

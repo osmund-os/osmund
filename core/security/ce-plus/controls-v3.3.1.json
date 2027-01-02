@@ -6,6 +6,7 @@
       "title": "Host Firewall Enabled & Default-Deny Inbound",
       "linux": "ufw status verbose (default deny incoming)",
       "windows": "Windows Defender Firewall enabled across Domain/Private/Public profiles",
+      "mobile": "nftables default-deny inbound; Tailscale/cellular allowlist only",
       "headless": "nftables/ufw default deny incoming; SSH/Tailscale allowlist only"
     },
     {
@@ -13,6 +14,7 @@
       "title": "Full Disk Encryption Active",
       "linux": "LUKS2 root volume active + Canonical UEFI Secure Boot",
       "windows": "BitLocker / Device Encryption active + UEFI Secure Boot",
+      "mobile": "LUKS2 / fscrypt user-data encryption + verified boot",
       "headless": "LUKS2 root + encrypted state partition"
     },
     {
@@ -20,6 +22,7 @@
       "title": "Automatic Security Updates & Supported Upstream Base",
       "linux": "Untouched Ubuntu 26.04 LTS base + unattended-upgrades + Trivy USN/KEV",
       "windows": "Windows Update security channel preserved + WinGet package hygiene",
+      "mobile": "Signed A/B OTA updates with automatic rollback + Trivy USN/KEV",
       "headless": "Untouched Ubuntu 26.04 LTS minimal server + unattended-upgrades"
     },
     {
@@ -27,6 +30,7 @@
       "title": "Zero Consumer Ads & Telemetry",
       "linux": "apport/whoopsie/ubuntu-report/popularity-contest purged & pinned out; browser & CLI opt-outs",
       "windows": "22+ Windows AI/Recall/Copilot/DiagTrack policies enforced; Explorer-free shell",
+      "mobile": "Zero ad SDKs, zero analytics daemons, hardware mic/camera/radio kill switches",
       "headless": "No GUI, no telemetry daemons, loopback-only local AI endpoints"
     },
     {
@@ -34,7 +38,16 @@
       "title": "Least Privilege & Agent Sandboxing",
       "linux": "AppArmor enforcing + Bubblewrap sandbox + human-in-the-loop MCP gates",
       "windows": "Standard non-admin session + explicit UAC + human-in-the-loop MCP gates",
+      "mobile": "Per-app Bubblewrap/AppArmor isolation + explicit permission prompts",
       "headless": "Dedicated unprivileged agent user + Bubblewrap/systemd DynamicUser sandboxing"
+    },
+    {
+      "id": "ce-pqc",
+      "title": "Post-Quantum Cryptography (ML-KEM & ML-DSA)",
+      "linux": "OpenSSH KexAlgorithms mlkem768x25519-sha256, OpenSSL X25519MLKEM768 TLS 1.3, ML-DSA-65 signed updates & packages",
+      "windows": "Hybrid ML-KEM-768 TLS 1.3 & OpenSSH KEX, ML-DSA-65 signed OSmund updates & packages",
+      "mobile": "Hybrid ML-KEM-768 TLS 1.3 & SSH/Tailscale KEX, ML-DSA-65 signed A/B OTA images & package manifests",
+      "headless": "Console SSH mlkem768x25519-sha256, OpenSSL X25519MLKEM768 TLS 1.3, ML-DSA-65 signed updates & agent bundles"
     }
   ]
 }

@@ -286,6 +286,47 @@ async function fine(shell, sway) {
   } finally { p.stop(); }
 }
 
+// osmund-wm makes the screen only the good part, here the lower half. Nothing may be taken off it again, and a patch in it
+// stays where it is on the glass
+async function cut(shell, sway) {
+  const good = { x: 0, y: 520, width: 480, height: 520 };
+  const p = await Phone.start(shell, sway, {
+    high: 520, safe: file([[0, 0, 480, 520], [200, 760, 60, 60]]), env: { HYPRLAND_INSTANCE_SIGNATURE: "osmund_wm_1" },
+    files: {
+      "cut": JSON.stringify({ "HEADLESS-1": { goodPart: good, panel: { width: 480, height: 1040 } } }) + "\n",
+      "bin/osmund-mobile": '#!/bin/sh\n[ "$2" = cut ] && exec tail -n +1 -f @DIR@/cut\necho "$@" >> @DIR@/wm-asked\n',
+    },
+  });
+  const saved = () => JSON.parse(fs.readFileSync(p.safeFile, "utf8"));
+  try {
+    p.tools();
+    await settled(() => assert.equal(p.call("good"), "0,0,480,520", "all of what is left is in use"));
+    await settled(() => {
+      const { surfaces, nodes } = p.tree();
+      assert.ok(nodes.some(n => n.id === "dead-patch-patch" && n.x === 200 && n.y === 240 && n.w === 60 && n.h === 60), "the patch is where it is on the glass: " + JSON.stringify(nodes.filter(n => n.id.startsWith("dead-"))));
+      assert.deepEqual(nodes.filter(n => n.id.startsWith("dead-zone-") && n.h > 100).map(n => n.id), [], "nothing black where the screen is good");
+      assert.ok(surfaces.every(s => inside(s, [0, 0, 480, 520])), "every window is on the screen");
+    });
+    if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/cut-home.png`);
+    // A call has no part without the patch here. Nothing may swallow a tap on its buttons then
+    p.call("go", "settings");
+    await settled(() => assert.ok(p.tree().nodes.some(n => n.id === "dead-zone-patch"), "settings: the patch takes taps"));
+    p.ringing();
+    await settled(() => { const { nodes } = p.tree(); assert.ok(nodes.some(n => n.id === "call-answer")); assert.ok(!nodes.some(n => n.id === "dead-zone-patch"), "a call: it lets them through"); });
+    if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/cut-ringing.png`);
+    p.telephone(null);
+    await settled(() => assert.ok(!p.tree().nodes.some(n => n.id === "call-answer"), "the call is over"));
+    // Off and on again: the file keeps talking about the whole panel
+    p.call("flip"); p.call("flip");
+    await settled(() => { assert.equal(saved().displays[0].enabled, true); assert.deepEqual([saved().monitors["HEADLESS-1"].top, saved().displays[0].marked_on.height], [520, 1040]); });
+    // Switched off with the blind shortcut: osmund-wm gives the whole panel, and the shell may not cut it again
+    fs.appendFileSync(p.dir + "/cut", JSON.stringify({ "HEADLESS-1": { goodPart: { x: 0, y: 0, width: 480, height: 1040 }, panel: { width: 480, height: 1040 } } }) + "\n");
+    await settled(() => assert.equal(p.call("good"), "0,0,480,1040", "the compositor says all of it"));
+    p.call("mark");
+    await settled(() => assert.ok(fs.readFileSync(p.dir + "/wm-asked", "utf8").includes("safe-area whole HEADLESS-1"), "marking asks for the whole panel"));
+  } finally { p.stop(); }
+}
+
 async function marking(shell, sway) {
   const p = await Phone.start(shell, sway, {});
   const press = async id => { const n = await settled(() => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return n; }); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
@@ -307,7 +348,7 @@ async function marking(shell, sway) {
     await settled(() => assert.equal(good(), "0,0,480,700", "what was painted is tried"));
     assert.equal(kept(), null, "and not kept yet");
     picture("ask");
-    assert.ok(JSON.parse(fs.readFileSync(p.dir + "/ask.json", "utf8")).until > Date.now(), "the side buttons are asked for");
+    await settled(() => assert.ok(JSON.parse(fs.readFileSync(p.dir + "/ask.json", "utf8")).until > Date.now(), "the side buttons are asked for"));
     await press("damage-yes");
     await p.until(() => kept() && kept().enabled === true, "the file has it");
     await settled(() => assert.equal(good(), "0,0,480,700"));
@@ -375,7 +416,7 @@ async function marking(shell, sway) {
     await sleep(13000 - (Date.now() - from));
     assert.equal(good(), "0,520,480,520", "still there after 13 seconds");
     await p.until(() => p.call("asking") === "false", "it ends", 5000);
-    assert.ok(Date.now() - from < 17000);
+    assert.ok(Date.now() - from < 17000, "it took " + (Date.now() - from) + " ms");
     await settled(() => assert.equal(good(), "0,0,480,1040"));
     assert.equal(kept().dead_zones[0].y, 635, "the file never knew");
     // ---- One press, even while locked, with the side button; and the area is remembered
@@ -415,10 +456,10 @@ if (!shell || !sway || !which("grim") || !which("foot")) {
   console.log("SKIP: the damaged screen needs sway, grim, foot and osmund-shell");
 } else if (process.env.PART) {
   const [style, name] = process.env.PART.split("/");
-  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway, name) : name === "patch" ? patched(shell, sway, style) : style === "shape" ? shape(shell, sway) : style === "fine" ? fine(shell, sway) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
+  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway, name) : name === "patch" ? patched(shell, sway, style) : style === "shape" ? shape(shell, sway) : style === "fine" ? fine(shell, sway) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : style === "cut" ? cut(shell, sway) : places(shell, sway, style, name));
   console.log("OK: " + process.env.PART);
 } else {
-  const parts = ["marking/", "fine/", "shape/", "broken/", "below/", ...Object.keys(BUTTONS).map(id => "button/" + id), ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
+  const parts = ["marking/", "fine/", "shape/", "broken/", "cut/", "below/", ...Object.keys(BUTTONS).map(id => "button/" + id), ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
   let failed = 0;
   // Each has its own compositor and home, so a few run side by side
   const up = new Set();

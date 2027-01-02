@@ -22,9 +22,9 @@ fn request_type() -> u64 {
         md as u64
     })
 }
-extern "sysv64" fn accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: request_type() as *const c_void, state: 0 }
-}
+} }
 
 fn send(object: u64, message: &str, args: &[u64]) -> u64 {
     let a = |i: usize| args.get(i).copied().unwrap_or(0) as usize;

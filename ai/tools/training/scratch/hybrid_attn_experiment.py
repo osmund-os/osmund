@@ -27,7 +27,14 @@ import growth_experiment as GE  # noqa: E402
 import token_loader as TL  # noqa: E402
 from wsd import WSD  # noqa: E402
 
-ALL_ARMS = ("full-gqa", "hybrid-2to1", "hybrid-falcon1a", "hybrid-falcon3a", "hybrid-falcon1")
+ALL_ARMS = (
+    "full-gqa",
+    "hybrid-2to1",
+    "hybrid-2to1-engram",
+    "hybrid-falcon1a",
+    "hybrid-falcon3a",
+    "hybrid-falcon1",
+)
 
 
 def kv_cache_bytes(
@@ -486,18 +493,77 @@ def run_arm(
 
     lm = GE.build_llama(vocab, eos_id, a, a.small_layers)
     lin_idx: tuple[int, ...] = ()
+    tab = None
+    engram_table_params = 0
     if arm == "hybrid-2to1":
         lin_idx = convert_fn(lm, full_every=3, kind="gla")
+        model = lm.to(dev)
+        dense_params = list(model.parameters())
+    elif arm == "hybrid-2to1-engram":
+        import engram as E
+
+        d = lm.config.hidden_size
+        n_plain = E.llama_params(
+            vocab, d, lm.config.intermediate_size, a.small_layers, a.heads, a.kv_heads,
+        )
+        e_layers = tuple(sorted({min(1, a.small_layers - 1), a.small_layers // 2}))
+        head_dim = max(1, d // 16)
+        rows = E.rows_for_table_params(2.0 * n_plain, len(e_layers), 3, 8, head_dim)
+        ecfg = E.EngramConfig(
+            hidden_size=d,
+            token_map=tuple(range(vocab)),
+            layers=e_layers,
+            max_ngram=3,
+            heads=8,
+            head_dim=head_dim,
+            rows_per_head=rows,
+            pad_id=0,
+            seed=seed,
+            norm_eps=1e-5,
+        )
+        ffn_eq = E.ffn_for_equal_flops(lm.config.intermediate_size, d, a.small_layers, ecfg.dense_params(), multiple=1)
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        lcfg = LlamaConfig(
+            vocab_size=vocab,
+            hidden_size=d,
+            intermediate_size=ffn_eq,
+            num_hidden_layers=a.small_layers,
+            num_attention_heads=a.heads,
+            num_key_value_heads=a.kv_heads,
+            max_position_embeddings=max(2048, a.seq_len),
+            rms_norm_eps=1e-5,
+            rope_theta=10000.0,
+            tie_word_embeddings=True,
+            bos_token_id=1,
+            eos_token_id=eos_id,
+            pad_token_id=0,
+        )
+        lm_eq = LlamaForCausalLM(lcfg)
+        lin_idx = convert_fn(lm_eq, full_every=3, kind="gla")
+        model = E.EngramLlama(lm_eq, ecfg, host_table=False).to(dev)
+        dense_params = model.dense_parameters()
+        tab = E.TableAdam(model)
+        engram_table_params = int(E.account(model)["table_params"])
     elif arm == "hybrid-falcon1a":
         lin_idx = convert_fn(lm, full_every=3, kind="falcon1a")
+        model = lm.to(dev)
+        dense_params = list(model.parameters())
     elif arm == "hybrid-falcon3a":
         lin_idx = convert_fn(lm, full_every=3, kind="falcon3a", window_size=4)
+        model = lm.to(dev)
+        dense_params = list(model.parameters())
     elif arm == "hybrid-falcon1":
         lin_idx = convert_fn(lm, full_every=3, kind="falcon1", chunk_size=64)
-    elif arm != "full-gqa":
+        model = lm.to(dev)
+        dense_params = list(model.parameters())
+    elif arm == "full-gqa":
+        model = lm.to(dev)
+        dense_params = list(model.parameters())
+    else:
         raise ValueError(f"Unknown arm: {arm}")
 
-    n_params = sum(p.numel() for p in lm.parameters())
+    n_params = sum(p.numel() for p in dense_params)
     kv_4k = kv_cache_bytes(
         n_full_layers=a.small_layers - len(lin_idx),
         n_linear_layers=len(lin_idx),
@@ -506,7 +572,6 @@ def run_arm(
         head_dim=a.d // a.heads,
         seq_len=4096,
     )
-    model = lm.to(dev)
     val = [b.to(dev) for b in val_batches]
 
     def eval_val() -> float:
@@ -527,8 +592,8 @@ def run_arm(
     sched = WSD(a.peak_lr, total_tokens, warmup, decay_frac=0.1)
     opt = torch.optim.AdamW(
         [
-            {"params": [p for p in model.parameters() if p.dim() >= 2], "weight_decay": 0.05},
-            {"params": [p for p in model.parameters() if p.dim() < 2], "weight_decay": 0.0},
+            {"params": [p for p in dense_params if p.dim() >= 2], "weight_decay": 0.05},
+            {"params": [p for p in dense_params if p.dim() < 2], "weight_decay": 0.0},
         ],
         lr=a.peak_lr, betas=(0.9, 0.95),
     )
@@ -544,19 +609,25 @@ def run_arm(
             g["lr"] = cur_lr
         x = torch.from_numpy(loader.next_batch()).to(dev)
         opt.zero_grad(set_to_none=True)
+        if tab is not None:
+            tab.zero_grad()
         with torch.amp.autocast(device_type=dev.type, dtype=amp_dtype, enabled=cuda):
             lg = model(input_ids=x[:, :-1]).logits
             loss = F.cross_entropy(lg.float().reshape(-1, vocab), x[:, 1:].reshape(-1))
         if scaler.is_enabled():
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(dense_params, 1.0)
             scaler.step(opt)
+            if tab is not None:
+                tab.step(cur_lr * 5.0, scaler)
             scaler.update()
         else:
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(dense_params, 1.0)
             opt.step()
+            if tab is not None:
+                tab.step(cur_lr * 5.0)
         if step in eval_points:
             curve.append({"step": step, "tokens": step * per_step, "val_loss": round(eval_val(), 5)})
 
@@ -567,6 +638,7 @@ def run_arm(
         "arm": arm,
         "seed": seed,
         "params": n_params,
+        "engram_table_params": engram_table_params,
         "linear_layers": list(lin_idx),
         "full_layers": a.small_layers - len(lin_idx),
         "kv_cache_4k": kv_4k,

@@ -14,6 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
+    property bool proxNear: false
     property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | bluetooth | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
@@ -119,7 +120,7 @@ ShellRoot {
         if (act.kind === "open") {
             if (to === "damage") { root.panel = ""; damage.start(); }
             else if (to === "share") { root.openApp("files"); root.say("Hold a file, then Share"); }
-            else if (to === "downloads") { root.openApp("files"); filesPanel.open(Quickshell.env("HOME") + "/Downloads"); }
+            else if (to === "downloads") { root.panel = ""; root.sway("exec /usr/lib/osmund/phone-files \"$HOME/Downloads\""); }
             else if (to === "remove") menuPanel.go("remove");
             else root.openApp(to);
             return;
@@ -180,7 +181,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.blueRadio = bluez; root.blue = bluez.now; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.blueRadio = bluez; root.blue = bluez.now; root.hearBells(); }
 
     // Bluetooth. Only while its page is open and looked at can the phone be found, and pair
     PhoneBluez { id: bluez; open: root.bluePage; onNowChanged: root.blue = bluez.now }
@@ -291,7 +292,8 @@ ShellRoot {
             return JSON.stringify({
                 locked: root.locked, panel: root.shownPanel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
-                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : "",
+                listens: typist.talk !== null
             });
         }
         function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
@@ -322,7 +324,32 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
+    // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
+    onDarkChanged: {
+        Theme.awake = !root.dark && !root.proxBlank;
+        if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
+        offTimer.stop();
+        if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
+        root.apps(["light"]);
+        root.tellTime();
+        wifiProc.running = true;
+        batteryProc.running = true;
+    }
+    onProxBlankChanged: Theme.awake = !root.dark && !root.proxBlank
+    // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
+    // off, once the black picture is on the glass
+    property bool realOff: false
+    // Said twice: "off" and "on" are two programs, and a quick press must never let "off" arrive last
+    Timer { id: onAgain; interval: 600; onTriggered: if (!root.dark) root.sway("output * power on") }
+    Timer { id: offTimer; interval: 1500; onTriggered: if (root.dark) root.sway("output * power off") }
+    FileView {
+        path: "/etc/osmund/mobile/battery.conf"
+        printErrors: false
+        onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
+    }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
+    readonly property bool callEarpiece: (root.callPhase === "active" || root.callPhase === "dialling") && root.comms !== null && root.comms.audio && root.comms.audio.speaker !== true && root.comms.audio.bluetooth !== true && root.comms.audio.headset !== true
+    readonly property bool proxBlank: root.proxNear && root.callEarpiece && !root.dark
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -360,9 +387,9 @@ ShellRoot {
                 items: r.choices.map(c => ({ id: "use-" + c.id, name: c.name, icon: asked.kind === "maps" ? "pin" : "send" })) };
         });
     }
-    // Firefox's own choice of search engine
-    function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
-    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
+    // Firefox's own choice of search engine. It may be frozen, and then it couldn't answer the one that asks it
+    function searchWeb(words) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
+    function openLink(url) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     // A screen that is broken in part: DisplaySafeArea knows the good part, and every window here has its margins.
     // Apps follow the bars: what a bar keeps for itself starts at the edge of the screen, margin and all
@@ -403,7 +430,8 @@ ShellRoot {
     readonly property int pageDrop: Math.max(0, DisplaySafeArea.skipTop - Theme.phoneBarH)
     readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
 
-    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
+    // app-env: the compositor may draw with the graphics chip, which apps mustn't inherit
+    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd.indexOf("exec ") === 0 ? "exec /usr/lib/osmund/app-env " + cmd.slice(5) : cmd]); }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
     // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
     property bool keysWanted: false
@@ -424,6 +452,9 @@ ShellRoot {
     readonly property bool ownPage: root.shownPanel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
+    // The assistant looks for itself too, but this is sooner
+    readonly property bool noVoice: root.callPhase !== "" || root.ringing || typist.talk !== null
+    onNoVoiceChanged: if (root.noVoice) helper.hush()
     KeyLink {
         id: typist
         busy: root.locked || root.dark || root.callPhase !== ""
@@ -548,6 +579,7 @@ ShellRoot {
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("flea-gui", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -565,9 +597,13 @@ ShellRoot {
                 root.buttonSeq = b.seq;
                 if (b.screen_off) root.locked = true;
                 root.screenOff = b.screen_off === true;
+                root.proxNear = b.prox_near === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
-                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
+                if (b.event === "power") {
+                    helper.hush();
+                    if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); }
+                }
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     if (b.name === "ringing") return;
@@ -590,8 +626,9 @@ ShellRoot {
         }
     }
     Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
-    Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
-    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    function tellTime() { root.timeText = Qt.formatTime(new Date(), "HH:mm"); }
+    Timer { id: beat; interval: 1000; running: !root.dark; repeat: true; onTriggered: { root.tellTime(); beat.interval = Theme.untilMinute(); } }
+    Timer { interval: 15000; running: !root.dark; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
     // What people call each kind of network
     readonly property string radioName: {
         const t = root.modem.short;
@@ -893,7 +930,7 @@ ShellRoot {
             onActed: act => root.menuAct(act)
             onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
             onPersonRequested: id => root.showPerson(id)
-            onFileRequested: (path, folder) => { root.openApp("files"); filesPanel.openFound(path, folder); }
+            onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
             onSearchRequested: words => root.searchWeb(words)
             onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
             onSaid: words => root.say(words)
@@ -1091,6 +1128,25 @@ ShellRoot {
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
         MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+    }
+
+    // In-call proximity blanking: darkens the screen and swallows all cheek/ear touches while held to the ear.
+    PanelWindow {
+        visible: root.proxBlank
+        anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-proximity"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+        MouseArea {
+            objectName: "proximity-guard"
+            anchors.fill: parent
+            enabled: root.proxBlank
+            hoverEnabled: true
+            preventStealing: true
+        }
     }
 
     // An alarm during a call

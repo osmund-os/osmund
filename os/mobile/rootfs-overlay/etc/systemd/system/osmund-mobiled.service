@@ -5,7 +5,7 @@ Before=osmund-wm-mobile.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/osmund-mobile daemon --state-out /run/osmund/mobile-state.json --interval-secs 5
+ExecStart=/usr/local/bin/osmund-mobile daemon --state-out /run/osmund/mobile-state.json --interval-secs 300
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

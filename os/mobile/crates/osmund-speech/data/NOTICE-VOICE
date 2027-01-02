@@ -1,0 +1,9 @@
+The file `model` for spoken answers holds the weights of Phonon 31M for English, by Gradium, commit
+a924866d9e6e2ad91fc3c797d3ef28587f021026 of huggingface.co/gradium/phonon-31m-en, and the voices Maeve and Alfie, commit
+6eb682034a8b7ddf8b0cc14664975b93f1bcb403 of huggingface.co/gradium/phonon-voices.
+Licence of both: Apache License 2.0 (LICENCE-VOICE). Selling it, alone or in a product, is allowed.
+
+Changed for OSmund: in 8 bits, in another file format, with the voices worked out beforehand (osmund-voice-convert).
+
+Phonon builds on Pocket TTS and the Mimi codec by Kyutai. Its makers ask that it is not used to pass for a real person
+or to deceive listeners about who is speaking.

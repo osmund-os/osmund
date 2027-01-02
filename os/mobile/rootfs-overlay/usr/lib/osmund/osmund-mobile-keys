@@ -80,7 +80,9 @@ def take_screenshot():
 RUN = pathlib.Path("/run/osmund")
 STATE = RUN / "buttons.json"
 PHONE_RUNTIME = "/run/osmund-phone"
-state = {"seq": 0, "screen_off": False}
+BACKLIGHT_ROOT = pathlib.Path("/sys/class/backlight")
+IIO_ROOT = pathlib.Path("/sys/bus/iio/devices")
+state = {"seq": 0, "screen_off": False, "dimmed": False, "prox_near": False}
 
 
 def tell(**what):
@@ -91,15 +93,108 @@ def tell(**what):
     STATE.write_text(json.dumps(state) + "\n")
 
 
-def toggle_screen():
-    """Off locks as well, so waking always lands on the lock screen."""
-    tell(event="power", screen_off=not state["screen_off"])
-    if state["screen_off"]:
+class Backlight:
+    """Real backlight dimmer and blanker (/sys/class/backlight/*).
+
+    Dims ~10 s before inactivity timeout and restores the user's exact brightness on any
+    touch, key press, or wake. Never writes 0 so OLED DSI panels stay responsive on wake.
+    """
+
+    def __init__(self, root=None):
+        self.root = root
+        self.saved = None
+        self.dimmed = False
+        self.blanked = False
+
+    def _device(self):
+        base = self.root if self.root is not None else BACKLIGHT_ROOT
+        try:
+            for d in sorted(base.iterdir()):
+                b = d / "brightness"
+                m = d / "max_brightness"
+                if b.exists() and m.exists():
+                    return b, m
+        except OSError:
+            pass
+        return None, None
+
+    def _read_pair(self):
+        b, m = self._device()
+        if b is None:
+            return None, None, None, None
+        try:
+            cur = int(b.read_text().strip())
+            mx = max(1, int(m.read_text().strip()))
+            floor = max(1, mx // 200 + 1)
+            return b, cur, mx, floor
+        except (OSError, ValueError):
+            return None, None, None, None
+
+    def dim(self):
+        if self.dimmed or self.blanked:
+            return False
+        b, cur, _mx, floor = self._read_pair()
+        if b is None:
+            self.dimmed = True
+            return True
+        if self.saved is None:
+            self.saved = cur
+        target = max(floor, min(cur, max(floor, cur // 8)))
+        try:
+            b.write_text(f"{target}\n")
+        except OSError:
+            pass
+        self.dimmed = True
+        return True
+
+    def screen_blank(self):
+        b, cur, _mx, floor = self._read_pair()
+        if b is not None:
+            if self.saved is None:
+                self.saved = cur
+            try:
+                b.write_text(f"{floor}\n")
+            except OSError:
+                pass
         try:
             pathlib.Path("/sys/kernel/osmund_sun/level").write_text("0")
         except OSError:
             pass
-    print(f"osmund-mobile-keys: screen {'off and locked' if state['screen_off'] else 'on'}", flush=True)
+        self.blanked = True
+        self.dimmed = False
+
+    def restore(self):
+        changed = self.dimmed or self.blanked or self.saved is not None
+        b, _cur, _mx, _floor = self._read_pair()
+        if b is not None and self.saved is not None:
+            try:
+                b.write_text(f"{self.saved}\n")
+            except OSError:
+                pass
+        self.saved = None
+        self.dimmed = False
+        self.blanked = False
+        return changed
+
+
+backlight = Backlight()
+
+
+def set_screen_off(off, event="power"):
+    """Off locks as well, so waking always lands on the lock screen."""
+    if off:
+        backlight.screen_blank()
+        tell(event=event, screen_off=True, dimmed=False)
+        print(f"osmund-mobile-keys: screen off and locked ({event})", flush=True)
+    else:
+        backlight.restore()
+        tell(event=event, screen_off=False, dimmed=False, prox_near=False)
+        print(f"osmund-mobile-keys: screen on ({event})", flush=True)
+
+
+def toggle_screen():
+    """Off locks as well, so waking always lands on the lock screen."""
+    set_screen_off(not state["screen_off"], event="power")
 
 
 def asked():
@@ -254,6 +349,33 @@ def screen_off_after():
         return 120
 
 
+DIM_LEAD = 10.0
+
+
+def idle_step(now, used, limit, screen_off, dimmed, is_busy):
+    """Decide whether to dim, turn off, or wait based on inactivity.
+
+    Returns (action, next_deadline) where action is one of:
+      "none" | "dim" | "off" | "busy"
+    """
+    if screen_off or limit <= 0:
+        return "none", None
+    dim_lead = min(DIM_LEAD, limit / 3.0)
+    dim_at = used + max(1.0, limit - dim_lead)
+    off_at = used + float(limit)
+    if now >= off_at:
+        if is_busy():
+            return "busy", None
+        return "off", None
+    if now >= dim_at:
+        if is_busy():
+            return "busy", None
+        if not dimmed:
+            return "dim", off_at
+        return "none", off_at
+    return "none", dim_at
+
+
 TOUCHED = RUN / "touched"
 
 
@@ -265,6 +387,188 @@ def say_touched():
         pass
 
 
+ACTIVE_CALL_STATES = {"active", "dialling", "dialing", "alerting", "calling"}
+
+
+def earpiece_call_active():
+    """True only when a call is active/dialling AND audio is on the earpiece (not speaker or Bluetooth)."""
+    telephony = pathlib.Path(PHONE_RUNTIME) / "telephony.json"
+    try:
+        data = json.loads(telephony.read_text())
+        call = data.get("call")
+        audio = data.get("audio") or {}
+        if isinstance(call, dict):
+            cstate = str(call.get("state", "")).lower()
+            ringing = call.get("ringing") is True
+            if not ringing and cstate in ACTIVE_CALL_STATES:
+                if audio.get("speaker") is True or audio.get("speaker_on") is True:
+                    return False
+                if audio.get("bluetooth") is True or audio.get("headset") is True:
+                    return False
+                if str(audio.get("route", "")).lower() in ("speaker", "bluetooth", "headset"):
+                    return False
+                return True
+            return False
+    except (OSError, ValueError, TypeError):
+        pass
+    for state_file in ("/run/osmund-modem/state.json", "/run/omamobile-sit/state.json"):
+        try:
+            data = json.loads(pathlib.Path(state_file).read_text())
+            calls = data.get("calls") or []
+            audio = data.get("audio") or {}
+            if any(str(c.get("state", "")).lower() in ACTIVE_CALL_STATES for c in calls if isinstance(c, dict)):
+                if audio.get("speaker") is True or audio.get("speaker_on") is True:
+                    return False
+                if audio.get("bluetooth") is True or audio.get("headset") is True:
+                    return False
+                if str(audio.get("route", "")).lower() in ("speaker", "bluetooth", "headset"):
+                    return False
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return False
+
+
+EV_ABS = 0x03
+EV_SW = 0x05
+SW_FRONT_PROXIMITY = 0x0B
+ABS_DISTANCE = 0x19
+ABS_MT_SLOT = 0x2F
+ABS_MT_TOUCH_MAJOR = 0x30
+ABS_MT_TOUCH_MINOR = 0x31
+ABS_MT_POSITION_X = 0x35
+ABS_MT_POSITION_Y = 0x36
+ABS_MT_TRACKING_ID = 0x39
+ABS_MT_PRESSURE = 0x3A
+
+
+def find_proximity_input_devices():
+    """Linux input proximity devices (SW_FRONT_PROXIMITY / ABS_DISTANCE), if exposed by the kernel."""
+    fds = []
+    for name in sorted(pathlib.Path("/sys/class/input").glob("event*/device/name")):
+        try:
+            text = name.read_text().strip().lower()
+            if "prox" in text:
+                fds.append(os.open(f"/dev/input/{name.parts[-3]}", os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+    return fds
+
+
+def read_iio_proximity(root=None):
+    """Read Linux IIO proximity sensor if present. Returns True (near), False (far), or None (no sensor)."""
+    base = root if root is not None else IIO_ROOT
+    try:
+        devs = sorted(base.glob("iio:device*"))
+    except OSError:
+        return None
+    for dev in devs:
+        for attr in ("in_proximity_raw", "in_proximity0_raw", "in_proximity_input"):
+            p = dev / attr
+            if not p.exists():
+                continue
+            try:
+                val = float(p.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            thresh = None
+            for tname in ("in_proximity_nearlevel", "events/in_proximity_thresh_value", "in_proximity0_nearlevel"):
+                tp = dev / tname
+                if tp.exists():
+                    try:
+                        thresh = float(tp.read_text().strip())
+                        break
+                    except (OSError, ValueError):
+                        pass
+            if thresh is not None:
+                return val >= thresh
+            return val > 0
+    return None
+
+
+class EarTouchProximity:
+    """Real multi-touch ear/cheek coverage detector for s6sy761 (Pixel 6 Pro).
+
+    On gs101/raven the optical TMD3719 sits behind AoC USF with no Linux IIO node yet.
+    During an active earpiece call, s6sy761 reports real ABS_MT_TOUCH_MAJOR / MINOR /
+    POSITION_Y / multi-slot events. Large upper-screen contacts or multi-contact upper-screen
+    cheek/ear presses immediately trigger near=True and hold briefly on lift to avoid flicker.
+    """
+
+    UPPER_Y = 2100          # Upper two-thirds of the 1440x3120 Pixel 6 Pro display
+    MULTI_UPPER_Y = 1800    # Upper ~58% for multi-point ear/cheek contact
+    MAJOR_NEAR = 28         # Normal fingertip is ~6-18; ear/cheek is >= 28
+    MAJOR_COMBO = 20
+    MINOR_COMBO = 16
+    RELEASE_DELAY = 1.2     # Seconds of clear screen after ear moves away
+
+    def __init__(self):
+        self.slot = 0
+        self.slots = {}
+        self.near = False
+        self.last_ear_at = 0.0
+
+    def reset(self):
+        self.slots.clear()
+        self.near = False
+        self.last_ear_at = 0.0
+
+    def _slot_is_ear(self, info):
+        y = info.get("y")
+        major = info.get("major", 0)
+        minor = info.get("minor", 0)
+        in_upper = y is None or y <= self.UPPER_Y
+        if not in_upper:
+            return False
+        return major >= self.MAJOR_NEAR or (major >= self.MAJOR_COMBO and minor >= self.MINOR_COMBO)
+
+    def _any_ear_contact(self):
+        active = list(self.slots.values())
+        if not active:
+            return False
+        if any(self._slot_is_ear(s) for s in active):
+            return True
+        if len(active) >= 2 and any((s.get("y") is None or s.get("y") <= self.MULTI_UPPER_Y) for s in active):
+            return True
+        return False
+
+    def feed(self, data, now, active_call):
+        for off in range(0, len(data) - len(data) % EVENT_SIZE, EVENT_SIZE):
+            _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
+            if etype != EV_ABS:
+                continue
+            if code == ABS_MT_SLOT:
+                self.slot = val
+            elif code == ABS_MT_TRACKING_ID:
+                if val >= 0:
+                    self.slots.setdefault(self.slot, {})["id"] = val
+                else:
+                    self.slots.pop(self.slot, None)
+            elif code == ABS_MT_TOUCH_MAJOR:
+                self.slots.setdefault(self.slot, {})["major"] = val
+            elif code == ABS_MT_TOUCH_MINOR:
+                self.slots.setdefault(self.slot, {})["minor"] = val
+            elif code == ABS_MT_POSITION_X:
+                self.slots.setdefault(self.slot, {})["x"] = val
+            elif code == ABS_MT_POSITION_Y:
+                self.slots.setdefault(self.slot, {})["y"] = val
+            elif code == ABS_MT_PRESSURE:
+                self.slots.setdefault(self.slot, {})["pressure"] = val
+        return self.evaluate(now, active_call)
+
+    def evaluate(self, now, active_call):
+        if not active_call:
+            self.near = False
+            return False
+        if self._any_ear_contact():
+            self.last_ear_at = now
+            self.near = True
+            return True
+        if self.near and (now - self.last_ear_at) >= self.RELEASE_DELAY:
+            self.near = False
+        return self.near
+
+
 def busy():
     """A call, sound playing, or the assistant using an app while its owner watches: leave the screen alone."""
     try:
@@ -272,6 +576,12 @@ def busy():
         if now.get("using") is True and not now.get("yours"):
             return True
     except (OSError, ValueError):
+        pass
+    try:
+        tel = json.loads((pathlib.Path(PHONE_RUNTIME) / "telephony.json").read_text())
+        if isinstance(tel.get("call"), dict):
+            return True
+    except (OSError, ValueError, TypeError):
         pass
     for state_file in ("/run/osmund-modem/state.json", "/run/omamobile-sit/state.json"):
         try:
@@ -320,7 +630,10 @@ def act(what):
         elif what == "screenshot":
             take_screenshot()
         elif what in ("menu", "search", "assistant", "camera", "silent", "half"):
-            tell(event="action", name=what, screen_off=False if what in ("menu", "assistant", "half") else state["screen_off"])
+            wake = what in ("menu", "assistant", "half")
+            if wake:
+                backlight.restore()
+            tell(event="action", name=what, screen_off=False if wake else state["screen_off"], dimmed=False if wake else state["dimmed"])
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"osmund-mobile-keys: {what} did not work: {type(exc).__name__}", flush=True)
 
@@ -347,14 +660,40 @@ def main():
     both_at = None           # since when both are
 
     touches = find_touch_devices()
+    prox_fds = find_proximity_input_devices()
+    prox_input_near = False
+    ear_prox = EarTouchProximity()
     look_again = 0.0
     used = time.monotonic()
     pace = Pace()
     taps = Taps()
 
     while True:
-        # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
-        r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None or both_at is not None else 0.5 if pace.level == "touch" else 5)
+        now = time.monotonic()
+        earpiece = earpiece_call_active()
+        limit = screen_off_after()
+        next_deadline = None
+        if not state["screen_off"] and limit > 0:
+            dim_lead = min(DIM_LEAD, limit / 3.0)
+            dim_at = used + max(1.0, limit - dim_lead)
+            off_at = used + float(limit)
+            next_deadline = off_at if backlight.dimmed else dim_at
+
+        # Often only while a button is down, to time it, or during an earpiece call for proximity.
+        # Otherwise the wait is long, for the battery.
+        calm = 60 if state["screen_off"] and pace.level == "off" and touches and not earpiece else 5
+        if earpiece:
+            timeout = 0.2
+        elif power_down_at is not None or waiting is not None or volume_down_at is not None or both_at is not None:
+            timeout = 0.05
+        elif pace.level == "touch":
+            timeout = 0.5
+        else:
+            timeout = calm
+        if next_deadline is not None and not earpiece:
+            timeout = min(timeout, max(0.05, next_deadline - now))
+
+        r, _, _ = select.select(fds + touches + prox_fds, [], [], timeout)
         now = time.monotonic()
         if not touches and now >= look_again:
             # At start the touchscreen's driver may come later than this program, and it can go and come back
@@ -363,30 +702,86 @@ def main():
                 used = now
                 print("osmund-mobile-keys: touchscreen found", flush=True)
         if r:
-            used = now
-            pace.touched(now)
+            key_event = any(f in fds for f in r)
+            touch_event = any(f in touches for f in r)
+            if key_event or (not state["screen_off"] and touch_event and not state["prox_near"]):
+                used = now
+                if not state["screen_off"] and backlight.dimmed:
+                    backlight.restore()
+                    tell(event="undim", dimmed=False)
+            # A dark screen in a pocket is touched all the time. That is no reason to hurry
+            if (not state["screen_off"] and not state["prox_near"]) or key_event:
+                pace.touched(now)
+            else:
+                pace.settle(now, True)
         else:
-            pace.settle(now, state["screen_off"])
+            pace.settle(now, state["screen_off"] or state["prox_near"])
+
+        for fd in [f for f in r if f in prox_fds]:
+            r.remove(fd)
+            try:
+                data = os.read(fd, EVENT_SIZE * 64)
+                for off in range(0, len(data) - len(data) % EVENT_SIZE, EVENT_SIZE):
+                    _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
+                    if etype == EV_SW and code == SW_FRONT_PROXIMITY:
+                        prox_input_near = val != 0
+                    elif etype == EV_ABS and code == ABS_DISTANCE:
+                        prox_input_near = val == 0
+            except BlockingIOError:
+                pass
+            except OSError:
+                prox_fds.remove(fd)
+                os.close(fd)
+
         for fd in [f for f in r if f in touches]:
             r.remove(fd)
             try:
+                data = os.read(fd, EVENT_SIZE * 512)
+                ear_prox.feed(data, now, earpiece)
                 landed = taps.landed
-                if taps.feed(os.read(fd, EVENT_SIZE * 512), now) and typing_wanted(taps.y):
+                if taps.feed(data, now) and typing_wanted(taps.y) and not state["prox_near"]:
                     tell(event="tap")
-                if taps.landed != landed:
+                if taps.landed != landed and not state["prox_near"]:
                     say_touched()
             except BlockingIOError:
                 pass
             except OSError:
                 touches.remove(fd)
                 os.close(fd)
-        if not state["screen_off"] and touches and now - used > 25:
-            limit = screen_off_after()
-            if limit and now - used >= limit:
-                if busy():
-                    used = now
-                else:
-                    toggle_screen()
+
+        # In-call proximity: real IIO / input proximity if present, plus Pixel 6 Pro ear-touch geometry
+        if earpiece:
+            iio_near = read_iio_proximity()
+            ear_near = ear_prox.evaluate(now, True)
+            want_near = bool((iio_near is True) or prox_input_near or ear_near)
+        else:
+            ear_prox.evaluate(now, False)
+            want_near = False
+        if want_near != state["prox_near"]:
+            if want_near:
+                backlight.screen_blank()
+                tell(event="proximity", prox_near=True)
+                print("osmund-mobile-keys: proximity near -> screen blanked", flush=True)
+            else:
+                if not state["screen_off"]:
+                    backlight.restore()
+                used = now
+                tell(event="proximity", prox_near=False)
+                print("osmund-mobile-keys: proximity far -> screen restored", flush=True)
+
+        # Inactivity screen dim -> screen off & auto-lock
+        action, _ = idle_step(now, used, limit, state["screen_off"], backlight.dimmed, busy)
+        if action == "busy":
+            used = now
+            if backlight.dimmed:
+                backlight.restore()
+                tell(event="undim", dimmed=False)
+        elif action == "dim":
+            if backlight.dim():
+                tell(event="dim", dimmed=True)
+                print("osmund-mobile-keys: inactivity dim", flush=True)
+        elif action == "off":
+            set_screen_off(True, event="timeout")
         if waiting is not None and now - waiting >= TWICE:
             waiting = None
             toggle_screen()
@@ -461,7 +856,15 @@ def main():
                         volume_down_at = None
                     if code == KEY_POWER:
                         if power_down_at is not None and not combo_used and not long_done:
-                            if waiting is not None:
+                            if state["prox_near"]:
+                                ear_prox.reset()
+                                prox_input_near = False
+                                if not state["screen_off"]:
+                                    backlight.restore()
+                                used = now
+                                tell(event="proximity", prox_near=False)
+                                print("osmund-mobile-keys: power cleared proximity blank", flush=True)
+                            elif waiting is not None:
                                 waiting = None
                                 act(chosen("power_double"))
                             # Only waits for a second press when that would do something
@@ -469,6 +872,7 @@ def main():
                                 waiting = now
                             else:
                                 toggle_screen()
+                                used = now
                         power_down_at = None
                         combo_used = False
 

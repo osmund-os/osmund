@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Loads the camera's drivers, in the order they need, once the phone is up. If the phone stopped while they were
+# loading last time, they stay out until /var/lib/osmund/camera-trouble is deleted.
+set -eu
+mark=/var/lib/osmund/camera-trouble
+[ -e /proc/device-tree/soc@0/csis@1a450000/compatible ] || { echo "no camera in this device tree"; exit 0; }
+[ ! -e "$mark" ] || { echo "the phone stopped while the camera started last time: left out. See $mark"; exit 0; }
+date > "$mark"; sync "$mark"
+modprobe gpio-s2mpg11
+modprobe slg51000-regulator
+modprobe imx386
+modprobe phy_gs201_mipi_dcphy_rx
+modprobe gs201_csis cam_khz=664000 int_khz=533000
+sleep 5
+rm -f "$mark"; sync
+echo "camera ready"

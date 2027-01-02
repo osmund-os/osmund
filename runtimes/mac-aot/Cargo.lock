@@ -63,6 +63,7 @@ dependencies = [
  "obuntu-bridge-surface",
  "obuntu-bridge-wayland",
  "obuntu-macho",
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
@@ -208,6 +209,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "obuntu-bridge-uikit"
+version = "0.1.0"
+dependencies = [
+ "obuntu-abi-darwin",
+ "obuntu-abi-foundation",
+ "obuntu-abi-objc",
+ "obuntu-bridge-appkit",
+ "obuntu-bridge-cg",
+ "obuntu-bridge-gpu",
+]
+
+[[package]]
 name = "obuntu-bridge-wayland"
 version = "0.1.0"
 dependencies = [
@@ -283,6 +296,7 @@ dependencies = [
  "obuntu-bridge-print",
  "obuntu-bridge-security",
  "obuntu-bridge-swiftui",
+ "obuntu-bridge-uikit",
  "obuntu-bridge-wayland",
  "obuntu-bridge-webkit",
  "obuntu-macho",
@@ -300,6 +314,9 @@ dependencies = [
 [[package]]
 name = "obuntu-platform"
 version = "0.1.0"
+dependencies = [
+ "osmund-abi-core",
+]
 
 [[package]]
 name = "obuntu-platform-windows"
@@ -317,3 +334,14 @@ version = "0.1.0"
 dependencies = [
  "obuntu-platform",
 ]
+
+[[package]]
+name = "osmund-abi-core"
+version = "0.1.0"
+dependencies = [
+ "osmund-core",
+]
+
+[[package]]
+name = "osmund-core"
+version = "0.1.0"

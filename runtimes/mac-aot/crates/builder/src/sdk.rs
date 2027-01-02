@@ -577,6 +577,16 @@ fn build_standard_buckets<'a>() -> BTreeMap<String, LibraryBucket<'a>> {
     add_framework(&mut m, "CoreData", "A", &[]);
     add_framework(
         &mut m,
+        "UIKit",
+        "A",
+        &[
+            "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+            "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+        ],
+    );
+    add_framework(
+        &mut m,
         "AppKit",
         "C",
         &[
@@ -791,6 +801,9 @@ fn classify_symbol(sym: &str) -> &'static str {
     {
         return "AppKit";
     }
+    if s.starts_with("UI") && s.chars().nth(2).is_some_and(|c| c.is_ascii_uppercase()) {
+        return "UIKit";
+    }
     if s.starts_with("NS") && s.chars().nth(2).is_some_and(|c| c.is_ascii_uppercase()) {
         return "Foundation";
     }
@@ -858,6 +871,9 @@ fn classify_objc_class(cls: &str) -> &'static str {
     }
     if cls.starts_with("SwiftUI") || cls.contains("HostingView") || cls.contains("HostingController") {
         return "SwiftUI";
+    }
+    if cls.starts_with("UI") && cls.chars().nth(2).is_some_and(|c| c.is_ascii_uppercase()) {
+        return "UIKit";
     }
     if is_appkit_class(cls) {
         return "AppKit";

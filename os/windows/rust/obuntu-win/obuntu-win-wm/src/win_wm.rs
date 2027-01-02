@@ -1702,7 +1702,7 @@ fn try_qs_ipc(target: &str, func: &str, args: &[&str]) -> bool {
 }
 
 fn spawn_obuntu_linux_cmd(cmd: &str, args: &[&str]) {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     if exe.is_file() {
         let mut c = Command::new(exe);
         c.args(["linux", "cmd", cmd])
@@ -1716,7 +1716,7 @@ fn launch_palette() {
     if try_qs_ipc("launcher", "open", &["root"]) {
         return;
     }
-    let exe = sibling_exe("obuntu-win-shell.exe");
+    let exe = sibling_exe("osmund-win-shell.exe");
     if exe.is_file() {
         let _ = Command::new(exe).arg("--palette").spawn();
     }
@@ -1751,7 +1751,7 @@ fn launch_monitor() {
 }
 
 fn launch_shell_overlay(flag: &str) {
-    let exe = sibling_exe("obuntu-win-shell.exe");
+    let exe = sibling_exe("osmund-win-shell.exe");
     if exe.is_file() {
         let _ = Command::new(exe).arg(flag).spawn();
     }
@@ -1762,14 +1762,14 @@ fn launch_capture_snip() {
 }
 
 fn launch_capture_full() {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     if exe.is_file() {
         let _ = Command::new(exe).args(["capture", "--save-default"]).spawn();
     }
 }
 
 fn launch_capture_window() {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     if exe.is_file() {
         let _ = Command::new(exe)
             .args(["capture", "--window", "--save-default"])
@@ -2126,8 +2126,8 @@ unsafe fn maybe_intercept_file_dialog(hwnd: HWND) {
         }
 
         let files_exe = obuntu_win_core::theme::resolve_sibling_exe(
-            "obuntu-win-files.exe",
-            "obuntu-win-files.exe",
+            "osmund-win-files.exe",
+            "osmund-win-files.exe",
         );
         if !files_exe.is_file() {
             return;
@@ -2852,7 +2852,7 @@ fn dispatch_external_hotkey(hotkey_id: i32) -> bool {
         HK_NOTIFY_DND => spawn_obuntu_linux_cmd("obuntu-notify-ctl", &["dnd", "toggle"]),
         HK_UPDATES => launch_shell_overlay("--updates"),
         HK_AI_STOP => {
-            let exe = sibling_exe("obuntu-win.exe");
+            let exe = sibling_exe("osmund-win.exe");
             if exe.is_file() {
                 let _ = Command::new(exe)
                     .args(["ai", "stop"])
@@ -4421,7 +4421,7 @@ pub fn run() -> Result<(), String> {
     }
 
     apply_layout();
-    // Trim initial startup working set so obuntu-win-wm idles near ~1 MB
+    // Trim initial startup working set so osmund-win-wm idles near ~1 MB
     unsafe {
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }

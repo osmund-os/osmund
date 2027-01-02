@@ -88,15 +88,15 @@ fn mirror_types() -> &'static MirrorTypes {
     })
 }
 
-extern "sysv64" fn ma_mirror(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_mirror(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().mirror_meta, state: 0 }
-}
-extern "sysv64" fn ma_display_style(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_display_style(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().ds_meta, state: 0 }
-}
-extern "sysv64" fn ma_ancestor_rep(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_ancestor_rep(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().anc_meta, state: 0 }
-}
+} }
 
 /// Writes an `Optional<String>` at `dst` (16 bytes).
 fn write_opt_string(dst: u64, label: Option<&str>) {
@@ -315,16 +315,16 @@ extern "C" fn make_no_superclass(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_no_super, make_no_superclass);
 
 fn write_mirror(dst: u64, subject_type: u64, children_box: u64, display_style: u8) {
     if !is_valid_user_ptr(dst as usize, 8) {
         return;
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let super_fn = crate::swift_entry_addr!(obuntu_aot_mirror_no_super) as u64;
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let super_fn = 0u64;
     unsafe {
         *(dst as *mut SwiftMirror) = SwiftMirror {
@@ -480,19 +480,19 @@ extern "C" fn body_mirror_superclass(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_reflecting, body_mirror_reflecting);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_init_kvp, body_mirror_init_kvp);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_init_unlabeled, body_mirror_init_unlabeled);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_subject_type, body_mirror_subject_type);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_children, body_mirror_children);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_display_style, body_mirror_display_style);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_mirror_superclass, body_mirror_superclass);
 
 static ENUM_TAGS: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -527,7 +527,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$ss6MirrorV22AncestorRepresentationO9generatedyA2DmFWC", &ENUM_TAGS[1] as *const u32 as usize),
         ("_$ss6MirrorV22AncestorRepresentationO10suppressedyA2DmFWC", &ENUM_TAGS[2] as *const u32 as usize),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

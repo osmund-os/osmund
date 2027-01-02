@@ -28,7 +28,7 @@ fn enable_timer_coalescing() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("obuntu-win-wm {}", env!("CARGO_PKG_VERSION"));
+        println!("osmund-win-wm {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -36,7 +36,7 @@ fn main() {
     {
         enable_timer_coalescing();
         if let Err(e) = win_wm::run() {
-            eprintln!("obuntu-win-wm error: {e}");
+            eprintln!("osmund-win-wm error: {e}");
             std::process::exit(1);
         }
     }
@@ -44,7 +44,7 @@ fn main() {
     #[cfg(not(windows))]
     {
         println!(
-            "obuntu-win-wm {} (Win32/DWM tiling WM — cross-compile with --target x86_64-pc-windows-gnullvm to run on Windows)",
+            "osmund-win-wm {} (Win32/DWM tiling WM — cross-compile with --target x86_64-pc-windows-gnullvm to run on Windows)",
             env!("CARGO_PKG_VERSION")
         );
     }

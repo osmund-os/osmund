@@ -27,6 +27,7 @@ members = [
     "crates/bridge/nearby",
     "crates/bridge/print",
     "crates/bridge/swiftui",
+    "crates/bridge/uikit",
     "crates/bridge/assets",
     "crates/pkg",
     "crates/builder",

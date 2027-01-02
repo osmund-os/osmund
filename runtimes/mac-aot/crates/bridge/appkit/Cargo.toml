@@ -15,6 +15,7 @@ obuntu-bridge-cg = { path = "../cg" }
 obuntu-bridge-gpu = { path = "../gpu" }
 obuntu-bridge-surface = { path = "../surface" }
 obuntu-bridge-wayland = { path = "../wayland" }
+obuntu-platform = { path = "../../core/platform" }
 obuntu-telemetry = { path = "../../core/telemetry" }
 
 [lints]

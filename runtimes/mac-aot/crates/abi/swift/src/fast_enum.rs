@@ -50,9 +50,9 @@ fn fast_enum_meta() -> &'static FastEnumMeta {
     })
 }
 
-extern "sysv64" fn ma_fast_enum(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_fast_enum(_req: usize) -> MetadataResponse {
     MetadataResponse { value: fast_enum_meta().meta, state: 0 }
-}
+} }
 
 fn sel(name: &[u8]) -> *const c_char {
     sel_registerName(name.as_ptr() as *const c_char)
@@ -190,18 +190,18 @@ extern "C" fn body_newtype_to_custom_any_hashable(f: &mut SwiftFrame) {
     crate::any_hashable::wrap(f.indirect, raw_buf.as_mut_ptr() as u64, raw_ty, raw_hash_wt);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_objc_make_iterator, body_objc_make_iterator);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_fast_enum_init, body_fast_enum_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_fast_enum_next, body_fast_enum_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_fm_enumerator_at_url, body_file_manager_enumerator_at_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_newtype_to_any_hashable, body_newtype_to_custom_any_hashable);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn fast_enum_iter_wt() -> usize {
     let any_ty = lookup_known_mangled_type("yp").map(|p| p as usize).unwrap_or(0);
     build_wt(
@@ -214,12 +214,12 @@ fn fast_enum_iter_wt() -> usize {
     )
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn provide_fast_enum_st(_conf: usize, _meta: usize) -> Option<usize> {
     Some(fast_enum_iter_wt())
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn lookup_fast_enum(meta: usize, proto: usize) -> Option<usize> {
     if meta == fast_enum_meta().meta as usize && proto == protocol("St") as usize {
         return Some(fast_enum_iter_wt());
@@ -235,7 +235,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$s10Foundation25NSFastEnumerationIteratorVN", (m.meta as usize) - 8),
         ("_$s10Foundation25NSFastEnumerationIteratorVWV", metadata_vwt(m.meta) as usize),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

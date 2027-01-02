@@ -270,7 +270,7 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "supports_vision": True,
         "supports_json_schema": True,
         "env_key": "OPENROUTER_API_KEY",
-        "extra_headers": {"HTTP-Referer": "https://obuntu.local", "X-Title": "Obuntu AI"},
+        "extra_headers": {"HTTP-Referer": "https://osmund.uk", "X-Title": "OSmund AI"},
     },
     "opencode-zen": {
         "kind": "cloud",
@@ -660,7 +660,7 @@ def store_api_key(provider_id: str, api_key: str) -> str:
             r = subprocess.run(
                 [
                     "secret-tool", "store",
-                    f"--label=Obuntu AI ({provider_id})",
+                    f"--label=OSmund AI ({provider_id})",
                     "service", KEYRING_SERVICE,
                     "provider", provider_id,
                 ],
@@ -2901,7 +2901,7 @@ def model_catalog(cfg: dict[str, Any] | None = None, *, hw: dict[str, Any] | Non
                     act = _fix("Download", ["obuntu-voice-models", "download", v["id"]], "download")
                 if v.get("downloading") is not None:
                     txt = f"Downloading… {v.get('downloading')}%"
-                add({"spec": "", "voice_spec": f"{role}:{v['id']}", "provider": "obuntu-voice", "provider_name": "Obuntu voice",
+                add({"spec": "", "voice_spec": f"{role}:{v['id']}", "provider": "obuntu-voice", "provider_name": "OSmund voice",
                      "kind": "voice", "model": v["id"], "label": v.get("name") or v["id"],
                      "note": v.get("detail") or v.get("note", ""), "size_gb": gb,
                      "tags": ["voice", role, "local", "private", v.get("runtime", ""), *(["gguf", "llm"] if llm else ["speech"]),

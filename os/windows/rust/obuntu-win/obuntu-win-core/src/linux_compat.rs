@@ -127,6 +127,44 @@ pub fn render_windows_obuntu_menu_json() -> String {
                 ]
             }),
         );
+        // Replaces "Next window layout", which could only step through layouts blindly.
+        if let Some(items) = menus
+            .get_mut("look.windows")
+            .and_then(|m| m.get_mut("items"))
+            .and_then(|v| v.as_array_mut())
+        {
+            items.retain(|it| it.get("id").and_then(|v| v.as_str()) != Some("layout"));
+            let choice = |value: &str, label: &str| {
+                serde_json::json!({ "value": value, "label": label, "cmd": format!("obuntu-window layout {value}") })
+            };
+            items.insert(
+                0,
+                serde_json::json!({
+                    "id": "window_layout_mode",
+                    "icon": "󰙀",
+                    "label": "Window layout",
+                    "keywords": "freedom morphglass liquid fusion tiling master floating",
+                    "state": "obuntu-window layout status",
+                    "choices": [
+                        choice("freedom", "Freedom"),
+                        choice("morphglass", "MorphGlass"),
+                        choice("tiling", "Tiling"),
+                        choice("master", "Master")
+                    ]
+                }),
+            );
+            items.insert(
+                1,
+                serde_json::json!({
+                    "id": "morphglass_freedom",
+                    "icon": "󰙀",
+                    "label": "MorphGlass on Freedom: on / off",
+                    "keywords": "morphglass liquid fusion magnetic join windows",
+                    "state": "obuntu-morphglass state",
+                    "action": "obuntu-morphglass toggle"
+                }),
+            );
+        }
         if let Some(items) = menus
             .get_mut("system.menu")
             .and_then(|m| m.get_mut("items"))
@@ -459,6 +497,7 @@ pub const NATIVE_LINUX_SHIMS: &[(&str, &str)] = &[
     ("obuntu-notify-ctl", "obuntu-notify-ctl"),
     ("obuntu-display", "obuntu-display"),
     ("obuntu-window", "obuntu-window"),
+    ("obuntu-morphglass", "obuntu-morphglass"),
     ("obuntu-dock", "obuntu-dock"),
     ("obuntu-theme-set", "obuntu-theme-set"),
     ("obuntu-mem", "obuntu-mem"),

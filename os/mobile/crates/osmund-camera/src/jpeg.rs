@@ -82,28 +82,44 @@ struct Bits {
 }
 
 impl Bits {
+    /// At most 32 bits at a time.
     fn put(&mut self, value: u32, len: u32) {
         self.hold = self.hold << len | u64::from(value);
         self.held += len;
-        while self.held >= 8 {
-            self.held -= 8;
-            let b = (self.hold >> self.held) as u8;
-            self.out.push(b);
-            if b == 0xff {
-                self.out.push(0);
+        if self.held >= 32 {
+            self.held -= 32;
+            let word = (self.hold >> self.held) as u32;
+            // A byte of all ones needs a zero behind it. Most words have none
+            if word.to_be_bytes().iter().all(|b| *b != 0xff) {
+                self.out.extend(word.to_be_bytes());
+            } else {
+                word.to_be_bytes().into_iter().for_each(|b| self.byte(b));
             }
         }
-        self.hold &= (1 << self.held) - 1;
     }
 
-    fn code(&mut self, c: (u16, u8)) {
-        self.put(u32::from(c.0), u32::from(c.1));
+    fn byte(&mut self, b: u8) {
+        self.out.push(b);
+        if b == 0xff {
+            self.out.push(0);
+        }
     }
 
-    /// The bits that follow a size: negative numbers are written one below.
-    fn number(&mut self, v: i32, size: u32) {
-        let v = if v < 0 { v + (1 << size) - 1 } else { v };
-        self.put(v as u32, size);
+    /// A code, and behind it the bits of a number: negative ones are written one below.
+    fn number(&mut self, c: (u16, u8), v: i32, size: u32) {
+        let v = (v + (v >> 31)) as u32 & ((1 << size) - 1);
+        self.put(u32::from(c.0) << size | v, u32::from(c.1) + size);
+    }
+
+    fn end(mut self) -> Vec<u8> {
+        let pad = (8 - self.held % 8) % 8;
+        self.hold = self.hold << pad | ((1 << pad) - 1);
+        self.held += pad;
+        while self.held > 0 {
+            self.held -= 8;
+            self.byte((self.hold >> self.held) as u8);
+        }
+        self.out
     }
 }
 
@@ -111,59 +127,154 @@ fn size_of(v: i32) -> u32 {
     32 - v.unsigned_abs().leading_zeros()
 }
 
+/// Eight numbers worked on together
+type Eight = [f32; 8];
+
+/// The cosine transform down all eight columns at once. Each pair of rows is added and subtracted first: the sums
+/// only matter to the even results, the differences only to the odd ones.
+#[inline(always)]
+fn columns(b: &[Eight; 8], cos: &[[f32; 8]; 8]) -> [Eight; 8] {
+    let (mut sum, mut less) = ([[0f32; 8]; 4], [[0f32; 8]; 4]);
+    for y in 0..4 {
+        for x in 0..8 {
+            sum[y][x] = b[y][x] + b[7 - y][x];
+            less[y][x] = b[y][x] - b[7 - y][x];
+        }
+    }
+    let mut out = [[0f32; 8]; 8];
+    for (u, out) in out.iter_mut().enumerate() {
+        let (from, c) = (if u % 2 == 0 { &sum } else { &less }, &cos[u]);
+        for x in 0..8 {
+            out[x] = from[0][x] * c[0] + from[1][x] * c[1] + from[2][x] * c[2] + from[3][x] * c[3];
+        }
+    }
+    out
+}
+
+#[inline(always)]
+fn flip(b: &[Eight; 8]) -> [Eight; 8] {
+    std::array::from_fn(|y| std::array::from_fn(|x| b[x][y]))
+}
+
 struct Coder {
     cos: [[f32; 8]; 8],
-    divide: [[f32; 64]; 2],
+    /// One over each step, lying on its side as the transform leaves the numbers
+    divide: [[Eight; 8]; 2],
     dc: [[(u16, u8); 256]; 2],
     ac: [[(u16, u8); 256]; 2],
 }
 
+/// Where each number of the zigzag is when rows and columns are swapped
+const SIDEWAYS: [usize; 64] = {
+    let mut out = [0; 64];
+    let mut i = 0;
+    while i < 64 {
+        out[i] = ZIGZAG[i] % 8 * 8 + ZIGZAG[i] / 8;
+        i += 1;
+    }
+    out
+};
+
 impl Coder {
-    fn block(&self, bits: &mut Bits, px: &[f32; 64], kind: usize, last: &mut i32) {
-        let mut half = [0f32; 64];
+    fn block(&self, bits: &mut Bits, px: &[Eight; 8], kind: usize, last: &mut i32) {
+        let t = columns(&flip(&columns(px, &self.cos)), &self.cos);
+        // To the nearest whole number: added to this, a number's lowest bits are its whole part
+        const WHOLE: f32 = 12_582_912.0;
+        let mut q = [[0i32; 8]; 8];
         for y in 0..8 {
-            for u in 0..8 {
-                half[y * 8 + u] = (0..8).map(|x| px[y * 8 + x] * self.cos[u][x]).sum();
+            for x in 0..8 {
+                q[y][x] = (t[y][x] * self.divide[kind][y][x] + WHOLE).to_bits() as i32
+                    - WHOLE.to_bits() as i32;
             }
         }
-        let mut q = [0i32; 64];
-        for v in 0..8 {
-            for u in 0..8 {
-                let s: f32 = (0..8).map(|y| half[y * 8 + u] * self.cos[v][y]).sum();
-                q[v * 8 + u] = (s * self.divide[kind][v * 8 + u]).round() as i32;
-            }
-        }
+        let q = q.as_flattened();
         let step = q[0] - *last;
         *last = q[0];
         let size = size_of(step);
-        bits.code(self.dc[kind][size as usize]);
-        bits.number(step, size);
-        let mut zeros = 0;
-        for &z in &ZIGZAG[1..] {
-            let v = q[z];
-            if v == 0 {
-                zeros += 1;
-                continue;
-            }
+        bits.number(self.dc[kind][size as usize], step, size);
+        let mut there = 0u64;
+        for (k, &at) in SIDEWAYS.iter().enumerate().skip(1) {
+            there |= u64::from(q[at] != 0) << k;
+        }
+        let ac = &self.ac[kind];
+        let mut before = 0;
+        while there != 0 {
+            let k = there.trailing_zeros();
+            there &= there - 1;
+            let mut zeros = k - before - 1;
+            before = k;
             while zeros > 15 {
-                bits.code(self.ac[kind][0xf0]);
+                bits.number(ac[0xf0], 0, 0);
                 zeros -= 16;
             }
+            let v = q[SIDEWAYS[k as usize]];
             let size = size_of(v);
-            bits.code(self.ac[kind][zeros << 4 | size as usize]);
-            bits.number(v, size);
-            zeros = 0;
+            bits.number(ac[(zeros << 4 | size) as usize], v, size);
         }
-        if zeros > 0 {
-            bits.code(self.ac[kind][0]);
+        if before < 63 {
+            bits.number(ac[0], 0, 0);
         }
     }
 }
 
+/// What is to be written: rows of pixels with red, green and blue at these places in each.
+trait Pixels: Sync {
+    fn size(&self) -> (usize, usize);
+    /// One row, as three rows of numbers
+    fn row(&self, y: usize, to: [&mut [f32]; 3]);
+}
+
+impl Pixels for Picture {
+    fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+    fn row(&self, y: usize, [r, g, b]: [&mut [f32]; 3]) {
+        let from = self.rgb[y * self.width * 3..].as_chunks::<3>().0;
+        for (((r, g), b), p) in r.iter_mut().zip(g).zip(b).zip(from) {
+            (*r, *g, *b) = (p[0].into(), p[1].into(), p[2].into());
+        }
+    }
+}
+
+/// B, G, R and a spare byte: the screen's pixels
+struct Screen<'a>(usize, usize, &'a [[u8; 4]]);
+
+impl Pixels for Screen<'_> {
+    fn size(&self) -> (usize, usize) {
+        (self.0, self.1)
+    }
+    fn row(&self, y: usize, [r, g, b]: [&mut [f32]; 3]) {
+        let from = &self.2[y * self.0..];
+        for (((r, g), b), p) in r.iter_mut().zip(g).zip(b).zip(from) {
+            (*r, *g, *b) = (p[2].into(), p[1].into(), p[0].into());
+        }
+    }
+}
+
+/// Writes the screen's pixels as JPEG.
+pub fn encode_screen(
+    (w, h): (usize, usize),
+    pixels: &[[u8; 4]],
+    quality: u8,
+    threads: usize,
+) -> Result<Vec<u8>, String> {
+    if pixels.len() != w * h {
+        return Err(format!("{} pixels aren't {w}x{h}", pixels.len()));
+    }
+    write(&Screen(w, h, pixels), quality, threads)
+}
+
 /// Writes a picture as JPEG. `quality` is 1 to 100.
 pub fn encode(p: &Picture, quality: u8) -> Result<Vec<u8>, String> {
-    let (w, h) = (p.width, p.height);
-    if w == 0 || h == 0 || w > 65535 || h > 65535 || p.rgb.len() != w * h * 3 {
+    if p.rgb.len() != p.width * p.height * 3 {
+        return Err(format!("{} bytes aren't a picture", p.rgb.len()));
+    }
+    write(p, quality, cores::threads(8))
+}
+
+fn write(p: &impl Pixels, quality: u8, threads: usize) -> Result<Vec<u8>, String> {
+    let (w, h) = p.size();
+    if w == 0 || h == 0 || w > 65535 || h > 65535 {
         return Err(format!("can't write a {w}x{h} picture as JPEG"));
     }
     let quality = u32::from(quality.clamp(1, 100));
@@ -184,7 +295,9 @@ pub fn encode(p: &Picture, quality: u8) -> Result<Vec<u8>, String> {
     }
     let coder = Coder {
         cos,
-        divide: tables.map(|t| t.map(|v| 1.0 / f32::from(v))),
+        divide: tables.map(|t| {
+            std::array::from_fn(|y| std::array::from_fn(|x| 1.0 / f32::from(t[x * 8 + y])))
+        }),
         dc: [codes(&DC_LUMA), codes(&DC_CHROMA)],
         ac: [codes(&AC_LUMA), codes(&AC_CHROMA)],
     };
@@ -222,48 +335,69 @@ pub fn encode(p: &Picture, quality: u8) -> Result<Vec<u8>, String> {
     part(0xdd, &(w.div_ceil(16) as u16).to_be_bytes());
     part(0xda, &[3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0]);
 
-    let row = |my: usize| {
+    let wide = w.next_multiple_of(16);
+    let row = |top: usize| {
         let mut bits = Bits {
             out: Vec::with_capacity(w * 4),
             hold: 0,
             held: 0,
         };
+        let mut luma = vec![0f32; wide * 16];
+        let mut chroma = [vec![0f32; wide / 2 * 8], vec![0f32; wide / 2 * 8]];
+        let mut rgb = [0; 3].map(|_| vec![0f32; wide]);
+        for (y, luma) in luma.chunks_exact_mut(wide).enumerate() {
+            let [r, g, b] = &mut rgb;
+            p.row(
+                (top + y).min(h - 1),
+                [&mut r[..w], &mut g[..w], &mut b[..w]],
+            );
+            for c in [&mut *r, &mut *g, &mut *b] {
+                let edge = c[w - 1];
+                c[w..].fill(edge);
+            }
+            let (r, g, b) = (&r[..wide], &g[..wide], &b[..wide]);
+            for x in 0..wide {
+                luma[x] = 0.299 * r[x] + 0.587 * g[x] + 0.114 * b[x] - 128.0;
+            }
+            let [blue, red] = &mut chroma;
+            let at = y / 2 * (wide / 2);
+            let (blue, red) = (&mut blue[at..][..wide / 2], &mut red[at..][..wide / 2]);
+            if y % 2 == 0 {
+                blue.fill(0.0);
+                red.fill(0.0);
+            }
+            let (r, g, b) = (
+                r.as_chunks::<2>().0,
+                g.as_chunks::<2>().0,
+                b.as_chunks::<2>().0,
+            );
+            for (x, (blue, red)) in blue.iter_mut().zip(red).enumerate() {
+                let (r, g, b) = (r[x][0] + r[x][1], g[x][0] + g[x][1], b[x][0] + b[x][1]);
+                *blue += (-0.168_736 * r - 0.331_264 * g + 0.5 * b) * 0.25;
+                *red += (0.5 * r - 0.418_688 * g - 0.081_312 * b) * 0.25;
+            }
+        }
+        let square = |plane: &[f32], line: usize, x: usize, y: usize| -> [Eight; 8] {
+            std::array::from_fn(|i| {
+                plane[(y + i) * line + x..]
+                    .first_chunk::<8>()
+                    .copied()
+                    .unwrap_or_default()
+            })
+        };
         let mut last = [0i32; 3];
-        for mx in (0..w).step_by(16) {
-            let mut luma = [[0f32; 64]; 4];
-            let mut blue = [0f32; 64];
-            let mut red = [0f32; 64];
-            for y in 0..16 {
-                let sy = (my + y).min(h - 1);
-                for x in 0..16 {
-                    let i = (sy * w + (mx + x).min(w - 1)) * 3;
-                    let (r, g, b) = (
-                        f32::from(p.rgb[i]),
-                        f32::from(p.rgb[i + 1]),
-                        f32::from(p.rgb[i + 2]),
-                    );
-                    luma[y / 8 * 2 + x / 8][y % 8 * 8 + x % 8] =
-                        0.299 * r + 0.587 * g + 0.114 * b - 128.0;
-                    let c = y / 2 * 8 + x / 2;
-                    blue[c] += (-0.168_736 * r - 0.331_264 * g + 0.5 * b) / 4.0;
-                    red[c] += (0.5 * r - 0.418_688 * g - 0.081_312 * b) / 4.0;
-                }
+        for x in (0..wide).step_by(16) {
+            for (dx, dy) in [(0, 0), (8, 0), (0, 8), (8, 8)] {
+                coder.block(&mut bits, &square(&luma, wide, x + dx, dy), 0, &mut last[0]);
             }
-            for l in &luma {
-                coder.block(&mut bits, l, 0, &mut last[0]);
+            for (c, last) in chroma.iter().zip(&mut last[1..]) {
+                coder.block(&mut bits, &square(c, wide / 2, x / 2, 0), 1, last);
             }
-            coder.block(&mut bits, &blue, 1, &mut last[1]);
-            coder.block(&mut bits, &red, 1, &mut last[2]);
         }
-        if bits.held > 0 {
-            let pad = 8 - bits.held;
-            bits.put((1 << pad) - 1, pad);
-        }
-        bits.out
+        bits.end()
     };
     let count = h.div_ceil(16);
     let mut done: Vec<Vec<u8>> = vec![Vec::new(); count];
-    let threads = cores::threads(8);
     cores::share(done.iter_mut().enumerate(), threads, |(n, r)| {
         *r = row(n * 16)
     });

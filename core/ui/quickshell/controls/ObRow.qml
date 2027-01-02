@@ -20,7 +20,7 @@ Item {
     property bool selected: false      // keyboard focus
     property bool chevron: false
     property color tint: Theme.c.fg
-    property int height_: sublabel !== "" ? 46 : Theme.rowH
+    property int height_: sublabel !== "" ? (Theme.phone ? Theme.rowH + 12 : 46) : Theme.rowH
     property string semanticId: ""
     signal clicked()
     signal hovered()

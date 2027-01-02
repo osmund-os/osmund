@@ -23,7 +23,7 @@ pub struct Lens {
     pub photo: (usize, usize),
     pub live: (usize, usize),
     pub black: u16,
-    /// Clockwise quarter turns to stand upright. To check on the phone.
+    /// Clockwise quarter turns to stand upright..
     pub turns: u8,
     /// It faces you: the viewfinder shows a mirror's picture, saved photos and videos don't
     pub mirror: bool,
@@ -43,7 +43,7 @@ pub const LENSES: &[Lens] = &[Lens {
     photo: (4032, 3016),
     live: (2016, 1508),
     black: 64,
-    turns: 3,
+    turns: 1,
     mirror: false,
 }];
 

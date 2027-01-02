@@ -16,6 +16,7 @@ fonts-inter
 fonts-noto-color-emoji
 tailscale
 firefox
+libavcodec-extra
 dbus-daemon
 pipewire
 pipewire-pulse

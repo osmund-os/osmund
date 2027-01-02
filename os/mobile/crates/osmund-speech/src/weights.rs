@@ -102,6 +102,10 @@ impl Weights {
         }
     }
 
+    pub fn has(&self, name: &str) -> bool {
+        self.about["parts"].get(name).is_some()
+    }
+
     pub fn raw(&self, name: &str) -> Result<&[u8]> {
         let (at, rows, cols, _) = self.part(name)?;
         self.bytes

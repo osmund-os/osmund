@@ -63,6 +63,7 @@ shot key
 press keyboard-talk
 sees "it listens, and shows what it hears" 'See you at six outside'
 shot listening
+[[ "$(ipc ipc call assistant whereabouts)" == *'"listens":true'* ]] && ok "the assistant is told, so it says nothing now" || no "the assistant isn't told"
 for end in "a call:call active:call" "the lock:lock true:lock false" "the keyboard going:away true:away false"; do
   IFS=: read -r name do undo <<< "$end"
   # shellcheck disable=SC2086

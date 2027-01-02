@@ -212,9 +212,9 @@ fn observation_class() -> &'static BoxClass<Mutex<Option<Observation>>> {
         c
     })
 }
-extern "sysv64" fn observation_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn observation_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: observation_class().md as *const c_void, state: 0 }
-}
+} }
 
 /// `NSKeyValueObservedChange<Value> { kind, newValue: Value?, oldValue: Value?, isPrior }`.
 static CHANGE: Spec = Spec {

@@ -81,9 +81,11 @@ The inner loop is two `sdot` for 32 products, written by the compiler from plain
 
 ### Names
 
-A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: everyone in Contacts by their whole and first names, the installed apps, and 150 places in the UK (`data/places`). The engine asks `telephony` for the contacts itself when listening starts, and waits 0.7 s at most. They stay in memory, and no file or log gets them.
+A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: everyone in Contacts by their whole and first names, the installed apps, and places in the UK with the lines of the Tube (`data/places`). The engine asks `telephony` for the contacts itself when listening starts, and waits 0.7 s at most. They stay in memory, and no file or log gets them.
 
 Measured with 237 names to expect, on 49 read sentences with names in them (Farringdon, Gaiman, Kayleigh, Seth Bolster): 22 names right without help, 40 with the help it gives (1.5 a piece), 44 with more (2.5). The names that were said were on the list, so this is the best case. The ordinary recordings got no clearer and no worse with the same list: 6.6, 15.5, 12.4 and 9.8 wrong words in a hundred, against 6.5, 15.0, 13.0 and 9.2 without.
+
+**Lines of the Tube.** "Victoria Line" came out as "Victoria Lowe". With the ten lines in the list, written both ways, 80 of 81 sentences that name one are right, against 64 before (Piccadilly 9 of 9 instead of 2, Bakerloo 8 instead of 0). The 324 ordinary recordings got no worse: 6.5, 15.4, 12.2 and 8.9 wrong words in a hundred (in the order of the table above), against 6.6, 15.4, 12.4 and 9.3 without the lines.
 
 ## Voice typing
 
@@ -102,22 +104,45 @@ Said, and typed as a mark: full stop, comma, question mark, exclamation mark, co
 
 The shell's requests are `talk`, `talk` with `"on": false`, and `hush` (see [`KEYBOARD.md`](./KEYBOARD.md)). Tests: `test-keyboard.py` types into real programs, `test-keyboard-voice.sh` presses the key in the real phone session. Both use a stand-in for the engine: no microphone, no sound.
 
-## Speaking back
+## Spoken answers
 
-Not built. What there is:
+Off until its owner turns on "Say short answers aloud" in Settings, Assistant. Our own engine, `osmund-voice`, in the same crate: no `unsafe`, no C, nothing sent.
 
-| Voice | Licence | Size | UK voices | To run it ourselves |
-| :-- | :-- | --: | :-- | :-- |
-| [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) | Apache-2.0, [its voices](https://huggingface.co/gradium/phonon-voices) too | 65 MB | yes, 8 or more | Takes letters, not sounds. A transformer and a decoder for its sound format (Mimi) |
-| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | Apache-2.0 | about 80 MB in 8 bits | 8, its makers grade them B- to D | Needs every word as sounds first: a dictionary, and rules for the words it lacks. What others use for that (espeak-ng) is GPL |
-| [Piper](https://huggingface.co/rhasspy/piper-voices), by voice | the recordings decide: Cori and Alba CC BY 4.0, Alan not for sale | about 60 MB each | yes | The same need for sounds |
-| [Pocket TTS](https://huggingface.co/kyutai/pocket-tts) | CC BY 4.0 | 100 M numbers | not checked | What Phonon was made from |
+**When it is quiet:** in Silent, in a call, while something rings, while a microphone listens (the assistant's or the keyboard's), and when the shell can't say what is going on. A finger anywhere on the screen, the power button, Stop, closing the sheet or a new request ends it, program and all. `osmund-assistant/src/aloud.rs` looks every 50 ms; the shell is asked in a thread of its own, so that a slow answer can't keep a finger waiting.
 
-Suggested: Phonon 31M. It needs no dictionary, and its small transformer can use this crate's matrices and file format. New would be the decoder that turns its frames into sound, and a reader for numbers, dates and money in the British way. Its English figures come from its makers, and nobody here has listened to its UK voices.
+**What is said:** up to about 220 letters, in whole sentences. Of a longer answer the beginning, and then "The rest is on the screen". `src/reading.rs` turns figures into words the British way: 7:30, £3.50, 3/4/2026 (the third of April), 07700 900123. Links and signs for the eye are left out. Answers in the AI app's threads are not said. The text goes to the voice on its stdin: it is in no list of programs, and in no file but the assistant's own log.
+
+### The model
+
+[Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) for English, commit `a924866d`, with two British voices from [phonon-voices](https://huggingface.co/gradium/phonon-voices), Maeve and Alfie. **Both are Apache-2.0: selling is allowed**, with the licence and notice that go with them (`data/NOTICE-VOICE`). There are 15 British voices; each more is 6 MB.
+
+| | |
+| :-- | --: |
+| Model file, 8 bits, two voices | 48 MB |
+| Program | 0.7 MB |
+| Memory while it speaks, and none after | 65 MB |
+| Products for a second of speech | 3.6 thousand million |
+
+**Is our engine right?** In full, without chance in it, it made the same number of steps as the published network, and sound that differs by 51 to 81 dB less than it is loud (three sentences). `tests/voice.rs` checks it in CI with a tiny random model.
+
+**Can it be understood?** 40 typical answers, 290 words, were written to files and read by our own speech engine: 11 words wrong for each voice, in 8 bits and in full alike. About half of those are the listener's spelling ("reign" for "rain"). Nobody has listened to it yet: nothing was played.
+
+**Speed.** Not measured on the phone. The speech engine managed 9 thousand million products a second there, so a second of speech should take about 0.4 s, and the first word should come 0.2 to 0.3 s after the answer. If the phone is too busy to keep ahead, it makes more before it begins, so words don't break up. To measure, without a sound:
+
+    OSMUND_VOICE_MODEL=./model ./osmund bench
+
+| File | Where it goes |
+| :-- | :-- |
+| the program | `/usr/lib/osmund/voice/osmund` |
+| `voices`, their names, one to a line | `/usr/lib/osmund/voice/voices` |
+| `model`, with its licence and notice | `/usr/share/osmund/voice/` |
+
+To make the model again: `osmund-voice-convert <folder> model maeve=<file> alfie=<file>`, with `model.safetensors`, `config.json` and `tokenizer.json` of Phonon, and `voices/6PWnV0Nq4wu7RVBT.safetensors` and `voices/X6NceqF285Gr04gb.safetensors`.
 
 ## Not tested
 
 - On the phone: heat, battery, and its own microphone with this model.
 - Real noise: a car, a street, wind, music. Far away from the phone. Children.
 - Voice typing with a real voice on the phone.
+- Spoken answers on the phone, and how they sound to a person.
 - More than English. Names from outside Britain were only tried in small numbers.

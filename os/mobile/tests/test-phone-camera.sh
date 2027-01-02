@@ -61,7 +61,7 @@ while not ended():
         f, inode = os.open(path, os.O_RDONLY | os.O_NOFOLLOW), s.st_ino
     w, h, row, kind, n, at = header(f)
     if n in (0, last): continue
-    assert (w, h) in ((252, 188), (300, 400)) and (row, kind) == (w * 4, 0) and at >= 64, (w, h, row, kind, at)
+    assert (w, h) in ((142, 188), (300, 400)) and (row, kind) == (w * 4, 0) and at >= 64, (w, h, row, kind, at)
     p = os.pread(f, row * h, at)
     if header(f)[4] - n not in (0, 1): late += 1; continue
     # The test's picture is grey, two shades in turn (the frame's low bits differ)
