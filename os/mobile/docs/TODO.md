@@ -17,8 +17,8 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Camera | The ultrawide lens takes photos since 1 January 2027; its drivers don't load by themselves yet. A complete app: `feat/mobile-camera-app`. The other three lenses have no driver |
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | The keyboard is on the phone, swipe typing off by default. Colour emoji needs the shell to read CBDT fonts |
-| Notifications: pull-down and lock screen | Being built: `feat/mobile-notifications` |
-| Bluetooth page: pair, connect, call sound | Being built: `feat/mobile-bluetooth` |
+| Notifications: cards, pull-down and lock screen | Built and tested in a nested session: `feat/mobile-notifications`. Still to be tried on the phone. A chat app out of sight is frozen and can't notify yet. How it works: NOTIFICATIONS.md |
+| Bluetooth page: pair, connect, call sound | Built, not yet on the phone: `feat/mobile-bluetooth`. The kernel needs low-energy and RFCOMM switched on for newer keyboards and watches, and for calls. Calls could go to a headset by wire; that is off, with steps to try it in BLUETOOTH.md |
 | Battery life: real sleep, freezing, fewer wake-ups | Being built: `feat/mobile-battery-life`. Real sleep is worked out on paper first |
 | Graphics chip | Passed every step on the phone on 1 January 2027: no wrong pixel, 92 pictures a second at 572 MHz ([GPU.md](GPU.md)). Sway, Firefox and web apps draw with it (`/etc/osmund/mobile/use-gpu`); other apps stay on the processor: `feat/mobile-gpu` |
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |
@@ -26,5 +26,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | eSIM, 5G, 4G and Wi-Fi calling | Not started; Lebara's network refuses 4G calling on this SIM |
 | Updates and backup | Next. Today's updater (off on the phone) replaces only the screens, in Python, and trusts the download's own checksum. Wanted: one signed update for screens, programs and system, tried before it is kept, with the way back; and a backup of the person's own things |
 | App store | The installer and its menu are on the phone. A list of our own: not started |
-| Calculator, notes, calendar, photos, weather | Being built: `feat/mobile-everyday-apps`. Maps: not started |
+| Calculator, notes, calendar, photos, weather | Built in `feat/mobile-everyday-apps`, tried only in sealed tests on a computer: EVERYDAY.md. Weather is made up until Jordan chooses a source: WEATHER.md. Still to do: playing the camera's own videos, two fingers in our engine |
+| Maps | Not started |
+| Room in our engine | It stops at 16,384 items without a word, and the phone's pages were at 14,700. Now 13,050 (1 January 2027). The limit should go up, and say so when it is reached |
 | Distance sensor, auto-rotate, GPS, NFC | Not started |

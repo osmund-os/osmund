@@ -525,7 +525,9 @@ fn files_open_the_right_way() {
     assert_eq!((p["w"].as_u64(), p["h"].as_u64()), (Some(600), Some(400)));
     assert!(Path::new(p["file"].as_str().unwrap()).exists());
     page.ask(json!({ "cmd": "small", "paths": [folder.join("p.png"), folder.join("a.xyz")], "side": 48 }));
-    let small = [page.hear("small"), page.hear("small")];
+    // More than one works at them, so either can be first
+    let mut small = [page.hear("small"), page.hear("small")];
+    small.sort_by_key(|s| s["file"] == "");
     assert!(
         small[0]["file"].as_str().unwrap().ends_with(".png") && small[1]["file"] == "",
         "{small:?}"
@@ -585,5 +587,30 @@ fn drives_show_and_the_phones_own_parts_never() {
             { "id": "mmcblk1p1", "name": "Memory card", "card": true, "path": "" },
             { "id": "sdb1", "name": "My stick", "card": false, "path": "/media/me/My stick" },
         ])
+    );
+}
+
+#[test]
+fn photos_finds_a_wanted_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = Page::new("/nonexistent/flea", dir);
+    let pics = page.home().join("Pictures");
+    let first = pics.join("IMG_20270101_080000.png");
+    let second = pics.join("IMG_20270102_090000.png");
+    image::RgbImage::new(4, 4).save(&first).unwrap();
+    image::RgbImage::new(4, 4).save(&second).unwrap();
+    // Newest first: second is 0, first is 1
+    page.ask(json!({ "cmd": "photos", "path": first }));
+    let got = page.hear("photos");
+    assert_eq!(
+        (got["n"].as_u64(), got["at"].as_i64(), got["asked"].as_str()),
+        (Some(2), Some(1), first.to_str())
+    );
+    let missing = pics.join("not-here.png");
+    page.ask(json!({ "cmd": "photos", "path": missing }));
+    let got = page.hear("photos");
+    assert_eq!(
+        (got["at"].as_i64(), got["asked"].as_str()),
+        (Some(-1), missing.to_str())
     );
 }

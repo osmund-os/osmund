@@ -4,7 +4,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -12,6 +12,27 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage};
 
 /// Small pictures kept from last time may take this much of the disk.
 const KEEP: u64 = 100_000_000;
+
+/// The first picture of a video that is a run of JPEGs, as our camera's are.
+fn first_of(path: &Path) -> Option<DynamicImage> {
+    let mut b = vec![];
+    File::open(path)
+        .ok()?
+        .take(4_000_000)
+        .read_to_end(&mut b)
+        .ok()?;
+    if !b.starts_with(b"RIFF") {
+        return None;
+    }
+    let at = b.windows(3).position(|w| w == [0xff, 0xd8, 0xff])?;
+    let mut r = ImageReader::with_format(io::Cursor::new(&b[at..]), image::ImageFormat::Jpeg);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8000);
+    limits.max_image_height = Some(8000);
+    limits.max_alloc = Some(300_000_000);
+    r.limits(limits);
+    r.decode().ok()
+}
 
 fn read(path: &Path) -> Result<DynamicImage, String> {
     let no = |_| "This picture can't be read. It may be damaged".to_string();
@@ -65,6 +86,28 @@ impl Open {
         read(path).map(Self)
     }
 
+    /// Turned by quarters to the right, then cut to a part of it.
+    pub fn turned(&self, quarters: u64, [x, y, w, h]: [f64; 4]) -> RgbImage {
+        let p = match quarters % 4 {
+            1 => self.0.rotate90(),
+            2 => self.0.rotate180(),
+            3 => self.0.rotate270(),
+            _ => self.0.clone(),
+        };
+        let (pw, ph) = (p.width(), p.height());
+        let at = |share: f64, all: u32| {
+            let share = if share.is_finite() {
+                share.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (share * f64::from(all)).round() as u32
+        };
+        let (left, top) = (at(x, pw).min(pw - 1), at(y, ph).min(ph - 1));
+        let (wide, high) = (at(w, pw).clamp(1, pw - left), at(h, ph).clamp(1, ph - top));
+        flat(&p.crop_imm(left, top, wide, high))
+    }
+
     /// All of it, as big as fits.
     pub fn whole(&self, wide: u32, high: u32) -> RgbImage {
         sized(&self.0, wide, high)
@@ -88,7 +131,8 @@ impl Open {
 /// A small square one for a list. It is kept, and made again when the file changes.
 pub fn small(path: &Path, side: u32, kept: &Path) -> Option<PathBuf> {
     let m = fs::metadata(path).ok()?;
-    if !m.is_file() || m.len() > 200_000_000 {
+    let film = crate::words::kind(&path.to_string_lossy()) == "film";
+    if !m.is_file() || (m.len() > 200_000_000 && !film) {
         return None;
     }
     let mut h = DefaultHasher::new();
@@ -97,7 +141,11 @@ pub fn small(path: &Path, side: u32, kept: &Path) -> Option<PathBuf> {
     if file.exists() {
         return Some(file);
     }
-    let picture = read(path).ok()?;
+    let picture = if film {
+        first_of(path)?
+    } else {
+        read(path).ok()?
+    };
     let (w, h) = (picture.width(), picture.height());
     let edge = w.min(h);
     let square = sized(

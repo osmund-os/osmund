@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/osmund-fingerprint",
     "crates/osmund-limiter",
     "crates/osmund-mobile",
     "crates/osmund-android-sandbox",
@@ -14,10 +15,14 @@ members = [
     "crates/osmund-camera",
     "crates/osmund-keys",
     "crates/osmund-assistant",
+    "crates/osmund-bus",
+    "crates/osmund-bluetooth",
     "crates/osmund-battery",
     "crates/osmund-text",
     "crates/osmund-files",
     "crates/osmund-speech",
+    "crates/osmund-everyday",
+    "crates/osmund-notify",
     "crates/osmund-gpu",
 ]
 # osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,

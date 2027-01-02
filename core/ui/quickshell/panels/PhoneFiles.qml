@@ -23,6 +23,7 @@ Rectangle {
     property var chosenRows: ({})      // what is known about them, by path
     signal closeRequested()
     signal openLink(string url)
+    signal datesOpened(string path)    // a calendar file
     signal appOpened()                 // another app has the file now
     signal installRequested(string path)   // an Android app was tapped
 
@@ -129,6 +130,7 @@ Rectangle {
         else if (k === "enter") files.visit("folder", e.path);
         else if (k === "show") files.viewing = { as: e.as, path: e.path, name: e.name };
         else if (k === "link") files.openLink(e.url);
+        else if (k === "dates") files.datesOpened(e.path);
         else if (k === "opened") files.appOpened();
         else if (k === "broken") { files.clear(); files.loading = false; files.wrong = e.text; }
         else if (k === "cannot" && !files.viewing) files.sheet = { kind: "cannot", title: e.text, items: [{ id: "share", name: "Share", icon: "share" }, { id: "close", name: "Close", icon: "close" }], paths: [e.path] };

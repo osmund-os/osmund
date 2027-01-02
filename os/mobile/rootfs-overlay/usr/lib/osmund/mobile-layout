@@ -14,8 +14,10 @@ import pathlib
 import sys
 
 LAYOUTS = ("osmund", "ios", "android")
+FLEA_LAYOUT = {"osmund": "osmund", "ios": "finder", "android": "files"}
 NAVS = ("gestures", "buttons")
 CFG = pathlib.Path(os.path.expanduser("~/.config/osmund/mobile-layout.json"))
+CURRENT_LAYOUT = pathlib.Path(os.path.expanduser("~/.config/osmund/current/layout.json"))
 
 
 def read() -> dict:
@@ -32,6 +34,10 @@ def write(state: dict) -> None:
     tmp = CFG.with_name(CFG.name + ".tmp")
     tmp.write_text(json.dumps({k: v for k, v in state.items() if v != "auto"}, indent=2) + "\n")
     os.replace(tmp, CFG)
+    CURRENT_LAYOUT.parent.mkdir(parents=True, exist_ok=True)
+    ctmp = CURRENT_LAYOUT.with_name(CURRENT_LAYOUT.name + ".tmp")
+    ctmp.write_text(json.dumps({"layout": state["layout"], "flea_layout": FLEA_LAYOUT[state["layout"]]}, indent=2) + "\n")
+    os.replace(ctmp, CURRENT_LAYOUT)
 
 
 def main() -> int:

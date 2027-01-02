@@ -25,13 +25,16 @@ MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
+NOTIFY_BIN=""
 BATTERY_BIN=""
 TEXT_BIN=""
 ANDROID_BINS=""
+BLUETOOTH_BIN=""
 KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
 FILES_BIN=""
+EVERYDAY_BIN=""
 FLEA_DEB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
@@ -52,12 +55,15 @@ Options:
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
+  --notify-bin <path>       Path to pre-built target-arch osmund-notify binary (notifications)
   --battery-bin <path>      Path to pre-built target-arch osmund-battery binary (what used the battery, a slower processor in the dark)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --android-bins <dir>      Folder with target-arch osmund-android-apps, -sandbox and -bridge (Android apps, without Android)
+  --bluetooth-bin <path>    Path to pre-built target-arch osmund-bluetooth binary (pairing, headphones)
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
+  --everyday-bin <path>     Path to pre-built target-arch osmund-everyday binary (Calculator, Notes, Calendar, Weather)
   --flea-deb <path>         Flea's package for the target arch: its engine, for the Files app
   --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
@@ -80,12 +86,15 @@ while [[ $# -gt 0 ]]; do
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
     --android-bins) ANDROID_BINS="${2:?}"; shift 2 ;;
+    --notify-bin) NOTIFY_BIN="${2:?}"; shift 2 ;;
+    --bluetooth-bin) BLUETOOTH_BIN="${2:?}"; shift 2 ;;
     --battery-bin) BATTERY_BIN="${2:?}"; shift 2 ;;
     --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
     --files-bin) FILES_BIN="${2:?}"; shift 2 ;;
+    --everyday-bin) EVERYDAY_BIN="${2:?}"; shift 2 ;;
     --flea-deb) FLEA_DEB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
@@ -221,6 +230,12 @@ elif [[ "${ARCH}" == "$(uname -m)" ]]; then
   chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
 fi
 
+# The fingerprint reader's program, built beside it. Off on the phone until its owner turns it on
+fingerprint_bin="$(dirname "${OSMUND_BIN:-${HOST_CLI}}")/osmund-fingerprint"
+if [[ -x "${fingerprint_bin}" && ( -n "${OSMUND_BIN}" || "${ARCH}" == "$(uname -m)" ) ]]; then
+  install -m 0755 "${fingerprint_bin}" "${ROOTFS_DIR}/usr/local/bin/osmund-fingerprint"
+fi
+
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
@@ -249,6 +264,13 @@ fi
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
 fi
+# Notifications. /usr/lib/osmund/notify starts it.
+if [[ -n "${NOTIFY_BIN}" ]]; then
+  install -m 0755 "${NOTIFY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-notify"
+fi
+if [[ -n "${BLUETOOTH_BIN}" ]]; then
+  install -m 0755 "${BLUETOOTH_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-bluetooth"
+fi
 if [[ -n "${TEXT_BIN}" ]]; then
   install -m 0755 "${TEXT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-text"
 fi
@@ -274,6 +296,10 @@ fi
 # licence and the notices of what is built into it: both must go wherever the program goes.
 if [[ -n "${FILES_BIN}" ]]; then
   install -m 0755 "${FILES_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-files"
+fi
+# Calculator, Notes, Calendar and Weather. /usr/lib/osmund/everyday starts it. Weather is made up until a source is set.
+if [[ -n "${EVERYDAY_BIN}" ]]; then
+  install -m 0755 "${EVERYDAY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-everyday"
 fi
 if [[ -n "${FLEA_DEB}" ]]; then
   flea="$(mktemp -d)"

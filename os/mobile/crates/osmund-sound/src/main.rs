@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::SignalFd;
+use osmund_sound::headset::{self, Line};
 use osmund_sound::speakers::{self, Trust};
 use osmund_sound::trial::{self, Wish};
 use osmund_sound::{aoc, downlink, notify};
@@ -23,6 +24,9 @@ const HELP: &str = "osmund-sound: the Pixel 6 Pro's sound processor and speakers
   call-level          in a call: measure for ten seconds how loud the other side arrives; keeps no sound
   call-gain [1000-1778]
                       in a call: show the sound processor's gain for it, or set it up to 5 dB higher
+  call-headset [narrow|wide]
+                      in a call: show how the line to the Bluetooth chip is set, or try the call on a headset
+                      for 15 seconds. docs/BLUETOOTH.md says what has to be in place first
   mute                mute the speakers now
   status              say whether the speakers are protected";
 
@@ -84,6 +88,10 @@ fn main() -> ExitCode {
             .parse()
             .map_err(|_| io::Error::other("a number from 1000 to 1778"))
             .and_then(|v| downlink::gain(root, Some(v))),
+        ["call-headset"] => headset::run(root, None, &|_| false),
+        ["call-headset", line] if Line::named(line).is_some() => {
+            until_stopped(|stopping| headset::run(root, Line::named(line), stopping))
+        }
         ["mute"] => {
             speakers::silence(root, "asked to");
             Ok(())

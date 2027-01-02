@@ -1,0 +1,18 @@
+[package]
+name = "osmund-bluetooth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Bluetooth on OSmund's phone: pairing that always asks, a list the shell reads, where sound goes, and the buttons on headphones."
+
+[dependencies]
+# Our own D-Bus wire, to talk to BlueZ
+osmund-bus = { path = "../osmund-bus" }
+# Safe calls to the kernel: waiting for several things at once, and ending with the shell. No C.
+rustix = { version = "1.1", features = ["event", "fs", "process"] }
+serde_json = "1"
+
+[lints]
+workspace = true

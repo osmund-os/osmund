@@ -30,14 +30,16 @@ const KEEP: [(&str, u32); 2] = [
 ];
 
 /// What a call needs set, in this order. The microphone gain is in hundredths of a bel.
-const ROUTE: [(&str, i64); 10] = [
+const ROUTE: [(&str, i64); 12] = [
     ("Voice Call Audio Enable", 1),
     ("Voice Call Mic Source", 1),
     ("Voice Call Mic Mute", 0),
     (MUTE, 0),
     ("Incall Sink Mute", 0),
     ("AoC Modem Downlink ASRC Mode", 1),
-    ("MIC HW Gain At High Power Mode (cB)", 130),
+    ("MIC DC Blocker", 1),
+    ("MIC HW Gain At High Power Mode (cB)", 180),
+    ("Incall Mic Gain (dB)", 6),
     ("MIC Record Soft Gain (dB)", 0),
     ("TDM_0_RX Mixer EP5", 1),
     ("EP4 TX Mixer INTERNAL_MIC_TX", 1),
@@ -155,12 +157,96 @@ pub fn tidy() {
     }
 }
 
+/// Conditions 16 kHz mono call recordings: removes DC offset and sub-80 Hz handling rumble,
+/// gently lifts quiet speech without boosting silence, and soft-limits peaks to prevent clipping.
+struct RecordingFilter {
+    prev_in: f32,
+    prev_out: f32,
+    gain: f32,
+}
+
+impl Default for RecordingFilter {
+    fn default() -> Self {
+        Self {
+            prev_in: 0.0,
+            prev_out: 0.0,
+            gain: 1.0,
+        }
+    }
+}
+
+impl RecordingFilter {
+    /// ~80 Hz 1st-order high-pass coefficient at 16 kHz: 1 / (1 + 2*pi*80/16000) ≈ 0.9695.
+    const HPF_ALPHA: f32 = 0.9695;
+    /// Target speech RMS (-18 dBFS).
+    const TARGET_RMS: f32 = 0.125;
+    /// Silence gate (-45 dBFS): below this, hold/decay gain towards unity so noise is not boosted.
+    const NOISE_GATE: f32 = 0.0056;
+    /// Maximum automatic lift (+12 dB).
+    const MAX_GAIN: f32 = 4.0;
+    /// Soft-limiter knee threshold.
+    const KNEE: f32 = 0.85;
+    /// Hard output ceiling (~-0.18 dBFS).
+    const CEILING: f32 = 0.98;
+
+    fn process(&mut self, pcm: &mut [u8]) {
+        let frames = pcm.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        // Pass 1: high-pass / DC blocker and block RMS measurement.
+        let mut hpf = Vec::with_capacity(frames);
+        let mut sum_sq = 0.0_f64;
+        for chunk in pcm.as_chunks::<2>().0 {
+            let x = f32::from(i16::from_le_bytes(*chunk)) / 32768.0;
+            let y = Self::HPF_ALPHA * (self.prev_out + x - self.prev_in);
+            self.prev_in = x;
+            self.prev_out = y;
+            hpf.push(y);
+            sum_sq += f64::from(y) * f64::from(y);
+        }
+        let rms = (sum_sq / frames as f64).sqrt() as f32;
+        let desired = if rms > Self::NOISE_GATE {
+            (Self::TARGET_RMS / rms).clamp(0.5, Self::MAX_GAIN)
+        } else {
+            // Gently relax towards unity during silence so room noise is never pumped.
+            1.0
+        };
+        // Smooth per-block gain: fast attack on loud speech, slow release on quiet speech.
+        let coeff = if desired < self.gain { 0.35 } else { 0.08 };
+        self.gain += coeff * (desired - self.gain);
+
+        // Pass 2: apply gain and transparent soft-knee limiter.
+        for (chunk, sample) in pcm.as_chunks_mut::<2>().0.iter_mut().zip(hpf) {
+            let scaled = sample * self.gain;
+            let limited = soft_limit(scaled, Self::KNEE, Self::CEILING);
+            let out = (limited * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
+            *chunk = out.to_le_bytes();
+        }
+    }
+}
+
+fn soft_limit(x: f32, knee: f32, ceiling: f32) -> f32 {
+    let mag = x.abs();
+    if mag <= knee {
+        x
+    } else {
+        let head = (ceiling - knee).max(1e-4);
+        let excess = (mag - knee) / head;
+        x.signum() * (knee + head * excess.tanh()).min(ceiling)
+    }
+}
+
 fn copy(mut from: Stream, mut to: Box<dyn Write + Send>, stop: &AtomicBool) {
     let mut raw = vec![0; 8192];
+    let mut filter = RecordingFilter::default();
     while !stop.load(Ordering::Relaxed) {
         let done = from
             .read(&mut raw, Duration::from_millis(200))
-            .and_then(|n| to.write_all(&raw[..n]));
+            .and_then(|n| {
+                filter.process(&mut raw[..n]);
+                to.write_all(&raw[..n])
+            });
         if let Err(e) = done {
             println!("sound: the recording stopped: {e}");
             return;
@@ -286,5 +372,80 @@ mod tests {
         m.fail("TDM_0_RX Mixer EP5");
         assert!(open_route(&m).is_err());
         assert_eq!(m.values(), start);
+    }
+
+    #[test]
+    fn recording_filter_removes_dc_offset_and_prevents_clipping() {
+        let mut filter = RecordingFilter::default();
+        // 1 second of 1 kHz speech-band tone with heavy DC offset and hot amplitude.
+        let mut pcm: Vec<u8> = (0..16_000)
+            .flat_map(|i| {
+                let tone = (std::f32::consts::TAU * 1000.0 * i as f32 / 16_000.0).sin();
+                let s = ((0.35 + 0.60 * tone) * 32767.0).clamp(-32768.0, 32767.0) as i16;
+                s.to_le_bytes()
+            })
+            .collect();
+        for chunk in pcm.chunks_mut(640) {
+            filter.process(chunk);
+        }
+        // Inspect the second half once the high-pass filter has settled.
+        let samples: Vec<i16> = pcm[16_000..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect();
+        let mean: f64 = samples.iter().map(|&s| f64::from(s)).sum::<f64>() / samples.len() as f64;
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(mean.abs() < 20.0, "DC offset should be removed, got {mean}");
+        assert!(
+            peak < 32_500,
+            "soft limiter must prevent hard clipping, got {peak}"
+        );
+    }
+
+    #[test]
+    fn recording_filter_lifts_quiet_speech_without_boosting_silence() {
+        let mut filter = RecordingFilter::default();
+        // Quiet speech at -30 dBFS (amplitude ~0.045, RMS ~0.032).
+        let mut quiet: Vec<u8> = (0..16_000)
+            .flat_map(|i| {
+                let tone = (std::f32::consts::TAU * 500.0 * i as f32 / 16_000.0).sin();
+                ((tone * 0.045 * 32767.0) as i16).to_le_bytes()
+            })
+            .collect();
+        for chunk in quiet.chunks_mut(640) {
+            filter.process(chunk);
+        }
+        let rms = |buf: &[u8]| -> f64 {
+            let s: Vec<f64> = buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
+                .collect();
+            (s.iter().map(|x| x * x).sum::<f64>() / s.len() as f64).sqrt()
+        };
+        let lifted = rms(&quiet[16_000..]);
+        assert!(
+            lifted > 0.08,
+            "quiet speech should be gently lifted towards target RMS, got {lifted}"
+        );
+
+        // Low-level room noise (-60 dBFS) should settle back towards unity, not be boosted to max.
+        let mut noise: Vec<u8> = (0..32_000)
+            .flat_map(|i| {
+                let n = (std::f32::consts::TAU * 300.0 * i as f32 / 16_000.0).sin();
+                ((n * 0.001 * 32767.0) as i16).to_le_bytes()
+            })
+            .collect();
+        for chunk in noise.chunks_mut(640) {
+            filter.process(chunk);
+        }
+        assert!(
+            filter.gain < 1.3,
+            "silence/noise should relax gain towards unity, got {}",
+            filter.gain
+        );
     }
 }

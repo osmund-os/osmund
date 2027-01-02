@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Notifications: os/mobile/crates/osmund-notify. "notify --help" lists what it does.
+exec "${OSMUND_NOTIFY_BIN:-/usr/local/bin/osmund-notify}" "$@"

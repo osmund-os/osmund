@@ -4,6 +4,7 @@ pub mod apps;
 pub mod arrivals;
 pub mod engine;
 pub mod names;
+pub mod photos;
 pub mod picture;
 pub mod places;
 pub mod serve;

@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import qs.controls
+import qs.home
 import qs.overlays
 import qs.panels
 import qs.theme
@@ -14,20 +15,24 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | install | appsettings | starting
+    property bool proxNear: false
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | bluetooth | about | calculator | notes | calendar | photos | weather | install | appsettings | starting
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
     property string hudText: ""
     property real hudLevel: -1
 
-    onLockedChanged: { if (locked) { panel = ""; assistOpen = false; } helper.locked(locked); }
+    onLockedChanged: { if (locked) { panel = ""; assistOpen = false; note = null; noteQueue = []; } helper.locked(locked); }
 
     // Calls, texts and contacts. A call has the whole screen, on the lock screen too, and lights a dark one.
     PhoneComms {
         id: link
-        onTextsChanged: root.findCode()
+        onTextsChanged: { root.findCode(); if (link.textsKnown) noter.own("messages", noter.texts(link.threads)); }
+        onRecentsChanged: root.noteCalls()
+        onMissedChanged: root.noteCalls()
         onTextArrived: name => {
+            if (noter.loaded) return;
             root.hudLevel = -1;
             root.hudText = root.locked ? "New message" : "New message from " + name;
             root.hudOpens = "messages";
@@ -36,6 +41,77 @@ ShellRoot {
         onPhaseChanged: { root.callPhase = link.phase; if (link.phase === "incoming") root.litForCall = true; else if (link.phase === "") root.litForCall = false; }
         onHiddenChanged: root.callHidden = link.hidden
         onModemChanged: root.modem = link.modem
+    }
+    // Notifications: from apps, and the phone's own. A card drops in only where nothing matters more: never on the
+    // lock screen, over a call, an alarm, a question, or anything of the assistant. Then it waits, or is only listed
+    PhoneNotes {
+        id: noter
+        onArrived: n => root.noteCame(n)
+        onChanged: {
+            root.noteDots = noter.dots;
+            root.noteRows = noter.lock.rows.length;
+            root.notesOn = noter.loaded;
+            root.noteMany = noter.many;
+            root.noteQuiet = noter.quiet.on;
+            // Read or taken back while its card is up
+            if (root.note) { const now = noter.find(root.note.id); if (now) root.note = now; else root.noteAway(); }
+        }
+    }
+    property var notes: null
+    property bool notesOn: false
+    property var noteDots: ({})
+    property int noteRows: 0
+    property int noteMany: 0
+    property bool noteQuiet: false
+    property var note: null            // on the card
+    property var noteQueue: []         // and after it: { note, at }
+    property bool noteOut: false       // the card leaves
+    property int noteStay: 6000        // ms. One that matters stays twice as long, and one with others behind it shorter
+    readonly property bool noteRoom: !root.locked && !root.dark && root.callPhase !== "incoming" && !root.callShown && !root.ringing && !root.assistOpen && !root.assistBusy && root.sheet === null && !root.volumeAll && !damage.asking && root.hudText === "" && root.panel !== "shade"
+    readonly property bool noteShown: root.note !== null && root.noteRoom && !root.noteOut
+    function noteCalls() { if (link.callsKnown) noter.own("dialer", noter.calls(link.recents, link.missed)); }
+    function noteCame(n) {
+        if (n.feel && root.callPhase === "") typist.buzz(40, 40);
+        if (!n.card || root.locked || root.dark || root.panel === "shade" || (n.own && root.panel === n.key)) return;
+        if (root.note && root.note.id === n.id && !root.noteOut) { noteTimer.restart(); return; }
+        root.noteQueue = root.noteQueue.filter(q => q.note.id !== n.id).concat([{ note: n, at: Date.now() }]).slice(-4);
+        if (!root.note) root.noteNext();
+    }
+    function noteNext() {
+        // One that could not be shown for a while is no news any more
+        const left = root.noteQueue.filter(q => Date.now() - q.at < 30000 && noter.find(q.note.id));
+        root.noteQueue = left.slice(1);
+        root.noteOut = false;
+        root.note = left.length > 0 ? left[0].note : null;
+    }
+    // While the phone slept, hours may have passed (noter.look() runs in onDarkChanged below)
+    function noteAway() { if (!root.note || root.noteOut) return; root.noteOut = true; noteNextTimer.restart(); }
+    Timer { id: noteTimer; interval: root.noteQueue.length > 0 ? Math.round(root.noteStay * 0.6) : root.note && root.note.urgency === 2 ? 2 * root.noteStay : root.noteStay; running: root.noteShown; onTriggered: root.noteAway() }
+    Timer { id: noteNextTimer; interval: Theme.normal + 40; onTriggered: root.noteNext() }
+    // Nothing to show it on for a while: it stays in the list
+    Timer { interval: 30000; running: root.note !== null && !root.noteRoom; onTriggered: { root.note = null; root.noteNext(); } }
+    // A tap opens what it is about, in front. A button only tells the app, unless that is frozen and can't hear it
+    function noteOpen(n, action) {
+        if (root.locked || !n) return;
+        if (root.note && root.note.id === n.id) root.noteAway();
+        if (n.own) {
+            noter.away(n.id);
+            if (n.key === "messages") root.writeTo(n.opens);
+            else if (n.key !== "battery") root.openApp(n.key);
+            else root.panel = "";
+            return;
+        }
+        const tap = action === "default", win = root.openApps.find(a => n.family.indexOf(a.id) >= 0) || root.openApps.find(a => String(a.app).toLowerCase() === n.key.toLowerCase());
+        if (win && (tap || win.frozen)) { root.panel = ""; root.apps(["show", String(win.id)]); }
+        else if (tap && !win) {
+            const a = home.allAppsList.find(a => String(a.id).toLowerCase() === n.key.toLowerCase());
+            if (a) home.launch(a); else { root.panel = ""; root.say(n.name + " is not open"); }
+        }
+        noter.act(n.id, action);
+    }
+    onPanelChanged: {
+        if (root.panel === "files" && noter.many > 0) noter.clear("files");
+        if (root.everydayShown && root.everydayPage !== root.panel) everydaySoon.restart();
     }
     PhoneVolume {
         id: sounds
@@ -126,7 +202,7 @@ ShellRoot {
         if (act.kind === "open") {
             if (to === "damage") { root.panel = ""; damage.start(); }
             else if (to === "share") { root.openApp("files"); root.say("Hold a file, then Share"); }
-            else if (to === "downloads") { root.openApp("files"); filesPanel.open(Quickshell.env("HOME") + "/Downloads"); }
+            else if (to === "downloads") { root.panel = ""; root.sway("exec /usr/lib/osmund/phone-files \"$HOME/Downloads\""); }
             else if (to === "remove") menuPanel.go("remove");
             else root.openApp(to);
             return;
@@ -187,7 +263,15 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.droid = android; root.question = android.question; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.notes = noter; root.droid = android; root.question = android.question; root.alarms = bells; root.assist = helper; root.getter = getting; root.blueRadio = bluez; root.blue = bluez.now; root.hearBells(); Everyday.awake = root.lookedAt; }
+
+    // Bluetooth. Only while its page is open and looked at can the phone be found, and pair
+    PhoneBluez { id: bluez; open: root.bluePage; onNowChanged: root.blue = bluez.now }
+    property var blue: ({ present: false, on: false, name: "", searching: false, devices: [], near: [], ask: null, note: { id: 0, text: "" }, playing: false, keyboard: false, outputs: [], set: { answers: true, keys_too: false } })
+    property var blueRadio: null
+    property bool blueFromSettings: false
+    readonly property bool bluePage: root.panel === "bluetooth" && !root.locked && !root.dark && !root.callShown && !root.ringShown
+    readonly property string blueLine: !root.blue.present ? "Not found" : !root.blue.on ? "Off" : root.blue.devices.filter(d => d.connected).map(d => d.name).join(", ") || "On, nothing connected"
 
     // ---- Android apps: installing, opening and what they ask (docs/ANDROID-APPS-API.md)
     PhoneAndroid {
@@ -225,6 +309,9 @@ ShellRoot {
         awake: !root.dark
         onNextShortChanged: root.hearBells()
         onRingsChanged: root.hearBells()
+        // The clocks changed, or the phone is in another zone: the calendar's reminders are at other moments
+        onOffsetChanged: Everyday.remind()
+        onMissedChanged: if (bells.loaded) noter.own("clock", noter.alarms(bells.missed))
     }
     // Once more when the session is whole: what was read before that told nobody
     function hearBells() { root.nextAlarm = bells.nextShort || ""; root.ringing = bells.rings.length > 0; root.litForRing = bells.rings.some(r => !r.quiet); }
@@ -282,6 +369,8 @@ ShellRoot {
     property var aiWaiting: null       // an answer of the AI app that nobody has seen
     function aiReady(what) {
         root.aiWaiting = what;
+        noter.own("ai", what ? [{ tag: String(what.id), stamp: "1", title: "OSmund AI has answered", body: String(what.title), count: 1, at: 0 }] : []);
+        if (noter.loaded) return;
         if (!what || (root.panel === "ai" && !root.locked)) return;
         root.hudLevel = -1;
         root.hudText = root.locked ? "OSmund AI has answered" : "OSmund AI: " + what.title;
@@ -302,6 +391,7 @@ ShellRoot {
         const bar = DisplaySafeArea.clearOf(0, 0, w, Theme.phoneBarH);
         if (root.usingShown && bar > 0) add(0, bar, w, Theme.phoneBarH);
         if (root.keysShown) add(0, tall - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
+        if (root.noteShown) add(0, DisplaySafeArea.clearOf(0, Theme.phoneBarH + 4, w, noteCard.height), w, noteCard.height);
         if (root.hudText !== "") add(0, DisplaySafeArea.clearOf(0, 56, w, 72), w, 72);
         if (root.volumeBar !== "") add(w - 78, DisplaySafeArea.clearOf(w - 78, DisplaySafeArea.low ? Math.round((tall - 300) / 2) : 300, 64, 300), 64, 300);
         if (root.ringCard) add(0, DisplaySafeArea.clearOf(0, 56, w, 136), w, 136);
@@ -310,6 +400,33 @@ ShellRoot {
     }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
     function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
+    // ---- The everyday apps. One of them is there at a time, made when it is opened and kept until another is: every
+    // page that is there takes room in our engine, which has a limit, and time at the start, which nobody has
+    readonly property var everydayApps: ["calculator", "notes", "calendar", "photos", "weather"]
+    readonly property bool everydayShown: root.everydayApps.indexOf(root.panel) >= 0
+    property string everydayPage: ""
+    readonly property bool lookedAt: !root.locked && !root.screenOff
+    onLookedAtChanged: Everyday.awake = root.lookedAt
+    property var everydayNext: null    // what to do in it once it is there
+    // The one before sees that it is hidden, and keeps what was written, before it goes
+    // First it goes, and only when its room is given back does the next one come
+    Timer { id: everydaySoon; interval: 10; onTriggered: if (root.everydayShown && root.everydayPage !== root.panel) { if (root.everydayPage === "") root.everydayPage = root.panel; else { root.everydayPage = ""; everydaySoon.restart(); } } }
+    Component { id: calculatorPage; PhoneCalculator {} }
+    Component { id: notesPage; PhoneNotebook {} }
+    Component { id: weatherPage; PhoneWeather {} }
+    Component { id: calendarPage; PhoneCalendar {} }
+    Component { id: photosPage; PhonePhotos { onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" } }
+    function openEveryday(id, what) {
+        root.everydayNext = { page: id, what: what };
+        root.panel = id;
+        if (root.everydayPage === id) root.everydayReady();
+    }
+    function everydayReady() {
+        const n = root.everydayNext, page = everyday.item;
+        if (!n || !page || n.page !== root.everydayPage) return;
+        root.everydayNext = null;
+        page.asked(n.what);
+    }
     // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
     // what is wrong. Nothing here works while the phone is locked, and nothing here can unlock it.
     IpcHandler {
@@ -333,7 +450,7 @@ ShellRoot {
         }
         function page(name: string): string {
             if (root.locked) return "Unlock the phone first";
-            if (["about", "clock", "tailscale", "assistant"].indexOf(name) >= 0) { root.panel = name; return "ok"; }
+            if (["about", "clock", "tailscale", "assistant", "bluetooth"].indexOf(name) >= 0) { root.panel = name; return "ok"; }
             root.panel = "settings";
             settingsPanel.page = name;
             if (name === "wifi") { settingsPanel.refreshWifi(); settingsPanel.scanNetworks(true); }
@@ -353,8 +470,9 @@ ShellRoot {
     property string hudOpens: ""
     // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
     onDarkChanged: {
-        Theme.awake = !root.dark;
+        Theme.awake = !root.dark && !root.proxBlank;
         if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
+        noter.look();
         offTimer.stop();
         if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
         root.apps(["light"]);
@@ -362,6 +480,7 @@ ShellRoot {
         wifiProc.running = true;
         batteryProc.running = true;
     }
+    onProxBlankChanged: Theme.awake = !root.dark && !root.proxBlank
     // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
     // off, once the black picture is on the glass
     property bool realOff: false
@@ -374,6 +493,8 @@ ShellRoot {
         onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
     }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
+    readonly property bool callEarpiece: (root.callPhase === "active" || root.callPhase === "dialling") && root.comms !== null && root.comms.audio && root.comms.audio.speaker !== true && root.comms.audio.bluetooth !== true && root.comms.audio.headset !== true
+    readonly property bool proxBlank: root.proxNear && root.callEarpiece && !root.dark
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -427,7 +548,7 @@ ShellRoot {
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
     // can't be helped, so they always have the whole screen. Home's tiles go round a patch (HomeGrid.holes)
-    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
+    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "calculator" || root.panel === "assistant" || (root.panel === "bluetooth" && bluePanel.asking)
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
     readonly property bool pageTyping: Theme.keysUp > 0
@@ -467,7 +588,9 @@ ShellRoot {
     property string keysEnter: ""
     property bool keysLines: false
     property bool keysSecret: false
-    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.shownPanel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
+    // A real keyboard is connected: ours stays away, unless Back is held or it was asked to stay
+    readonly property bool realKeys: root.blue.keyboard === true && root.blue.set.keys_too !== true
+    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway && !root.realKeys) || root.keysCalled) && root.shownPanel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
     // Our own pages have the keyboard for their boxes. When the last one closes, apps get it back: the page's keyboard
     // can't be relied on to say so, as it isn't told when the page around it goes
@@ -530,6 +653,9 @@ ShellRoot {
         const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
         if (next && !next.front) { root.panel = ""; root.apps(["show", String(next.id)]); }
     }
+    // The iOS style: notifications from the left and the middle, switches from the right. Elsewhere they share a page,
+    // and where that is too low the one with news comes first
+    function openShade(left) { shadePanel.face = (Theme.phoneIos ? left : noter.many > 0) ? "notes" : "switches"; root.panel = "shade"; }
     function goHome() { home.cancel(); if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
@@ -544,10 +670,12 @@ ShellRoot {
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
+        else if (root.everydayShown && everyday.item && everyday.item.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel === "install" && installPanel.goBack()) return;
         else if (root.panel === "appsettings") { if (!appsSettings.goBack()) root.panel = ""; }
         else if (root.panel === "starting") { android.stopOpening(); root.panel = ""; }
+        else if (root.panel === "bluetooth") { if (!bluePanel.goBack()) root.panel = root.blueFromSettings ? "settings" : ""; }
         else if (root.shownPanel === "ai" && aiPanel.goBack()) return;
         else if (root.shownPanel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
@@ -564,6 +692,7 @@ ShellRoot {
             onRead: line => {
                 const n = parseInt(line);
                 if (!(n > 0)) return;
+                if (noter.loaded) { noter.add("files", n); return; }
                 root.say(n === 1 ? "A file has arrived in Downloads" : n + " files have arrived in Downloads");
                 root.hudOpens = "files";
             }
@@ -606,6 +735,7 @@ ShellRoot {
         if (id === "install") root.install(root.apkPath);
         else if (id === "appsettings") { appsSettings.pkg = ""; panel = id; }
         else if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("flea-gui", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -623,6 +753,7 @@ ShellRoot {
                 root.buttonSeq = b.seq;
                 if (b.screen_off) root.locked = true;
                 root.screenOff = b.screen_off === true;
+                root.proxNear = b.prox_near === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
                 if (b.event === "power") {
@@ -661,6 +792,7 @@ ShellRoot {
     }
     property int battery: -1
     property int batterySaid: 0
+    property int batteryWords: 0       // the charge that was said
     property bool charging: false
     Process {
         id: batteryProc
@@ -673,7 +805,10 @@ ShellRoot {
             root.charging = w[1] === "Charging" || w[1] === "Full";
             // Said once at each step down, and again after it has charged
             const step = root.battery < 0 || root.charging ? 0 : root.battery <= 3 ? 3 : root.battery <= 5 ? 2 : root.battery <= 15 ? 1 : 0;
-            if (step > root.batterySaid) root.say(step === 3 ? "Battery " + root.battery + "%. The phone turns itself off soon" : "Battery " + root.battery + "%. Plug it in");
+            const warning = step === 3 ? "The phone turns itself off soon" : "Plug it in";
+            noter.own("battery", step > 0 ? [{ tag: "low", stamp: String(step), title: "Battery " + (step === root.batterySaid && root.batteryWords ? root.batteryWords : root.battery) + "%", body: warning, count: 1, urgency: step > 1 ? 2 : 1, at: 0 }] : []);
+            if (step !== root.batterySaid) root.batteryWords = root.battery;
+            if (step > root.batterySaid && !noter.loaded) root.say(step === 3 ? "Battery " + root.battery + "%. The phone turns itself off soon" : "Battery " + root.battery + "%. Plug it in");
             root.batterySaid = step;
         }
     }
@@ -711,8 +846,8 @@ ShellRoot {
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
             onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
-            badges: Object.assign({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms, ai: root.aiWaiting ? 1 : 0 }, root.androidBadges)
-            onAppAsked: (id, what) => { root.openApp(id); if (id === "ai" && what === "new") aiPanel.start(""); }
+            badges: Object.assign({}, root.noteDots, { dialer: root.missed, messages: root.unread, clock: root.missedAlarms, ai: root.aiWaiting ? 1 : 0 }, root.androidBadges)
+            onAppAsked: (id, what) => { if (root.everydayApps.indexOf(id) >= 0) { root.openEveryday(id, what); return; } root.openApp(id); if (id === "ai" && what === "new") aiPanel.start(""); }
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { if (id.indexOf("android.") === 0) { root.openAndroid(home.appNamed(id)); return; } root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
@@ -736,6 +871,8 @@ ShellRoot {
             font.pixelSize: Theme.phoneAndroid ? Theme.text : 17
             font.weight: Theme.phoneAndroid ? Font.Medium : Font.DemiBold
         }
+        // Something waits in the list, or nothing may disturb
+        Glyph { visible: (root.noteMany > 0 || root.noteQuiet) && !(root.callHidden && root.callPhase !== ""); x: (Theme.phoneIos ? 44 : 20) + 56; anchors.verticalCenter: parent.verticalCenter; name: root.noteQuiet ? "mute-bell" : "bell"; size: 17; ink: Theme.c.fg }
         Row {
             anchors.right: parent.right
             anchors.rightMargin: Theme.phoneIos ? 34 : 20
@@ -806,8 +943,8 @@ ShellRoot {
             property real from: 0
             onPressed: m => { from = m.y; }
             property bool pulled: false
-            onReleased: m => { pulled = m.y - from > 20; if (pulled) root.panel = "shade"; }
-            onClicked: m => { if (pulled) return; if (root.callHidden && root.callPhase !== "" && m.x > 64 && m.x < 200) link.hidden = false; else root.panel = root.panel === "shade" ? "" : "shade"; }
+            onReleased: m => { pulled = m.y - from > 20; if (pulled) root.openShade(m.x < width * 0.6); }
+            onClicked: m => { if (pulled) return; if (root.callHidden && root.callPhase !== "" && m.x > 64 && m.x < 200) link.hidden = false; else if (root.panel === "shade") root.panel = ""; else root.openShade(m.x < width * 0.6); }
         }
     }
 
@@ -955,7 +1092,7 @@ ShellRoot {
             onActed: act => root.menuAct(act)
             onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
             onPersonRequested: id => root.showPerson(id)
-            onFileRequested: (path, folder) => { root.openApp("files"); filesPanel.openFound(path, folder); }
+            onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
             onSearchRequested: words => root.searchWeb(words)
             onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
             onSaid: words => root.say(words)
@@ -978,7 +1115,14 @@ ShellRoot {
             onReleased: root.panel = ""
         }
         PhoneShade {
+            id: shadePanel
             visible: root.panel === "shade"
+            notes: root.notes
+            // While the assistant reads the screen, what strangers wrote is not on it
+            Accessible.ignored: root.assistBusy
+            onNoteOpened: n => root.noteOpen(n, "default")
+            onNotePressed: (n, action) => root.noteOpen(n, action)
+            onNoteSettings: { root.panel = "settings"; settingsPanel.page = "notifications"; }
             x: Theme.phoneOsmund ? 12 : 0
             y: Theme.phoneOsmund ? Math.max(6, root.pageDrop + 8) : 0
             width: parent.width - 2 * x
@@ -986,11 +1130,14 @@ ShellRoot {
             online: root.wifiText !== "Offline"
             network: root.wifiText === "Offline" ? "" : root.wifiText
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "bluetooth", "sun", "torch", "half", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "bluetooth", "sun", "torch", "half", "look", "settings", DisplaySafeArea.low ? "notifications" : "quiet", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
-                root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
+                root.blueFromSettings = false;
+                root.openApp(["dialer", "messages", "camera", "about", "bluetooth"].indexOf(name) >= 0 ? name : "settings");
             }
+            bt: root.blue
+            onBluetoothRequested: on => bluez.power(on)
             onLockRequested: root.locked = true
             // With nothing marked it opens the page. Only the side buttons take half the screen then: who presses them can't see
             onHalfRequested: if (DisplaySafeArea.marked) damage.flip(); else { root.panel = ""; damage.start(); }
@@ -999,6 +1146,7 @@ ShellRoot {
         PhoneSettings {
             id: settingsPanel
             openApps: root.openApps
+            notes: root.notes
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
@@ -1006,6 +1154,8 @@ ShellRoot {
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
             onOpenAssistantRequested: root.panel = "assistant"
+            bluetoothSub: root.blueLine
+            onOpenBluetoothRequested: { root.blueFromSettings = root.panel === "settings"; root.panel = "bluetooth"; }
             onDamageRequested: { root.panel = ""; damage.start(); }
             onOpenAppsRequested: { root.panel = "appsettings"; appsSettings.pkg = ""; }
         }
@@ -1037,7 +1187,7 @@ ShellRoot {
             onMessageRequested: number => root.writeTo(number)
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
-        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onInstallRequested: path => root.install(path) }
+        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onInstallRequested: path => root.install(path); onDatesOpened: path => { root.openEveryday("calendar", path); } }
         PhoneInstall { id: installPanel; visible: root.panel === "install"; anchors.fill: parent; droid: root.droid; isHome: id => home.onHome(id)
             onCloseRequested: root.panel = ""
             onOpenRequested: app => root.openAndroid(app)
@@ -1048,8 +1198,17 @@ ShellRoot {
             onOpenRequested: app => root.openAndroid(app)
             onMenuRequested: id => root.appMenu(id) }
         PhoneAndroidStart { visible: root.panel === "starting"; anchors.fill: parent; droid: root.droid; onCloseRequested: root.goBack() }
+        Loader {
+            id: everyday
+            visible: root.everydayShown && root.everydayPage === root.panel
+            anchors.fill: parent
+            active: root.everydayPage !== ""
+            sourceComponent: ({ calculator: calculatorPage, notes: notesPage, calendar: calendarPage, photos: photosPage, weather: weatherPage })[root.everydayPage] || null
+            onLoaded: root.everydayReady()
+        }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
+        PhoneBluetooth { id: bluePanel; visible: root.panel === "bluetooth"; anchors.fill: parent; anchors.bottomMargin: 0; radio: root.blueRadio; now: root.blue }
         PhoneAi {
             id: aiPanel
             visible: root.panel === "ai"
@@ -1128,7 +1287,7 @@ ShellRoot {
         PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
     }
 
-    // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
+    // Lock screen, and the OLED-black Always-On Display (AOD) when the screen is off.
     PanelWindow {
         visible: root.locked || root.dark
         anchors { top: true; bottom: true; left: true; right: true }
@@ -1137,19 +1296,32 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-lock"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        // lint-ok: OLED black keeps off pixels unlit on Always-On Display
         color: "#000000"
         PhoneLock {
-            anchors.fill: parent
             id: lockPanel
+            anchors.fill: parent
             visible: root.locked && !root.dark
-            onUnlocked: { root.locked = false; if (lockPanel.after !== "") { root.openApp(lockPanel.after); lockPanel.after = ""; } }
+            onUnlocked: { root.locked = false; const to = lockPanel.after; lockPanel.after = ""; if (to.indexOf("note:") === 0) root.noteOpen(noter.find(Number(to.slice(5))), "default"); else if (to !== "") root.openApp(to); }
             nextAlarm: root.nextAlarm
+            crowded: root.noteRows > 0
             callsProblem: link.callsProblem
             onEmergency: number => link.dial(number, "")
         }
-        // How many, never who or what
+        // What the service lets be seen here: as chosen in Settings, and never a code. A tap asks for the PIN
+        PhoneLockNotes {
+            id: lockNotes
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.noteRows > 0
+            lock: root.notes ? root.notes.lock : ({ rows: [], more: 0 })
+            most: DisplaySafeArea.low ? 2 : 4
+            x: 16
+            width: parent.width - 32
+            y: DisplaySafeArea.beside(parent.height - (Theme.phoneIos ? 148 : 96) - height, height, 0, parent.height)
+            onTapped: id => { lockPanel.after = "note:" + id; lockPanel.pinOpen = true; }
+        }
+        // How many, never who or what. Only until the notifications are there
         Text {
-            visible: root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.missed + root.unread + root.missedAlarms + (root.aiWaiting ? 1 : 0) > 0
+            visible: !root.notesOn && root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.missed + root.unread + root.missedAlarms + (root.aiWaiting ? 1 : 0) > 0
             anchors.horizontalCenter: parent.horizontalCenter
             y: DisplaySafeArea.beside(parent.height - 112 - height, height, 0, parent.height)
             text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : "", root.aiWaiting ? "1 answer from OSmund AI" : ""].filter(t => t !== "").join(" · ")
@@ -1170,7 +1342,54 @@ ShellRoot {
         PhoneCall { id: lockCall; anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
-        MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+        // Always-On Display (AOD): dimmed time + under-display fingerprint target on pure black
+        Item {
+            id: aodLayer
+            objectName: "aod-layer"
+            anchors.fill: parent
+            visible: root.dark && root.locked
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.20)
+                text: root.timeText
+                color: Theme.alpha(Theme.c.fg, 0.55)
+                font.family: Theme.font
+                font.pixelSize: 64
+                font.weight: Font.Light
+            }
+            FingerprintIcon {
+                objectName: "aod-finger-target"
+                readonly property var s: lockPanel.sensor
+                readonly property real across: s ? aodLayer.width / s.w : 1
+                readonly property real down: s ? aodLayer.height / s.h : 1
+                visible: lockPanel.aodFingerReady
+                stateMode: "aod"
+                sensorRadius: s ? Math.round(s.r * across) : 34
+                x: s ? Math.round(s.x * across) - sensorRadius : (aodLayer.width - width) / 2
+                y: s ? Math.round(s.y * down) - sensorRadius : aodLayer.height - 200
+            }
+            MouseArea { anchors.fill: parent; enabled: aodLayer.visible }
+        }
+        MouseArea { anchors.fill: parent; visible: root.dark && !root.locked; enabled: root.dark && !root.locked }
+    }
+
+    // In-call proximity blanking: darkens the screen and swallows all cheek/ear touches while held to the ear.
+    PanelWindow {
+        visible: root.proxBlank
+        anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-proximity"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+        MouseArea {
+            objectName: "proximity-guard"
+            anchors.fill: parent
+            enabled: root.proxBlank
+            hoverEnabled: true
+            preventStealing: true
+        }
     }
 
     // An alarm during a call
@@ -1299,6 +1518,37 @@ ShellRoot {
                 color: Theme.c.border
                 Rectangle { width: Math.round(parent.width * Math.max(0, root.hudLevel)); height: 8; radius: 4; color: Theme.c.accent }
             }
+        }
+    }
+
+    // A notification drops in under the status bar. It leaves by itself, or with a swipe
+    PanelWindow {
+        id: noteWin
+        property real up: root.noteShown ? 1 : 0
+        Behavior on up { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
+        visible: root.noteRoom && root.note !== null && (root.noteShown || noteWin.up > 0)
+        anchors { top: true; left: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, Theme.phoneBarH + 4, DisplaySafeArea.partW, noteCard.height); left: DisplaySafeArea.left + 10 }
+        implicitWidth: DisplaySafeArea.partW - 20
+        implicitHeight: noteCard.height
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-note"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        color: "transparent"
+        PhoneNote {
+            id: noteCard
+            dropped: true
+            width: parent.width
+            y: -Math.round((1 - noteWin.up) * height)
+            note: root.note || ({})
+            when: "now"
+            // Over a keyboard on half a screen there is little room
+            lines: DisplaySafeArea.low && (root.keysShown || root.pageTyping) ? 1 : 2
+            onOpened: root.noteOpen(root.note, "default")
+            onGone: { noter.away(root.note.id); root.noteAway(); }
+            onLifted: root.noteAway()
+            onPressed: action => root.noteOpen(root.note, action)
         }
     }
 
