@@ -1,0 +1,21 @@
+[Unit]
+Description=OSmund Workload Isolation Scheduler (prioritises compositor & shell, demotes background compilers)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/osmund-linux sched daemon --interval-ms 2000
+Restart=on-failure
+RestartSec=3
+Nice=-5
+MemoryMax=32M
+TasksMax=16
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_NICE
+
+[Install]
+WantedBy=multi-user.target
