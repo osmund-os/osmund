@@ -158,6 +158,31 @@ pub fn by_hand(total: f32) -> (f32, f32) {
     (time, (total / time).max(1.0))
 }
 
+/// How a sensor maps analogue gain codes to linear amplification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GainCurve {
+    /// Sony SMIA++/CCS: amplification = 512 / (512 - code) (codes 0..480 -> 1x..16x).
+    Sony512,
+    /// Samsung ISOCELL (e.g. S5KGN1): amplification = code / 32 (codes 32..512 -> 1x..16x).
+    Linear32,
+}
+
+impl GainCurve {
+    pub fn code(self, gain: f32) -> i32 {
+        match self {
+            Self::Sony512 => sony_code(gain),
+            Self::Linear32 => (gain.max(1.0) * 32.0).round() as i32,
+        }
+    }
+
+    pub fn gain(self, code: i32) -> f32 {
+        match self {
+            Self::Sony512 => sony_gain(code),
+            Self::Linear32 => (code.max(32) as f32) / 32.0,
+        }
+    }
+}
+
 /// Sony's gain numbers: amplification = 512 / (512 - code).
 pub fn sony_code(gain: f32) -> i32 {
     (512.0 - 512.0 / gain.max(1.0)).round() as i32
@@ -165,4 +190,23 @@ pub fn sony_code(gain: f32) -> i32 {
 
 pub fn sony_gain(code: i32) -> f32 {
     512.0 / (512 - code.clamp(0, 511)) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_curves_round_trip() {
+        assert_eq!(GainCurve::Sony512.code(1.0), 0);
+        assert_eq!(GainCurve::Sony512.code(2.0), 256);
+        assert_eq!(GainCurve::Sony512.code(16.0), 480);
+        assert!((GainCurve::Sony512.gain(480) - 16.0).abs() < 1e-5);
+
+        assert_eq!(GainCurve::Linear32.code(1.0), 32);
+        assert_eq!(GainCurve::Linear32.code(2.0), 64);
+        assert_eq!(GainCurve::Linear32.code(16.0), 512);
+        assert!((GainCurve::Linear32.gain(512) - 16.0).abs() < 1e-5);
+        assert!((GainCurve::Linear32.gain(0) - 1.0).abs() < 1e-5);
+    }
 }

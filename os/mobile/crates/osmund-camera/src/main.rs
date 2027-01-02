@@ -146,18 +146,13 @@ fn pick(name: &str) -> Result<(&'static Lens, lens::Found), String> {
 }
 
 fn list() -> Value {
-    let mut trouble = None;
-    let lenses: Vec<Value> = LENSES
-        .iter()
-        .map(|l| {
-            let ready = match lens::find(l) {
-                Ok(f) => f.is_some(),
-                Err(e) => {
-                    trouble = Some(e);
-                    false
-                }
-            };
-            json!({"lens": l.name, "sensor": l.sensor, "ready": ready,
+    let (discovered, trouble) = lens::discover();
+    let lenses: Vec<Value> = discovered
+        .into_iter()
+        .map(|d| {
+            let l = d.lens;
+            json!({"lens": l.name, "sensor": l.sensor, "facing": lens::facing(l),
+                   "ready": d.found.is_some(),
                    "photo": [l.photo.0, l.photo.1], "live": [l.live.0 / 2, l.live.1 / 2]})
         })
         .collect();
@@ -167,7 +162,8 @@ fn list() -> Value {
 /// A lens, or the saved frame that stands in for it.
 fn open(args: &Args, name: &str) -> Result<Box<dyn Eye>, String> {
     if let Some(from) = args.value("--from") {
-        return Ok(Box::new(saved(args, from)?));
+        let mirror = lens::by_name(name).map_or(name == "front", |l| l.mirror);
+        return Ok(Box::new(saved(args, from)?.with_lens(name, mirror)));
     }
     let (l, found) = pick(name)?;
     Ok(Box::new(Camera::open(l, found)?))
@@ -381,7 +377,11 @@ fn serve(args: &Args) -> Result<(), String> {
     );
     let mut there = list();
     if args.value("--from").is_some() {
-        there["lenses"][0]["ready"] = true.into();
+        if let Some(arr) = there["lenses"].as_array_mut() {
+            for entry in arr {
+                entry["ready"] = true.into();
+            }
+        }
         there["error"] = Value::Null;
     }
     there["event"] = "lenses".into();
@@ -461,6 +461,13 @@ fn serve(args: &Args) -> Result<(), String> {
     s.timing = args.has("--timing");
     s.began = began;
 
+    let ready_names: Vec<String> = there["lenses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["ready"] == true)
+        .filter_map(|l| l["lens"].as_str().map(str::to_owned))
+        .collect();
     let result = (|| {
         let mut eye = open(args, &name)?;
         loop {
@@ -468,14 +475,28 @@ fn serve(args: &Args) -> Result<(), String> {
             loop {
                 match s.run(&*eye, &commands)? {
                     Next::Quit => return Ok(()),
-                    Next::Lens(want) => match open(args, &want) {
-                        Ok(other) => {
-                            eye = other;
-                            break;
+                    Next::Lens(want) => {
+                        let target = if want == "flip" {
+                            let refs: Vec<&str> = ready_names.iter().map(String::as_str).collect();
+                            match lens::flip_target(eye.name(), &refs) {
+                                Some(next) => next.to_owned(),
+                                None => {
+                                    s.say(&json!({"event": "error", "message": "No other lens is ready to switch to"}))?;
+                                    continue;
+                                }
+                            }
+                        } else {
+                            want
+                        };
+                        match open(args, &target) {
+                            Ok(other) => {
+                                eye = other;
+                                break;
+                            }
+                            // The lens on screen keeps running
+                            Err(e) => s.say(&json!({"event": "error", "message": e}))?,
                         }
-                        // The lens on screen keeps running
-                        Err(e) => s.say(&json!({"event": "error", "message": e}))?,
-                    },
+                    }
                 }
             }
             allowed()?;

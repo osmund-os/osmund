@@ -2,6 +2,7 @@
 //! os/mobile/tests/camera-vm-test.sh as root in a virtual machine, never on a real one.
 
 use osmund_camera::develop::{self, Look};
+use osmund_camera::exposure::GainCurve;
 use osmund_camera::lens::{self, Lens, LENSES};
 use osmund_camera::media::{self, Graph};
 use osmund_camera::raw::{Bayer, Packing, Raw};
@@ -36,6 +37,7 @@ fn pretend(
         black: 0,
         turns: 0,
         mirror: false,
+        gain: GainCurve::Sony512,
     }
 }
 

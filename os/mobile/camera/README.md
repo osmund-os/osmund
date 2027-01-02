@@ -5,12 +5,13 @@ Status: built and tested on the laptop. On the phone only runbook steps 0 and 1 
 | Path | What | Licence |
 |---|---|---|
 | [FINDINGS.md](FINDINGS.md) | How the four cameras are wired, with sources | MIT |
+| [MULTI-CAMERA-RAVEN.md](MULTI-CAMERA-RAVEN.md) | Verified 4-camera hardware map, patches and multi-lens bring-up for Pixel 6 Pro (`raven`) | MIT |
 | [RUNBOOK.md](RUNBOOK.md) | The steps to run on the phone, in order | MIT |
 | [INTERFACE.md](INTERFACE.md) | How the camera app talks to `osmund-camera` | MIT |
 | `../crates/osmund-camera` | Capture, develop, JPEG, video, live picture, and the settings maker. Rust, ours | MIT |
 | `../crates/osmund-camera/examples/vendor_boot.rs` | Puts device trees into a `vendor_boot` image and proves nothing else changed. Laptop only | MIT |
-| `patches/` | Two kernel patches for 7.3.0-rc6-osmund | GPL-2.0, credit in each |
-| `overlays/` | The device tree for the ultrawide, and the list of all it may change | GPL-2.0 |
+| `patches/` | Kernel patches for 7.3.0-rc6-osmund (PMIC GPIOs, SLG51000, S5KGN1, IMX663/IMX586, AK7377) | GPL-2.0, credit in each |
+| `overlays/` | Device tree overlays for ultrawide (`raven-camera-ultrawide.dtso`) and all four lenses (`raven-camera-multi.dtso`) | GPL-2.0 |
 | `probe/` | A read-only safety check, a kernel module | GPL-2.0, ours |
 
 `osmund-camera` talks to the kernel itself: no v4l-utils, no libcamera. The kernel calls, and the crate's only unsafe

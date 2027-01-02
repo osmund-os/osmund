@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 6 Pro (raven): all four cameras (rear 0.7x IMX386, rear 1x S5KGN1,
+ * rear 4x IMX586, and front IMX663) on gs201-csis links 1, 0, 2 and 4.
+ *
+ * Every bus, address, clock, pin, GPIO and regulator rail comes from the
+ * stock device tree (factory image CP3A.261005.002.A1: dtbo entry 6, Raven
+ * DVT, and vendor_boot B0 base). Receiver links and lane counts are marked
+ * [I] where read from the stock HAL module table. See ../MULTI-CAMERA-RAVEN.md.
+ *
+ * Requires kernel patches 0001-0005 in ../patches/. Keep the camera modules
+ * blacklisted until bring-up is confirmed for each lens.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/google,gs101.h>
+#include <dt-bindings/clock/google,gs101-acpm.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/media/video-interfaces.h>
+#include <dt-bindings/soc/samsung,exynos-usi.h>
+
+/*
+ * Keep both camera power domains on as left by the bootloader; see
+ * raven-camera-ultrawide.dtso and ../FINDINGS.md.
+ */
+&pd_csis {
+	status = "disabled";
+};
+
+&pd_pdp {
+	status = "disabled";
+};
+
+&{/reserved-memory} {
+	/*
+	 * Contiguous frame buffer pool below 4 GiB for CSIS WDMA (32-bit DMA
+	 * with SysMMU bypassed), kept clear of 3.75-4 GiB display DMA.
+	 */
+	camera_pool: camera-pool {
+		compatible = "shared-dma-pool";
+		reusable;
+		size = <0x6000000>;
+		alignment = <0x0 0x200000>;
+		alloc-ranges = <0x0 0xa0000000 0x40000000>;
+	};
+};
+
+&{/firmware/power-management/pmic-2} {
+	/*
+	 * 0 camera PMIC chip select, 1 buck-boost, 2 telephoto enable,
+	 * 3 buck, 4 camera PMIC pu. Only pin 5 remains reserved (unused).
+	 */
+	s2mpg11_gpio: gpio {
+		compatible = "samsung,s2mpg11-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-reserved-ranges = <5 1>;
+	};
+};
+
+&{/} {
+	cam_bb: regulator-cam-bb {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_bb";
+		gpio = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	cam_buck: regulator-cam-buck {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_buck";
+		gpio = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	cam_tele_en: regulator-cam-tele-en {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_tele_en";
+		gpio = <&s2mpg11_gpio 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+};
+
+/* Camera PMIC on hsi2c_7 (shared with torch lm3644@63 and NFC) */
+&hsi2c_7 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pmic@75 {
+		compatible = "dlg,slg51000";
+		reg = <0x75>;
+		vbb-supply = <&cam_bb>;
+		vbuck-supply = <&cam_buck>;
+		dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
+		dlg,pu-gpios = <&s2mpg11_gpio 4 GPIO_ACTIVE_HIGH>;
+
+		/*
+		 * No voltage limits: leave OTP defaults untouched, as stock does.
+		 */
+		regulators {
+			/* Shared I/O rail for all four cameras and EEPROMs */
+			cam_ldo1: ldo1 {
+				regulator-name = "cam_ldo1";
+				regulator-enable-ramp-delay = <3000>;
+			};
+
+			/* Rear main 1x (S5KGN1 + AK7377 + LC898128) */
+			cam_ldo2: ldo2 {
+				regulator-name = "cam_ldo2_main";
+				regulator-enable-ramp-delay = <1000>;
+			};
+
+			cam_ldo3: ldo3 {
+				regulator-name = "cam_ldo3_main";
+				regulator-enable-ramp-delay = <1000>;
+			};
+
+			/* Rear ultrawide 0.7x (IMX386) */
+			cam_ldo4: ldo4 {
+				regulator-name = "cam_ldo4_uw";
+				regulator-enable-ramp-delay = <1000>;
+			};
+
+			/* Rear telephoto 4x (IMX586 + SEM1215SA) */
+			cam_ldo5: ldo5 {
+				regulator-name = "cam_ldo5_tele";
+				regulator-enable-ramp-delay = <3000>;
+			};
+
+			cam_ldo6: ldo6 {
+				regulator-name = "cam_ldo6_tele";
+				regulator-enable-ramp-delay = <1000>;
+			};
+
+			/* Front selfie (IMX663) */
+			cam_ldo7: ldo7 {
+				regulator-name = "cam_ldo7_front";
+				regulator-enable-ramp-delay = <1000>;
+			};
+		};
+	};
+};
+
+&pinctrl_peric0 {
+	/* Rear main 1x (S5KGN1): CIS_CLK3 on gpp9-0, hsi2c_1 on gpp2-0/1 */
+	cam_main_mclk: cam-main-mclk-pins {
+		samsung,pins = "gpp9-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	cam_main_i2c: cam-main-i2c-pins {
+		samsung,pins = "gpp2-0", "gpp2-1";
+		samsung,pin-function = <3>;
+		samsung,pin-pud = <3>;
+		samsung,pin-drv = <0>;
+	};
+
+	/* Front selfie (IMX663): CIS_CLK1 on gpp5-0, hsi2c_2 on gpp4-0/1 */
+	cam_front_mclk: cam-front-mclk-pins {
+		samsung,pins = "gpp5-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	cam_front_i2c: cam-front-i2c-pins {
+		samsung,pins = "gpp4-0", "gpp4-1";
+		samsung,pin-function = <3>;
+		samsung,pin-pud = <3>;
+		samsung,pin-drv = <0>;
+	};
+
+	/* Rear ultrawide 0.7x (IMX386): CIS_CLK0 on gpp3-0, hsi2c_3 on gpp6-0/1 */
+	cam_uw_mclk: cam-uw-mclk-pins {
+		samsung,pins = "gpp3-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	cam_uw_i2c: cam-uw-i2c-pins {
+		samsung,pins = "gpp6-0", "gpp6-1";
+		samsung,pin-function = <3>;
+		samsung,pin-pud = <3>;
+		samsung,pin-drv = <0>;
+	};
+
+	/* Rear telephoto 4x (IMX586): CIS_CLK2 on gpp7-0, hsi2c_4 on gpp8-0/1 */
+	cam_tele_mclk: cam-tele-mclk-pins {
+		samsung,pins = "gpp7-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	cam_tele_i2c: cam-tele-i2c-pins {
+		samsung,pins = "gpp8-0", "gpp8-1";
+		samsung,pin-function = <3>;
+		samsung,pin-pud = <3>;
+		samsung,pin-drv = <0>;
+	};
+};
+
+/* --- Rear main 1x: Samsung S5KGN1 + AK7377 VCM on USI1 / hsi2c_1 --- */
+&usi1 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <1000000>;
+	pinctrl-0 = <&cam_main_i2c>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	main_vcm: lens@c {
+		compatible = "asahi-kasei,ak7377";
+		reg = <0x0c>;
+		vdd-supply = <&cam_ldo2>;
+		vio-supply = <&cam_ldo1>;
+	};
+
+	camera-sensor@3d {
+		compatible = "samsung,s5kgn1";
+		reg = <0x3d>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CMU_CIS_CLK3>,
+				  <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clock-parents = <&ext_24_5m>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-0 = <&cam_main_mclk>;
+		pinctrl-names = "default";
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_LOW>;
+		/* stock: ldo1 (1 ms), ldo2 (1 ms), ldo3 (1 ms), reset (1 ms), MCLK (9 ms) */
+		vio-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_ldo2>;
+		vana-supply = <&cam_ldo3>;
+		samsung,power-delays-us = <1000 1000 1000 9000>;
+		firmware-name = "osmund/camera/s5kgn1-main.bin";
+		samsung,max-line-throughput = <360>;
+		orientation = <1>;
+		rotation = <90>;	/* [I] cheetah's; check on the phone */
+
+		port {
+			cam_main_out: endpoint {
+				remote-endpoint = <&csis0_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <931229968>;
+			};
+		};
+	};
+};
+
+/* --- Front selfie: Sony IMX663 on USI2 / hsi2c_2 --- */
+&usi2 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <1000000>;
+	pinctrl-0 = <&cam_front_i2c>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* fixed focus; EEPROM M24C64 at 0x51 unused */
+	camera-sensor@1a {
+		compatible = "sony,imx663";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CMU_CIS_CLK1>,
+				  <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clock-parents = <&ext_24_5m>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-0 = <&cam_front_mclk>;
+		pinctrl-names = "default";
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
+		/* stock: ldo1 (1 ms), ldo7 (1 ms), MCLK (1 ms), reset (8 ms) */
+		vif-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_buck>;
+		vana-supply = <&cam_ldo7>;
+		sony,power-delays-us = <1000 1000 8000>;
+		firmware-name = "osmund/camera/imx663-front.bin";
+		sony,max-line-throughput = <330>;
+		orientation = <0>;	/* front */
+		rotation = <270>;	/* [I] check on the phone */
+
+		port {
+			cam_front_out: endpoint {
+				remote-endpoint = <&csis4_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <774144000>;
+			};
+		};
+	};
+};
+
+/* --- Rear ultrawide 0.7x: Sony IMX386 on USI3 / hsi2c_3 --- */
+&usi3 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <950000>;
+	pinctrl-0 = <&cam_uw_i2c>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* fixed focus; EEPROM M24C64 at 0x50 unused */
+	camera-sensor@1a {
+		compatible = "sony,imx386";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CMU_CIS_CLK0>,
+				  <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clock-parents = <&ext_24_5m>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-0 = <&cam_uw_mclk>;
+		pinctrl-names = "default";
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_LOW>;
+		/* stock: ldo1 (3 ms), ldo4 (1 ms), MCLK (1 ms), reset (10 ms) */
+		vif-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_buck>;
+		vana-supply = <&cam_ldo4>;
+		firmware-name = "osmund/camera/imx386-uw.bin";
+		sony,max-line-throughput = <330>;
+		orientation = <1>;
+		rotation = <270>;	/* [I] cheetah's; check on the phone */
+
+		port {
+			cam_uw_out: endpoint {
+				remote-endpoint = <&csis1_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <774144000>;
+			};
+		};
+	};
+};
+
+/* --- Rear telephoto 4x: Sony IMX586 on USI4 / hsi2c_4 --- */
+&usi4 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_4 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <1000000>;
+	pinctrl-0 = <&cam_tele_i2c>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* SEM1215SA AF/OIS/EEPROM at 0x34 unused for initial bring-up */
+	camera-sensor@1a {
+		compatible = "sony,imx586";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK2>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CMU_CIS_CLK2>,
+				  <&cmu_top CLK_DOUT_CMU_CIS_CLK2>;
+		assigned-clock-parents = <&ext_24_5m>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-0 = <&cam_tele_mclk>;
+		pinctrl-names = "default";
+		reset-gpios = <&gpp6 2 GPIO_ACTIVE_LOW>;
+		/* stock: ldo1 (1 ms), ldo5 (3 ms), enable (1 ms), ldo6 (0 ms), MCLK (0 ms), reset (8 ms) */
+		vif-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_ldo5>;
+		vaux-supply = <&cam_tele_en>;
+		vana-supply = <&cam_ldo6>;
+		sony,power-delays-us = <1000 0 8000>;
+		firmware-name = "osmund/camera/imx586-tele.bin";
+		sony,max-line-throughput = <330>;
+		orientation = <1>;
+		rotation = <90>;	/* [I] check on the phone */
+
+		port {
+			cam_tele_out: endpoint {
+				remote-endpoint = <&csis2_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <774144000>;
+			};
+		};
+	};
+};
+
+/* --- Shared CSIS receiver block (links 0, 1, 2, 4 -> shared WDMA ctx 0) --- */
+&{/soc@0} {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	sysreg_csis: syscon@1a420000 {
+		compatible = "google,gs101-csis-sysreg",
+			     "google,gs201-csis-sysreg", "syscon";
+		reg = <0x1a420000 0x10000>;
+	};
+
+	csis_dcphy: phy@1a4f0000 {
+		compatible = "google,gs101-mipi-dcphy-rx",
+			     "google,gs201-mipi-dcphy-rx";
+		reg = <0x1a4f0000 0x4000>;
+		#phy-cells = <1>;
+		samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
+		google,reset-sysreg = <&sysreg_csis 0x500>;
+		firmware-name = "osmund/camera/gs101-dcphy.bin";
+	};
+
+	/* Link 0: rear main 1x (S5KGN1, 3 C-PHY trios) [I] */
+	csis@1a440000 {
+		compatible = "google,gs101-csis", "google,gs201-csis";
+		reg = <0x1a440000 0x1000>, <0x1a4d0000 0x1000>,
+		      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+		reg-names = "link", "dma", "wdma", "ebuf";
+		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "link", "wdma";
+		clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+		clock-names = "cam", "int";
+		phys = <&csis_dcphy 0>;
+		google,csis-link = <0>;
+		google,wdma-context = <0>;
+		google,csis-sysreg = <&sysreg_csis>;
+		memory-region = <&camera_pool>;
+
+		port {
+			csis0_in: endpoint {
+				remote-endpoint = <&cam_main_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+	};
+
+	/* Link 1: rear ultrawide 0.7x (IMX386, 4 D-PHY lanes) [I] */
+	csis@1a450000 {
+		compatible = "google,gs101-csis", "google,gs201-csis";
+		reg = <0x1a450000 0x1000>, <0x1a4d0000 0x1000>,
+		      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+		reg-names = "link", "dma", "wdma", "ebuf";
+		interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "link", "wdma";
+		clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+		clock-names = "cam", "int";
+		phys = <&csis_dcphy 1>;
+		google,csis-link = <1>;
+		google,wdma-context = <0>;
+		google,csis-sysreg = <&sysreg_csis>;
+		memory-region = <&camera_pool>;
+
+		port {
+			csis1_in: endpoint {
+				remote-endpoint = <&cam_uw_out>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	/* Link 2 (with PHY 3): rear telephoto 4x (IMX586, 4 D-PHY lanes) [I] */
+	csis@1a460000 {
+		compatible = "google,gs101-csis", "google,gs201-csis";
+		reg = <0x1a460000 0x1000>, <0x1a4d0000 0x1000>,
+		      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+		reg-names = "link", "dma", "wdma", "ebuf";
+		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "link", "wdma";
+		clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+		clock-names = "cam", "int";
+		phys = <&csis_dcphy 2>;
+		google,csis-link = <2>;
+		google,wdma-context = <0>;
+		google,csis-sysreg = <&sysreg_csis>;
+		memory-region = <&camera_pool>;
+
+		port {
+			csis2_in: endpoint {
+				remote-endpoint = <&cam_tele_out>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	/* Link 4 (with PHY 5): front selfie (IMX663, 4 D-PHY lanes) [I] */
+	csis@1a480000 {
+		compatible = "google,gs101-csis", "google,gs201-csis";
+		reg = <0x1a480000 0x1000>, <0x1a4d0000 0x1000>,
+		      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+		reg-names = "link", "dma", "wdma", "ebuf";
+		interrupts = <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "link", "wdma";
+		clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+		clock-names = "cam", "int";
+		phys = <&csis_dcphy 4>;
+		google,csis-link = <4>;
+		google,wdma-context = <0>;
+		google,csis-sysreg = <&sysreg_csis>;
+		memory-region = <&camera_pool>;
+
+		port {
+			csis4_in: endpoint {
+				remote-endpoint = <&cam_front_out>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};

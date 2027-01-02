@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Sat, 2 Jan 2027 17:31:00 +0000
+Subject: [PATCH] media: i2c: imx386: add IMX663 and IMX586 sensor variants
+
+The Pixel 6 Pro (raven) uses two further Sony SMIA++/CCS image sensors
+alongside the ultrawide IMX386: the 11.1 MP IMX663 front selfie camera
+(chip ID 0x0663 on hsi2c_2) and the 48 MP IMX586 4x telephoto camera
+(chip ID 0x0586 on hsi2c_4). Both share the 16-bit address / 8-bit value
+CCS register layout, standard streaming/exposure/gain/blanking controls,
+and data-file-driven initialisation with IMX386.
+
+Add a variant table (mirroring s5kgn1.c) carrying each sensor's model
+name, expected chip ID, default power-up delays, and optional auxiliary
+enable rail (needed by the IMX586's s2mpg11 GPIO 2 supply), and set the
+V4L2 subdev name from the variant model so userspace can distinguish
+imx386, imx663 and imx586 on shared media graphs.
+---
+--- a/drivers/media/i2c/imx386.c
++++ b/drivers/media/i2c/imx386.c
+@@ -22,6 +22,7 @@
+ #include <linux/i2c.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
+@@ -40,6 +41,8 @@
+ #define IMX386_REG_FRAME_COUNT		CCI_REG8(0x0005)
+ #define IMX386_REG_CHIP_ID		CCI_REG16(0x0016)
+ #define IMX386_CHIP_ID			0x0386
++#define IMX586_CHIP_ID			0x0586
++#define IMX663_CHIP_ID			0x0663
+ #define IMX386_REG_EXPOSURE		CCI_REG16(0x0202)
+ #define IMX386_REG_ANALOG_GAIN		CCI_REG16(0x0204)
+ /* per colour channel: Gr, R, B, Gb (CCS) */
+@@ -126,12 +129,38 @@
+ 	unsigned int num_regs;
+ };
+ 
++struct imx386_variant {
++	const char *model;		/* subdev name for userspace */
++	u16 chip_id;
++	u32 delays_us[3];		/* after supplies, after MCLK, after reset */
++};
++
++static const struct imx386_variant imx386_variant = {
++	.model = "imx386",
++	.chip_id = IMX386_CHIP_ID,
++	.delays_us = { 1000, 1000, 10000 },
++};
++
++static const struct imx386_variant imx663_variant = {
++	.model = "imx663",
++	.chip_id = IMX663_CHIP_ID,
++	.delays_us = { 1000, 1000, 8000 },
++};
++
++static const struct imx386_variant imx586_variant = {
++	.model = "imx586",
++	.chip_id = IMX586_CHIP_ID,
++	.delays_us = { 1000, 0, 8000 },
++};
++
+ static const char * const imx386_supply_names[] = {
+ 	/* board supplies feeding the module's regulators, first (optional) */
+ 	"vbb", "vbuck",
+-	"vif", "vdig", "vana",
++	"vif", "vdig", "vaux", "vana",
+ };
+ 
++/* vbb, vbuck and vaux (e.g. telephoto enable rail) are optional */
++#define IMX386_OPTIONAL_SUPPLIES	(BIT(0) | BIT(1) | BIT(4))
+ #define IMX386_NUM_SUPPLIES	ARRAY_SIZE(imx386_supply_names)
+ 
+ static const u32 imx386_mbus_codes[] = {
+@@ -146,6 +175,7 @@
+ 
+ struct imx386 {
+ 	struct device *dev;
++	const struct imx386_variant *var;
+ 	struct regmap *regmap;
+ 	struct v4l2_subdev sd;
+ 	struct media_pad pad;
+@@ -297,7 +327,7 @@
+ 	h = (const void *)s->fw->data;
+ 	if (le32_to_cpu(h->magic) != IMX386_FW_MAGIC ||
+ 	    le16_to_cpu(h->version) != IMX386_FW_VERSION ||
+-	    le16_to_cpu(h->chip_id) != IMX386_CHIP_ID)
++	    le16_to_cpu(h->chip_id) != s->var->chip_id)
+ 		goto bad;
+ 
+ 	s->num_modes = le16_to_cpu(h->num_modes);
+@@ -897,12 +927,12 @@
+ 	if (ret)
+ 		return dev_err_probe(s->dev, ret, "chip ID read failed\n");
+ 
+-	if (id != IMX386_CHIP_ID)
++	if (id != s->var->chip_id)
+ 		return dev_err_probe(s->dev, -ENODEV,
+ 				     "chip ID 0x%04llx, expected 0x%04x\n",
+-				     id, IMX386_CHIP_ID);
++				     id, s->var->chip_id);
+ 
+-	dev_info(s->dev, "model 0x%04llx\n", id);
++	dev_info(s->dev, "%s, model 0x%04llx\n", s->var->model, id);
+ 
+ 	return 0;
+ }
+@@ -919,7 +949,12 @@
+ 		return -ENOMEM;
+ 
+ 	s->dev = dev;
++	s->var = device_get_match_data(dev);
++	if (!s->var)
++		s->var = &imx386_variant;
++
+ 	v4l2_i2c_subdev_init(&s->sd, client, &imx386_subdev_ops);
++	v4l2_i2c_subdev_set_name(&s->sd, client, s->var->model, NULL);
+ 	s->sd.internal_ops = &imx386_internal_ops;
+ 
+ 	s->regmap = devm_cci_regmap_init_i2c(client, 16);
+@@ -928,15 +963,16 @@
+ 
+ 	for (i = 0; i < IMX386_NUM_SUPPLIES; i++) {
+ 		const char *name = imx386_supply_names[i];
++		bool optional = IMX386_OPTIONAL_SUPPLIES & BIT(i);
+ 
+-		/* vbb and vbuck are optional; the module's own are not */
+-		if (i < 2)
++		/* vbb, vbuck and vaux are optional; the module's own are not */
++		if (optional)
+ 			s->supplies[i] = devm_regulator_get_optional(dev, name);
+ 		else
+ 			s->supplies[i] = devm_regulator_get(dev, name);
+ 		if (IS_ERR(s->supplies[i])) {
+ 			ret = PTR_ERR(s->supplies[i]);
+-			if (i < 2 && ret == -ENODEV) {
++			if (optional && ret == -ENODEV) {
+ 				s->supplies[i] = NULL;
+ 				continue;
+ 			}
+@@ -945,10 +981,7 @@
+ 		}
+ 	}
+ 
+-	/* Stock: 1 ms after the analog supply, 1 ms after MCLK, 10 ms after reset */
+-	s->delays_us[0] = 1000;
+-	s->delays_us[1] = 1000;
+-	s->delays_us[2] = 10000;
++	memcpy(s->delays_us, s->var->delays_us, sizeof(s->delays_us));
+ 	device_property_read_u32_array(dev, "sony,power-delays-us",
+ 				       s->delays_us, ARRAY_SIZE(s->delays_us));
+ 	device_property_read_u32(dev, "sony,max-line-throughput", &s->max_line_mbps);
+@@ -1042,7 +1075,9 @@
+ 				 imx386_power_on, NULL);
+ 
+ static const struct of_device_id imx386_of_match[] = {
+-	{ .compatible = "sony,imx386" },
++	{ .compatible = "sony,imx386", .data = &imx386_variant },
++	{ .compatible = "sony,imx586", .data = &imx586_variant },
++	{ .compatible = "sony,imx663", .data = &imx663_variant },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, imx386_of_match);
+@@ -1058,5 +1093,5 @@
+ };
+ module_i2c_driver(imx386_driver);
+ 
+-MODULE_DESCRIPTION("Sony IMX386 sensor driver");
++MODULE_DESCRIPTION("Sony IMX386, IMX586 and IMX663 sensor driver");
+ MODULE_LICENSE("GPL");
+-- 
+2.47.0

@@ -12,6 +12,20 @@ pub struct Picture {
     pub rgb: Vec<u8>,
 }
 
+impl Picture {
+    /// Mirrors the picture left-to-right in place (for the front camera's live viewfinder).
+    pub fn mirror_horizontal(&mut self) {
+        if self.width < 2 {
+            return;
+        }
+        let row_bytes = self.width * 3;
+        for row in self.rgb.chunks_exact_mut(row_bytes) {
+            let pixels = row.as_chunks_mut::<3>().0;
+            pixels.reverse();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     /// What the sensor reads in the dark, of 1023

@@ -975,3 +975,88 @@ fn serve_supports_night_portrait_pro_dng_motion_pano_and_video_pause() {
     assert_eq!(of("video").len(), 1);
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn picture_mirror_horizontal_flips_each_row() {
+    let mut p = develop::Picture {
+        width: 3,
+        height: 2,
+        rgb: vec![
+            1, 2, 3, 4, 5, 6, 7, 8, 9, // row 0
+            10, 11, 12, 13, 14, 15, 16, 17, 18, // row 1
+        ],
+    };
+    p.mirror_horizontal();
+    assert_eq!(
+        p.rgb,
+        vec![
+            7, 8, 9, 4, 5, 6, 1, 2, 3, // row 0 mirrored
+            16, 17, 18, 13, 14, 15, 10, 11, 12, // row 1 mirrored
+        ]
+    );
+}
+
+#[test]
+fn serve_switches_between_rear_and_front_lenses_cleanly() {
+    use osmund_camera::lens;
+    use osmund_camera::source::Saved;
+
+    // All four Pixel 6 Pro lenses are registered with unique sensor prefixes
+    let names: Vec<&str> = lens::LENSES.iter().map(|l| l.name).collect();
+    assert_eq!(names, vec!["0.7x", "1x", "4x", "front"]);
+    assert!(lens::by_name("front").is_some_and(|l| l.mirror));
+    assert!(lens::by_name("1x").is_some_and(|l| !l.mirror));
+
+    let d = folder("multi-lens-switch");
+    let raw = develop::pretend(64, 48, Bayer::Rggb, |x, y| {
+        [x as f32 / 64.0, y as f32 / 48.0, 0.3]
+    });
+    let rear = Saved::new(raw.clone(), Duration::ZERO, false).with_lens("0.7x", false);
+    let front = Saved::new(raw.clone(), Duration::ZERO, false).with_lens("front", true);
+    let main = Saved::new(raw, Duration::ZERO, false).with_lens("1x", false);
+
+    let (send, commands) = channel();
+    let mut out = Vec::new();
+    let mut s = Serve::new(&mut out, d.clone(), d.join("photos"), None, || Ok(()));
+    s.step = 1;
+
+    // Start on rear 0.7x, request switch to front
+    let eye0 = Paced {
+        inner: rear,
+        left: std::sync::Mutex::new(vec![r#"{"do":"lens","lens":"front"}"#.to_owned()]),
+        send: send.clone(),
+    };
+    assert_eq!(s.run(&eye0, &commands).unwrap(), Next::Lens("front".into()));
+
+    // Run on front (mirrored viewfinder), request switch to 1x
+    let eye1 = Paced {
+        inner: front,
+        left: std::sync::Mutex::new(vec![r#"{"do":"lens","lens":"1x"}"#.to_owned()]),
+        send: send.clone(),
+    };
+    assert_eq!(s.run(&eye1, &commands).unwrap(), Next::Lens("1x".into()));
+
+    // Run on 1x, take a photo, then quit
+    let eye2 = Paced {
+        inner: main,
+        left: std::sync::Mutex::new(vec![
+            r#"{"do":"photo"}"#.to_owned(),
+            r#"{"do":"quit"}"#.to_owned(),
+        ]),
+        send,
+    };
+    assert_eq!(s.run(&eye2, &commands).unwrap(), Next::Quit);
+    s.finish().unwrap();
+
+    let ev = events(&out);
+    assert!(
+        ev.iter().all(|e| e["event"] != "error"),
+        "unexpected error during lens switch: {ev:?}"
+    );
+    assert!(
+        ev.iter().filter(|e| e["event"] == "frame").count() >= 3,
+        "expected live frames from each lens: {ev:?}"
+    );
+    assert_eq!(ev.iter().filter(|e| e["event"] == "photo").count(), 1);
+    std::fs::remove_dir_all(d).unwrap();
+}
