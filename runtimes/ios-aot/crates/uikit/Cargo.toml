@@ -9,6 +9,8 @@ description = "Native UIKit, CoreAnimation (CALayer), and SwiftUI runtime bridge
 
 [dependencies]
 osmund-abi-core = { path = "../../../abi-core" }
+obuntu-abi-objc = { path = "../../../mac-aot/crates/abi/objc" }
+obuntu-bridge-uikit = { path = "../../../mac-aot/crates/bridge/uikit" }
 
 [lints]
 workspace = true

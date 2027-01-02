@@ -5,6 +5,10 @@
 //! Zero `dyn`, zero unsafe, zero third-party crates. FairPlay DRM binaries are refused
 //! fail-closed (never bypassed).
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use obuntu_macho::assets::{inspect_app_bundle, BundleInspection};
 use obuntu_macho::plist::parse_plist;
 use obuntu_macho::{Arch, MachOImage};
 use osmund_abi_core::{
@@ -218,6 +222,51 @@ pub fn build_synthetic_ipa(bundle_id: &str, app_name: &str) -> Vec<u8> {
     ])
 }
 
+/// Extracts an `.ipa` archive into `dest_dir` (rejecting any unsafe paths) and inspects
+/// the resulting `Payload/*.app` bundle via `mac-aot`'s `obuntu_macho::assets::inspect_app_bundle`.
+pub fn extract_and_inspect_ipa_bundle(
+    ipa_bytes: &[u8],
+    dest_dir: &Path,
+) -> Result<(PathBuf, BundleInspection), String> {
+    let archive = ZipArchive::parse(ipa_bytes)?;
+    let info_entry = archive
+        .entries()
+        .iter()
+        .find(|e| {
+            e.name.starts_with("Payload/")
+                && e.name.ends_with(".app/Info.plist")
+                && e.name.matches('/').count() == 2
+        })
+        .ok_or_else(|| "IPA missing Payload/*.app/Info.plist".to_string())?;
+    let app_dir_rel = info_entry
+        .name
+        .strip_suffix("Info.plist")
+        .ok_or("invalid Info.plist path")?
+        .trim_end_matches('/')
+        .to_string();
+
+    for entry in archive.entries() {
+        if entry.name.ends_with('/') {
+            fs::create_dir_all(dest_dir.join(&entry.name))
+                .map_err(|e| format!("failed to create dir '{}': {e}", entry.name))?;
+            continue;
+        }
+        let target = dest_dir.join(&entry.name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create parent dir for '{}': {e}", entry.name))?;
+        }
+        let payload = archive.read_entry_info(entry, MAX_MACHO_BYTES)?;
+        fs::write(&target, &payload)
+            .map_err(|e| format!("failed to write '{}': {e}", entry.name))?;
+    }
+
+    let app_bundle_path = dest_dir.join(app_dir_rel);
+    let inspection = inspect_app_bundle(&app_bundle_path)
+        .map_err(|e| format!("obuntu-macho inspect_app_bundle failed: {e}"))?;
+    Ok((app_bundle_path, inspection))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +288,14 @@ mod tests {
         let summary = loader.probe_image(&ipa).unwrap();
         assert_eq!(summary.format, GuestBinaryFormat::MachO);
         assert_eq!(summary.arch, GuestArch::Aarch64);
+
+        let tmp = std::env::temp_dir().join(format!("osmund-ios-ipa-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (app_dir, bundle) = extract_and_inspect_ipa_bundle(&ipa, &tmp).unwrap();
+        assert!(app_dir.join("Info.plist").is_file());
+        assert!(bundle.is_ios);
+        assert_eq!(bundle.bundle_id, "uk.osmund.weather");
+        assert_eq!(bundle.executable_name, "OsmundWeather");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

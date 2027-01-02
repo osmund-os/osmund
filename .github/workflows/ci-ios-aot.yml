@@ -7,6 +7,7 @@ on:
       - 'runtimes/abi-core/**'
       - 'runtimes/apk-aot/crates/pkg/**'
       - 'runtimes/mac-aot/crates/core/macho/**'
+      - 'runtimes/mac-aot/crates/bridge/uikit/**'
       - 'runtimes/ios-aot/**'
       - '.github/workflows/ci-ios-aot.yml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'runtimes/abi-core/**'
       - 'runtimes/apk-aot/crates/pkg/**'
       - 'runtimes/mac-aot/crates/core/macho/**'
+      - 'runtimes/mac-aot/crates/bridge/uikit/**'
       - 'runtimes/ios-aot/**'
       - '.github/workflows/ci-ios-aot.yml'
 
