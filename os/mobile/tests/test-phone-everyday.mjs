@@ -49,6 +49,13 @@ async function phone(style, name, opts = {}) {
   return p;
 }
 
+const PROBE = `    IpcHandler { target: "w"
+        function add(id: string): string { return String(home.grid.addWidget(id)); }
+        function open(id: string, what: string): string { root.openEveryday(id, what); return root.panel; }
+        function page(n: int): string { home.grid.page = n; return String(home.grid.page); }
+    }
+`;
+
 const apps = {
   async calculator(style) {
     const p = await phone(style, "calculator");
@@ -117,7 +124,8 @@ const apps = {
 
 apps.notes = async style => {
   const dir = "Documents/Notes/", p = await phone(style, "notes", { files: {
-    [dir + "Shopping.md"]: "Shopping\n- [ ] Milk\n- [x] Eggs\n- [ ] Bread\n", [dir + "Garden.md"]: "Garden\nPlant the roses in March. A longer line, which goes on to the next one and shows how words are broken.\n- spade\n- gloves\n" } });
+    [dir + "Shopping.md"]: "Shopping\n- [ ] Milk\n- [x] Eggs\n- [ ] Bread\n", [dir + "Garden.md"]: "Garden\nPlant the roses in March. A longer line, which goes on to the next one and shows how words are broken.\n- spade\n- gloves\n",
+    [dir + "Long.md"]: "Long\n" + Array.from({ length: 1500 }, (_, i) => i % 7 === 0 ? `- [ ] thing ${i}` : `Line ${i}` + (i % 11 === 0 ? ", which is so long that it has to go on to the next line of this narrow page, and then on to another one" : "")).join("\n") + "\n" } });
   const file = n => fs.readFileSync(path.join(p.dir, dir, n), "utf8"), all = () => fs.readdirSync(path.join(p.dir, dir)).sort();
   try {
     p.call("go", "notes");
@@ -156,6 +164,21 @@ apps.notes = async style => {
     await p.tap("sheet-delete");
     await p.tap("toast-undo");
     await p.sees("row-Garden.md");
+    // A very long one is there to its end, and can be written in there
+    await p.tap("row-Long.md");
+    await p.sees("note-line-5");
+    for (let i = 0; i < 400 && !p.nodes().some(n => n.name === "Line 1499"); i++) for (let k = 0; k < 6; k++) await p.finger.swipe(240, 900, 240, 200);
+    await p.says("Line 1499");
+    await sleep(900);
+    p.shot("long");
+    const end = p.nodes().find(n => n.name === "Line 1499");
+    await p.finger.tap(end.x + 200, end.y + 17);
+    await p.type("\nthe end");
+    await p.until(() => file("Long.md").endsWith("Line 1499\nthe end\n"), "written at the end");
+    assert.equal(file("Long.md").split("\n").length, 1503);
+    p.shot("long-end");
+    await p.tap("note-back");
+    await p.sees("row-Long.md");
     // Found by a word inside
     await p.tap("entry-Search notes");
     await p.type("roses");
@@ -165,11 +188,6 @@ apps.notes = async style => {
   } finally { p.stop(); }
 };
 
-const PROBE = `    IpcHandler { target: "w"
-        function add(id: string): string { return String(home.grid.addWidget(id)); }
-        function page(n: int): string { home.grid.page = n; return String(home.grid.page); }
-    }
-`;
 const ics = lines => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${lines.map(l => `BEGIN:VEVENT\r\n${l}\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR\r\n`;
 const ymd = (d, t) => { const x = new Date(Date.now() + d * 864e5); return `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, "0")}${String(x.getDate()).padStart(2, "0")}${t ? "T" + t + "00" : ""}`; };
 apps.calendar = async style => {
@@ -248,7 +266,7 @@ apps.photos = async style => {
   ff("-f", "lavfi", "-i", "gradients=s=4000x3000:c0=0x3a5bd9:c1=0xf2c063:x0=0:y0=0:x1=4000:y1=3000", "-frames:v", "1", src + "/wide.jpg");
   ff("-f", "lavfi", "-i", "gradients=s=3000x4000:c0=0x2e5e4e:c1=0xd8e8c5:x0=0:y0=0:x1=3000:y1=4000", "-frames:v", "1", src + "/tall.jpg");
   ff("-f", "lavfi", "-i", "testsrc=s=640x480:r=15", "-frames:v", "30", "-c:v", "mjpeg", src + "/film.avi");
-  const p = await phone(style, "photos", { env: { OSMUND_FILES_HELPER: files, OSMUND_FLEA: flea } });
+  const p = await phone(style, "photos", { probe: PROBE, env: { OSMUND_FILES_HELPER: files, OSMUND_FLEA: flea } });
   const at = path.join(p.dir, "Pictures/OSmund"), two = n => String(n).padStart(2, "0");
   try {
     fs.mkdirSync(at, { recursive: true });
@@ -315,6 +333,11 @@ apps.photos = async style => {
     await p.until(() => !fs.existsSync(at + "/IMG_20270101_090000.jpg"), "gone");
     await p.tap("toast-undo");
     await p.until(() => fs.existsSync(at + "/IMG_20270101_090000.jpg"), "back");
+    // As the camera opens it: a page and a path
+    p.call("go", "");
+    p.target("w")("open", "photos", at + "/IMG_20270101_080000.jpg");
+    await p.sees("view-crop");
+    await p.says("1 January 2027, 08:00");
   } finally { p.stop(); fs.rmSync(src, { recursive: true, force: true }); }
 };
 
@@ -357,6 +380,8 @@ apps.half = async style => {
     p.call("go", "notes"); await p.sees("row-Shopping.md"); inside("notes", ["note-new", "entry-Search notes"]); p.shot("notes");
     await p.tap("row-Shopping.md"); await p.sees("note-line-2"); await p.tap("note-line-1"); await p.sees("key-space"); await sleep(600); inside("writing", ["note-back", "note-tick", "note-more", "key-enter"]); p.shot("writing");
     p.call("go", "calendar"); await p.says("Bins"); inside("calendar", ["event-new", "show-week", "dates-menu"]); p.shot("calendar");
+    { const n = p.node(`day-${new Date().getDate()}-${new Date().getMonth() + 1}`); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); }
+    await sleep(700); { const n = await p.sees("row-event-0"); assert.ok(n.y + n.h <= 410, "the day's events show: " + n.y); } p.shot("day");
     await p.tap("show-week"); await sleep(900); p.shot("week");
     await p.tap("event-new"); await p.sees("key-space"); await sleep(500); inside("new event", ["event-cancel", "event-save", "key-enter"]); p.shot("event");
     p.call("go", "weather"); await p.says("made up"); await sleep(500); inside("weather", ["weather-again"]); p.shot("weather");

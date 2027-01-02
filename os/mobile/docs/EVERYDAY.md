@@ -46,6 +46,16 @@ A word can be picked within one line, not across lines. "Copy all of it" takes t
 - A file from somebody else is looked at first and added only when the person says so. Attachments, addresses of people and sounds are left out; nothing in it is ever fetched. At most 5 MB and 5,000 events.
 - It does not do: inviting people, calendars on the web, changing "this and all later ones" (only deleting them), or more than one calendar with colours.
 
+## Opening one at something
+
+`openEveryday(page, what)` in `phone-session.qml` opens an everyday app at something in it. A page has `asked(what)` for that; `""` is just the page.
+
+| Page | `what` |
+| --- | --- |
+| `photos` | The path of a picture. It opens large, with the others a swipe away. So a camera's small picture is `openEveryday("photos", path)` |
+| `calendar` | The path of an `.ics` file. It is shown, and added only when the person says so |
+| `notes` | The name of a note's file, or `new` |
+
 ## Photos
 
 - It looks in Pictures, Videos, DCIM and Downloads. The date is the one in the file's name, or what the picture says, or the file's own.

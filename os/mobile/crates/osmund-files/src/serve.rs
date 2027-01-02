@@ -460,7 +460,7 @@ impl Serve {
                     number(v, "high") as u32,
                 );
             }
-            "photos" => self.look_for_photos(),
+            "photos" => self.look_for_photos(names::real(&path)),
             "shots" => self.shots(number(v, "v"), number(v, "from"), number(v, "count")),
             "edit" => {
                 let n = |i: usize| v["part"][i].as_f64().unwrap_or(0.0);
@@ -1419,11 +1419,12 @@ impl Serve {
     }
 
     /// Every picture and video there is. The page has only the months at first, and asks for what it shows.
-    fn look_for_photos(&mut self) {
+    /// `wanted` is one that someone wants to see: its number comes with them, or -1.
+    fn look_for_photos(&mut self, wanted: PathBuf) {
         let folders = photos::folders(&self.places.home);
         self.aside(
             move || photos::all(&folders),
-            |s, all| {
+            move |s, all| {
                 // The same as before keeps its number, so nothing is asked for again
                 if *s.photos != all || s.photos_no == 0 {
                     s.photos = Arc::new(all);
@@ -1434,8 +1435,10 @@ impl Serve {
                     .into_iter()
                     .map(|(name, n)| json!({"name": name, "n": n}))
                     .collect();
-                let v =
-                    json!({"e": "photos", "v": s.photos_no, "n": s.photos.len(), "months": months});
+                let at = s.photos.iter().position(|p| p.path == wanted);
+                let at = at.map_or(-1, |i| i as i64);
+                let v = json!({"e": "photos", "v": s.photos_no, "n": s.photos.len(), "months": months,
+                    "at": at, "asked": names::tell(&wanted)});
                 s.say(v);
             },
         );

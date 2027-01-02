@@ -14,7 +14,10 @@ Rectangle {
     color: Theme.c.bg
     signal openLink(string url)
     signal appOpened()
-    function asked(what) {}
+    // From the camera, or a file someone wants to see: its path. It opens in the page, with the others beside it
+    property string wanted: ""
+    property int wantedAt: -1
+    function asked(what) { if (what === "") return; photos.close(); photos.editing = false; photos.wanted = what; link.ask({ cmd: "photos", path: what }); }
 
     property int count: 0
     property real stamp: -1            // which list these numbers belong to
@@ -76,7 +79,7 @@ Rectangle {
         if (photos.viewing >= 0) viewer.heard(e);
     }
     function listed(e) {
-        const same = e.v === photos.stamp;
+        const same = e.v === photos.stamp, want = photos.wanted;
         photos.loaded = true;
         photos.wrong = "";
         if (!same) {
@@ -89,7 +92,16 @@ Rectangle {
             photos.months = out;
             photos.tall = y;
         }
+        if (want !== "" && e.at >= 0) { photos.wanted = ""; photos.wantedAt = e.at; glide.go(photos.placeOf(e.at).y - photos.headH); photos.showWanted(); }
+        else if (want !== "" && e.asked === want) { photos.wanted = ""; toast.say("That picture is not in Photos"); }
         asks.restart();
+    }
+    function showWanted() {
+        const i = photos.wantedAt;
+        if (i < 0) return;
+        if (!photos.rows[i]) { link.ask({ cmd: "shots", v: photos.stamp, from: Math.max(0, i - 30), count: 61 }); return; }
+        photos.wantedAt = -1;
+        if (photos.rows[i].k === "picture") photos.look(i);
     }
 
     // ---- Where each one is. Worked out from the months: no list of five thousand places
@@ -115,10 +127,11 @@ Rectangle {
     onFirstChanged: asks.running = true
     function keep(from, more) {
         const all = {}, had = photos.rows;
-        Object.keys(had).forEach(k => { const i = Number(k); if (i >= photos.first - 200 && i <= photos.last + 200 || photos.viewing >= 0 && Math.abs(i - photos.viewing) < 60) all[k] = had[k]; });
+        Object.keys(had).forEach(k => { const i = Number(k); if (i >= photos.first - 200 && i <= photos.last + 200 || photos.viewing >= 0 && Math.abs(i - photos.viewing) < 60 || i === photos.wantedAt) all[k] = had[k]; });
         for (let i = 0; i < more.length; i++) all[from + i] = more[i];
         photos.rows = all;
         looks.restart();
+        photos.showWanted();
         if (photos.going !== 0) { const g = photos.going; photos.going = 0; photos.another(g); }
     }
     property real awaited: 0           // when rows were asked for

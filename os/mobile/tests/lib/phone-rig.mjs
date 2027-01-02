@@ -93,6 +93,8 @@ export class Phone {
    *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
+    // Everything below gets this folder as its home and runtime folder, and nothing of the desktop's environment
+    if (fs.realpathSync(dir).startsWith("/run/user")) throw new Error("not in a real session's folder");
     fs.chmodSync(dir, 0o700);
     p.shell = shell;
     p.up = [];

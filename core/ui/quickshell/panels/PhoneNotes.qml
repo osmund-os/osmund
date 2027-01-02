@@ -114,10 +114,42 @@ Item {
         const p = t.match(/^(\s*[-*] )(.*)$/);
         return p ? { pre: p[1], kind: "dot", on: false, t: p[2] } : { pre: "", kind: "", on: false, t: t };
     }
+    // ---- Where each line is. Only those near the screen are there: a long note would fill our engine up. A line's height
+    // is known once it has been seen, by what is in it; until then it is guessed
+    property var tops: [0]             // and where the last one ends
+    property var known: ({})
+    property int knownCount: 0
+    function keyOf(i) { const l = book.lines[i]; return (i === 0 ? "h" : l.kind) + l.t; }
+    function lay() {
+        const all = book.lines, out = [], wide = Math.max(200, book.width - 40), has = book.known;
+        let y = 0;
+        for (let i = 0; i < all.length; i++) {
+            out.push(y);
+            if (book.typing && i === book.here) y += entry.height;
+            else { const h = has[book.keyOf(i)]; y += h !== undefined ? h : Math.max(34, 14 + 20 * Math.ceil(all[i].t.length * 8.2 / wide)); }
+        }
+        out.push(y);
+        book.tops = out;
+    }
+    function learn(i, h) {
+        if (i >= book.lines.length) return;
+        const k = book.keyOf(i);
+        if (book.known[k] === h) return;
+        if (book.knownCount > 3000) { book.known = {}; book.knownCount = 0; }
+        book.known[k] = h;
+        book.knownCount += 1;
+        again.restart();
+    }
+    Timer { id: again; interval: 1; onTriggered: book.lay() }
+    onTypingChanged: again.restart()
+    onHereChanged: again.restart()
+    function firstAt(y) { let a = 0, b = book.tops.length - 1; while (a < b) { const m = Math.floor((a + b) / 2); if (book.tops[m + 1] <= y) a = m + 1; else b = m; } return a; }
+    readonly property int first: book.open ? Math.max(0, book.firstAt(sheet.contentY) - 4) : 0
     function text() { return book.lines.map(l => l.pre + l.t).join("\n") + (book.lines.length > 1 || book.lines[0].t !== "" ? "\n" : ""); }
     function begin() {
         book.name = ""; book.mark = ""; book.called = ""; book.locked = false; book.pinned = false; book.dirty = false; book.leaving = false;
         book.lines = [book.parse("")];
+        book.lay();
         book.here = 0;
         entry.text = "";
         sheet.contentY = 0;
@@ -134,6 +166,7 @@ Item {
             book.name = r.name; book.mark = r.mark; book.called = r.title; book.locked = r.locked; book.pinned = had ? had.pinned : false; book.dirty = false; book.leaving = false;
             const t = r.text.replace(/\r\n/g, "\n");
             book.lines = (t.slice(-1) === "\n" ? t.slice(0, t.length - 1) : t).split("\n").map(l => book.parse(l));
+            book.lay();
             book.typing = false;
             book.here = 0;
             entry.text = book.lines[0].t;
@@ -198,6 +231,7 @@ Item {
         const parts = next.split("\n"), all = book.lines.slice(), more = parts.map((t, k) => k === 0 ? Object.assign({}, l, { t: t }) : book.parse(t));
         all.splice.apply(all, [book.here, 1].concat(more));
         book.lines = all;
+        book.lay();
         book.touch();
         book.go(book.here + more.length - 1, -1);
     }
@@ -208,6 +242,7 @@ Item {
         const next = { pre: l.kind === "box" ? l.pre.replace(/\[[xX]\]/, "[ ]") : l.pre, kind: l.kind, on: false, t: l.t.slice(at) };
         all.splice(book.here, 1, Object.assign({}, l, { t: l.t.slice(0, at) }), next);
         book.lines = all;
+        book.lay();
         book.touch();
         book.go(book.here + 1, 0);
     }
@@ -219,6 +254,7 @@ Item {
         const all = book.lines.slice(), up = all[book.here - 1], end = up.t.length;
         all.splice(book.here - 1, 2, Object.assign({}, up, { t: up.t + l.t }));
         book.lines = all;
+        book.lay();
         book.touch();
         book.go(book.here - 1, end);
     }
@@ -230,7 +266,7 @@ Item {
     // The line that is written in becomes one to tick, or stops being one
     function flip() {
         if (book.locked) return;
-        if (!book.typing) { const last = book.lines[book.lines.length - 1]; if (book.lines.length === 1 || last.t !== "" || last.kind !== "") book.lines = book.lines.concat([book.parse("- [ ] ")]); else book.set(book.lines.length - 1, book.parse("- [ ] ")); book.touch(); book.go(book.lines.length - 1, 0); return; }
+        if (!book.typing) { const last = book.lines[book.lines.length - 1]; if (book.lines.length === 1 || last.t !== "" || last.kind !== "") book.lines = book.lines.concat([book.parse("- [ ] ")]); else book.set(book.lines.length - 1, book.parse("- [ ] ")); book.lay(); book.touch(); book.go(book.lines.length - 1, 0); return; }
         const l = book.lines[book.here], at = entry.cursor;
         book.set(book.here, l.kind === "box" ? { pre: "", kind: "", on: false, t: l.t } : { pre: "- [ ] ", kind: "box", on: false, t: l.t });
         book.go(book.here, at);
@@ -248,7 +284,7 @@ Item {
         const s = book.sheet;
         book.sheet = null;
         if (id === "copy") { if (Theme.words) { Theme.words.copy(book.lines.map(l => (l.kind === "box" ? (l.on ? "☑ " : "☐ ") : l.kind === "dot" ? "• " : "") + l.t).join("\n"), false); toast.say("Copied"); } }
-        else if (id === "ticked") { const left = book.lines.filter(l => !l.on); book.lines = left.length > 0 ? left : [book.parse("")]; book.typing = false; book.here = 0; book.touch(); }
+        else if (id === "ticked") { const left = book.lines.filter(l => !l.on); book.lines = left.length > 0 ? left : [book.parse("")]; book.typing = false; book.here = 0; book.lay(); book.touch(); }
         else if (id === "pin" || id === "unpin") {
             if (s.name === book.name && book.open) book.pinned = id === "pin";
             line.ask({ app: "notes", cmd: "pin", name: s.name, on: id === "pin" }, r => { if (!r.ok) toast.say(r.error); book.changed(); });
@@ -285,38 +321,46 @@ Item {
             clip: true
             // Under the last line there is always a place to go on writing
             MouseArea { objectName: "note-end"; width: sheet.width; height: sheet.tall; onClicked: if (!book.locked) book.go(book.lines.length - 1, -1) }
-            Column {
+            Item {
                 id: body
                 width: parent.width
+                height: book.tops[book.tops.length - 1]
+                readonly property int slots: Math.ceil(Math.max(300, book.height) / 34) + 10
                 Repeater {
-                    id: rows
-                    model: book.open ? book.lines.length : 0
+                    model: book.open ? body.slots : 0
                     delegate: Item {
                         id: row
                         required property int index
-                        readonly property var l: book.lines[row.index] || ({ pre: "", kind: "", on: false, t: "" })
-                        readonly property bool head: row.index === 0
-                        readonly property bool mine: book.typing && book.here === row.index
+                        // The line it has now. They go round, so scrolling changes one or two at a time
+                        readonly property int at: book.first + (((row.index - book.first) % body.slots) + body.slots) % body.slots
+                        visible: row.at < book.lines.length
+                        y: book.tops[Math.min(row.at, book.tops.length - 1)]
+                        readonly property int need: Math.max(34, words.height + 12)
+                        onNeedChanged: if (!row.mine) book.learn(row.at, row.need)
+                        onAtChanged: if (!row.mine) book.learn(row.at, row.need)
+                        readonly property var l: book.lines[row.at] || ({ pre: "", kind: "", on: false, t: "" })
+                        readonly property bool head: row.at === 0
+                        readonly property bool mine: book.typing && book.here === row.at
                         readonly property int inset: row.l.kind === "box" ? 60 : row.l.kind === "dot" ? 44 : 20
                         width: sheet.width
-                        height: row.mine ? entry.height : Math.max(34, words.height + 12)
-                        objectName: "note-line-" + row.index
+                        height: row.mine ? entry.height : row.need
+                        objectName: "note-line-" + row.at
                         Accessible.role: Accessible.StaticText
                         Accessible.name: row.l.t
-                        Accessible.onPressAction: book.go(row.index, -1)
+                        Accessible.onPressAction: book.go(row.at, -1)
                         Item {
                             visible: row.l.kind === "box"
                             x: 8
                             width: 48
                             height: 34
-                            objectName: "note-box-" + row.index
+                            objectName: "note-box-" + row.at
                             Accessible.role: Accessible.CheckBox
                             Accessible.name: row.l.t
                             Accessible.checked: row.l.on
-                            Accessible.onPressAction: book.tick(row.index)
+                            Accessible.onPressAction: book.tick(row.at)
                             Rectangle { anchors.centerIn: parent; width: 24; height: 24; radius: Theme.phoneIos ? 12 : 7; color: row.l.on ? Theme.c.accent : "transparent"; border.width: 2; border.color: row.l.on ? Theme.c.accent : Theme.c.muted
                                 Glyph { visible: row.l.on; anchors.centerIn: parent; name: "check"; size: 18; stroke: 2.25; ink: Theme.onAccent } }
-                            MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: book.tick(row.index) }
+                            MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: book.tick(row.at) }
                         }
                         Rectangle { visible: row.l.kind === "dot"; x: 27; y: 14; width: 6; height: 6; radius: 3; color: Theme.c.fg }
                         PhoneText {
@@ -334,7 +378,7 @@ Item {
                             page: sheet
                             pageTall: sheet.tall
                             marks: picker
-                            onTapped: { const at = words.near(words.pressX, words.pressY); if (!book.locked) book.go(row.index, at); }
+                            onTapped: { const at = words.near(words.pressX, words.pressY); if (!book.locked) book.go(row.at, at); }
                         }
                     }
                 }
@@ -347,7 +391,7 @@ Item {
                 lines: 1000
                 most: 100000
                 x: entry.l.kind === "box" ? 60 : entry.l.kind === "dot" ? 44 : 20
-                y: { const n = book.lines.length, it = rows.itemAt(book.here); return it && n > 0 ? it.y : 0; }
+                y: book.tops[Math.min(book.here, book.tops.length - 1)]
                 width: sheet.width - x - 18
                 face: book.here === 0 ? "b" : "r"
                 size: book.here === 0 ? Theme.textXl : Theme.text
@@ -360,6 +404,7 @@ Item {
                 Accessible.name: book.here === 0 ? "Title" : "Line " + (book.here + 1)
                 onEdited: next => book.wrote(next)
                 onCursorChanged: follow.restart()
+                onHeightChanged: again.restart()
             }
         }
         // The line that is written in stays over the keyboard

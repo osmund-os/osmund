@@ -37,6 +37,7 @@ Item {
         if (dates.sheet) { dates.sheet = null; return true; }
         if (dates.editing) return editor.goBack();
         if (dates.seen) { dates.seen = null; return true; }
+        if (dates.folded) { dates.fold = false; return true; }
         if (dates.typing || find.text !== "") { dates.typing = false; find.text = ""; return true; }
         return false;
     }
@@ -144,6 +145,10 @@ Item {
     }
 
     // ---- The top, and the tabs
+    // Half a screen: the month folds to one week when a day is picked, so that the day's events have a place
+    readonly property bool low: dates.height < 560
+    property bool fold: false
+    readonly property bool folded: dates.low && dates.fold && dates.tab === "month"
     readonly property int roomH: dates.height - 64 - tabs.height
     Item {
         width: parent.width
@@ -152,7 +157,7 @@ Item {
         Text {
             x: dates.tab === "list" ? 20 : 56
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - x - 116
+            width: parent.width - x - (dates.low ? 170 : 116)
             elide: Text.ElideRight
             text: dates.tab === "list" ? "What’s on" : dates.tab === "month" ? Days.monthName(dates.spot.y, dates.spot.m) : Days.brief(dates.from, dates.today) + " to " + Days.brief(dates.to, dates.today)
             color: Theme.c.fg
@@ -160,9 +165,12 @@ Item {
             font.pixelSize: dates.tab === "week" ? Theme.textLg : Theme.textXl
             font.weight: Theme.phoneAndroid ? Font.Medium : Font.Bold
         }
+        // The whole month again
+        MouseArea { objectName: "dates-unfold"; visible: dates.folded; x: 56; width: parent.width - 226; height: 64; onClicked: dates.fold = false }
         Row {
             anchors.right: parent.right
             anchors.rightMargin: 4
+            PhoneTool { visible: dates.low; key: "event-new"; name: "New event"; icon: "plus"; onPressed: dates.addHere() }
             PhoneTool { visible: dates.tab !== "list"; key: "dates-after"; name: dates.tab === "week" ? "The week after" : "The month after"; icon: "next"; onPressed: dates.turn(1) }
             PhoneTool { key: "dates-menu"; name: "More"; icon: "dots"; onPressed: dates.menu() }
         }
@@ -170,6 +178,7 @@ Item {
 
     // ---- A month, and the day that is picked in it
     Item {
+        id: monthRoom
         visible: dates.tab === "month"
         y: 64
         width: parent.width
@@ -178,6 +187,7 @@ Item {
         PhoneMonth {
             id: month
             x: 8
+            y: dates.folded ? -26 - Math.floor((dates.day - month.first) / 7) * month.cellH : 0
             width: parent.width - 16
             year: dates.spot.y
             m: dates.spot.m
@@ -187,17 +197,19 @@ Item {
             free: dates.free
             // Half a screen: the weeks closer together, and the day's events still have a place
             cellH: Math.max(48, Math.min(56, Math.floor((dates.roomH - 26 - 150) / 6)))
-            onChosen: d => dates.day = d
-            onTurned: by => dates.turn(by)
+            onChosen: d => { dates.day = d; dates.fold = true; }
+            onTurned: by => { if (dates.folded) dates.day += 7 * by; else dates.turn(by); }
         }
+        readonly property int listY: dates.folded ? month.cellH + 4 : month.height + 4
+        Rectangle { visible: dates.folded; y: month.cellH; width: parent.width; height: parent.height - y; color: Theme.c.bg }
         PhoneRowList {
-            y: month.height + 4
+            y: monthRoom.listY
             width: parent.width
             height: Math.max(0, parent.height - y)
             rows: dates.tab !== "month" ? [] : [{ head: Days.full(dates.day, dates.today) + (dates.free[dates.day] ? ", " + dates.free[dates.day] : "") }].concat(dates.on(dates.day).map((e, n) => dates.row(e, dates.day, n)))
             onOpened: r => dates.open(r.e)
         }
-        Text { visible: dates.loaded && !dates.marks[dates.day]; x: 16; y: month.height + 48; text: "Nothing on"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+        Text { visible: dates.loaded && !dates.marks[dates.day]; x: 16; y: monthRoom.listY + 44; text: "Nothing on"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
     }
 
     // ---- A week, by the hour
@@ -293,7 +305,7 @@ Item {
             // A tap on an hour with nothing in it begins an event there
             MouseArea { objectName: "week-finger"; x: week.gutter; width: parent.width - x; height: 24 * week.hourH; onClicked: m => dates.add(dates.from + Math.max(0, Math.min(6, Math.floor(m.x / week.dayW))), Math.max(0, Math.min(23, Math.floor((m.y - 6) / week.hourH))) * 60) }
             Repeater {
-                model: week.blocks
+                model: week.blocks.slice(0, 150)
                 delegate: Rectangle {
                     id: block
                     required property var modelData
@@ -349,7 +361,7 @@ Item {
         visible: dates.tab === "list"
         x: Theme.space3
         y: all.y + all.height + 6
-        width: parent.width - 2 * Theme.space3 - 60
+        width: parent.width - 2 * Theme.space3 - (dates.low ? 0 : 60)
         placeholder: "Search events"
         icon: "search"
         most: 80
@@ -360,6 +372,7 @@ Item {
     }
     Timer { id: letters; interval: 160; onTriggered: dates.look() }
     Rectangle {
+        visible: !dates.low
         anchors.right: parent.right
         anchors.rightMargin: Theme.space3
         y: dates.tab === "list" ? find.y - 2 : dates.height - tabs.height - 64
