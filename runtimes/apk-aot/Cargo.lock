@@ -15,6 +15,7 @@ version = "0.1.0"
 dependencies = [
  "osmund-abi-core",
  "osmund-apk-dex",
+ "osmund-apk-host",
  "osmund-apk-jni",
  "osmund-apk-pkg",
  "osmund-apk-ui",
@@ -25,6 +26,14 @@ name = "osmund-apk-dex"
 version = "0.1.0"
 dependencies = [
  "osmund-abi-core",
+]
+
+[[package]]
+name = "osmund-apk-host"
+version = "0.1.0"
+dependencies = [
+ "osmund-abi-core",
+ "osmund-core",
 ]
 
 [[package]]

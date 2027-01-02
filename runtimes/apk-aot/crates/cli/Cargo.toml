@@ -16,6 +16,7 @@ osmund-abi-core = { path = "../../../abi-core" }
 osmund-apk-pkg = { path = "../pkg" }
 osmund-apk-dex = { path = "../dex" }
 osmund-apk-jni = { path = "../jni" }
+osmund-apk-host = { path = "../host" }
 osmund-apk-ui = { path = "../ui" }
 
 [lints]
