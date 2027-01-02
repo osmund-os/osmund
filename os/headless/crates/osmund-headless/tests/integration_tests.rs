@@ -510,7 +510,7 @@ fn cli_render_config_writes_complete_bare_metal_and_llm_bundle() {
     let bundle = render_provision_bundle(&vps_cfg).unwrap();
     let vps_dir = unique_temp_dir("render-vps");
     let written = write_provision_bundle(&bundle, &vps_dir).unwrap();
-    assert_eq!(written.len(), 17);
+    assert_eq!(written.len(), 19);
 
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_dir_all(&vps_dir);
@@ -713,6 +713,36 @@ fn cli_agentic_web_extract_egress_ssrf_and_browser_pool_work_end_to_end() {
     let pool_out = String::from_utf8_lossy(&pool.stdout);
     assert!(pool_out.contains("\"active_contexts\":1"));
     assert!(pool_out.contains("scraper-01"));
+
+    // 5. PQC posture & daemon-free Bubblewrap agent-desktop CLI
+    let pqc = Command::new(bin_path())
+        .args(["pqc-status", "--synthetic", "--json"])
+        .output()
+        .expect("run pqc-status");
+    assert!(pqc.status.success());
+    let pqc_out = String::from_utf8_lossy(&pqc.stdout);
+    assert!(pqc_out.contains("\"pqc_ready\":true"));
+    assert!(pqc_out.contains("mlkem768x25519-sha256"));
+    assert!(pqc_out.contains("ML-DSA-65"));
+
+    let desk = Command::new(bin_path())
+        .args([
+            "agent-desktop",
+            "plan",
+            "--agent",
+            "worker-pqc-01",
+            "--workspace",
+            "/var/lib/osmund-agents/worker-pqc-01/workspace",
+            "--allow-domain",
+            "docs.rs",
+            "--json",
+        ])
+        .output()
+        .expect("run agent-desktop plan");
+    assert!(desk.status.success());
+    let desk_out = String::from_utf8_lossy(&desk.stdout);
+    assert!(desk_out.contains("\"docker_required\":false"));
+    assert!(desk_out.contains("X25519MLKEM768"));
 
     let _ = fs::remove_dir_all(&dir);
 }
