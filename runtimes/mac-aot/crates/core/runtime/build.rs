@@ -27,7 +27,7 @@ fn kind(t: &str) -> Option<&'static str> {
         "f32" => "f",
         "f64" | "CGFloat" | "SwiftDate" => "d",
         "CGPoint" | "CGSize" | "NSPoint" | "NSSize" | "Two" | "Size" | "SinCos" | "CLLocationCoordinate2D" => "2",
-        "CGRect" | "NSRect" | "GuestRect" | "NSEdgeInsets" | "Insets" | "Rect" | "Four" | "Quad" | "MKCoordinateRegion" => "4",
+        "CGRect" | "NSRect" | "GuestRect" | "NSEdgeInsets" | "UIEdgeInsets" | "Insets" | "Rect" | "Four" | "Quad" | "MKCoordinateRegion" => "4",
         "NSRange" | "CfRange" | "SwiftString" | "MetadataResponse" | "SwiftData" | "SwiftUUID" | "CfUuidBytes" | "ExecutorWords" | "TaskAndContext" | "Yield" | "BoxPair" | "ErrorPair"
         | "SwiftArrayAllocResult" | "MethodDescription" | "StreamError" | "CVTime" | "JSValue" | "SizeAndAlign" | "HashEntry" => "Q",
         "SinCosF" => "T",
