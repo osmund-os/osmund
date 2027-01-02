@@ -90,7 +90,7 @@ run "test-setup-signin.sh" bash "$ROOT/tests/test-setup-signin.sh"
 run "test-keep-awake-nolock.sh" bash "$ROOT/tests/test-keep-awake-nolock.sh"
 
 # Shell tests that use stand-in programs only
-for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh; do
+for t in test-launch-terminal.sh test-connect-remote.sh test-scaffold.sh test-shell-cli.sh test-greeter-directory-user.sh test-model-fetch-turn.sh test-model-fetch-pilot.sh test-notify-ask-ai.sh test-mako-ask-ai.sh test-clipboard-redact.sh test-memory-profile.sh test-flea-integration.sh test-capture.sh test-base-image.sh test-ai-sandbox.sh test-own-greeter-and-tools.sh; do
   [[ -f "$ROOT/tests/$t" ]] && run "$t" bash "$ROOT/tests/$t"
 done
 
