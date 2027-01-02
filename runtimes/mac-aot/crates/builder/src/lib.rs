@@ -18,6 +18,7 @@ pub mod deflate;
 pub mod dmg;
 pub mod driver;
 pub mod headers;
+pub mod ipa_writer;
 pub mod lipo;
 pub mod notary;
 pub mod pkg_writer;
@@ -805,6 +806,7 @@ pub fn cli_build(args: &[String]) -> Result<(), String> {
                --timestamp-url <url>    RFC 3161 timestamp authority URL\n  \
                --dmg                    Also emit compressed Apple UDIF <AppName>.dmg\n  \
                --pkg                    Also emit Mac App Store flat Product Archive <AppName>.pkg\n  \
+               --ipa                    Also emit iOS <AppName>.ipa ZIP bundle (Payload/<AppName>.app/)\n  \
                --cargo <Cargo.toml>     Cross-build a multi-file Rust/Cargo crate\n  \
                --bin <name>             Cargo binary target name (with --cargo)\n  \
                --cache-dir <dir>        SHA-256 content-addressed incremental build cache\n  \
@@ -862,6 +864,7 @@ pub fn cli_build(args: &[String]) -> Result<(), String> {
     let mut inst_p12_pass: Option<String> = None;
     let mut emit_dmg = false;
     let mut emit_pkg = false;
+    let mut emit_ipa = false;
     let mut cargo_manifest: Option<PathBuf> = None;
     let mut cargo_bin: Option<String> = None;
     let mut cache_dir: Option<PathBuf> = None;
@@ -1031,6 +1034,10 @@ pub fn cli_build(args: &[String]) -> Result<(), String> {
                 emit_pkg = true;
                 i += 1;
             }
+            "--ipa" => {
+                emit_ipa = true;
+                i += 1;
+            }
             "--cargo" if i + 1 < args.len() => {
                 cargo_manifest = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -1191,6 +1198,7 @@ pub fn cli_build(args: &[String]) -> Result<(), String> {
     });
     req.emit_dmg = emit_dmg;
     req.emit_pkg = emit_pkg;
+    req.emit_ipa = emit_ipa;
     req.cargo_manifest = cargo_manifest;
     req.cargo_bin = cargo_bin;
     req.cache_dir = cache_dir;
@@ -1249,11 +1257,14 @@ pub fn cli_build(args: &[String]) -> Result<(), String> {
     if let Some(pkg) = &report.pkg_path {
         println!("  pkg:  {}", pkg.display());
     }
+    if let Some(ipa) = &report.ipa_path {
+        println!("  ipa:  {}", ipa.display());
+    }
     if req.print_timings || req.verbose {
         let t = &report.timings;
         println!(
-            "  timings: total={}ms (compile+link={}ms lipo={}ms bundle+sign={}ms dmg={}ms pkg={}ms | cache hits={} misses={})",
-            t.total_ms, t.compile_link_ms, t.lipo_ms, t.bundle_sign_ms, t.dmg_ms, t.pkg_ms, t.cache_hits, t.cache_misses
+            "  timings: total={}ms (compile+link={}ms lipo={}ms bundle+sign={}ms dmg={}ms pkg={}ms ipa={}ms | cache hits={} misses={})",
+            t.total_ms, t.compile_link_ms, t.lipo_ms, t.bundle_sign_ms, t.dmg_ms, t.pkg_ms, t.ipa_ms, t.cache_hits, t.cache_misses
         );
     }
     Ok(())
