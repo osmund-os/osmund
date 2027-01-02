@@ -5,6 +5,7 @@
 pub mod axml;
 pub mod elf;
 pub mod inflate;
+pub mod resources;
 pub mod zip;
 
 use osmund_abi_core::{
@@ -13,10 +14,12 @@ use osmund_abi_core::{
 };
 
 pub use axml::{
-    encode_synthetic_axml_manifest, parse_arsc_string_pool, parse_axml_manifest, AndroidManifest,
+    encode_axml_tree, encode_synthetic_axml_manifest, parse_arsc_string_pool, parse_axml_manifest,
+    parse_axml_tree, AndroidManifest, AxmlAttrValue, AxmlNode,
 };
 pub use elf::{build_minimal_elf64_so, Elf64SharedLib};
 pub use inflate::inflate_raw;
+pub use resources::{build_synthetic_arsc, ResourceTable, ResourceValue};
 pub use zip::{build_stored_zip, crc32_ieee, ZipArchive, ZipEntryInfo};
 
 const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;

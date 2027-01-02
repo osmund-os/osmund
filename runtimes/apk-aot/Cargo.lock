@@ -46,6 +46,7 @@ name = "osmund-apk-ui"
 version = "0.1.0"
 dependencies = [
  "osmund-abi-core",
+ "osmund-apk-pkg",
 ]
 
 [[package]]

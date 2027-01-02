@@ -6,14 +6,15 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use osmund_abi_core::{AppPackageKind, HostPlatform};
+use osmund_abi_core::{AppPackageKind, GuestArch, HostPlatform};
 use osmund_apk_dex::{build_dex_v039, DexClassLoader, DexFile, DexValue, DexVm};
 use osmund_apk_jni::JniEnv;
 use osmund_apk_pkg::{
-    build_stored_zip, encode_synthetic_axml_manifest, extract_all_dex, extract_primary_dex,
-    inspect_apk,
+    build_minimal_elf64_so, build_stored_zip, build_synthetic_arsc, encode_axml_tree,
+    encode_synthetic_axml_manifest, extract_all_dex, inspect_apk, parse_axml_tree, AxmlAttrValue,
+    AxmlNode, Elf64SharedLib, ResourceTable, ZipArchive,
 };
-use osmund_apk_ui::{BgraColor, Orientation, Rect, ViewNode};
+use osmund_apk_ui::{inflate_axml_layout, Rect, ViewKind};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -98,13 +99,15 @@ fn run_apk_method(path: &str, class_desc: &str, method_name: &str) -> Result<Dex
 }
 
 fn run_end_to_end_self_test() -> Result<i32, String> {
-    // Build a real APK in memory containing AXML manifest + DEX v039 bytecode
-    // that computes (7 * 6) and returns 42.
-    // pc 0: const/4 v0, 7   -> 0x7012
-    // pc 1: mul-int/lit8 v0, v0, 6 -> 0x00DA, 0x0600
-    // pc 3: return v0       -> 0x000F
+    // Build a complete binary APK in memory containing:
+    // - AndroidManifest.xml (AXML)
+    // - resources.arsc (@string/0x7f010000 = "OSMUND APK", @color/0x7f020000 = Admiralty Navy)
+    // - res/layout/activity_main.xml (AXML referencing @string and @color)
+    // - classes.dex + classes2.dex (multi-DEX v039 bytecode computing 7 * 6 = 42)
+    // - lib/arm64-v8a/libapp.so (W^X-compliant ELF64 shared library)
     let insns: [u16; 4] = [0x7012, 0x00DA, 0x0600, 0x000F];
-    let dex_bytes = build_dex_v039(
+    let dex1 = build_dex_v039("Luk/osmund/Primary;", &[], &[]);
+    let dex2 = build_dex_v039(
         "Luk/osmund/Smoke;",
         &[],
         &[("answer", "I", Some((1, 0, 0, &insns)))],
@@ -116,32 +119,83 @@ fn run_end_to_end_self_test() -> Result<i32, String> {
         "uk.osmund.smoke.MainActivity",
         &[],
     );
+    let arsc = build_synthetic_arsc(&["OSMUND APK", "OPEN"], &[0xFF01_2169, 0xFFC8_102E]);
+    let layout_axml = encode_axml_tree(&AxmlNode {
+        tag: "LinearLayout".into(),
+        attrs: vec![
+            ("orientation".into(), AxmlAttrValue::String("vertical".into())),
+            ("background".into(), AxmlAttrValue::Reference(0x7F02_0000)),
+        ],
+        children: vec![
+            AxmlNode {
+                tag: "TextView".into(),
+                attrs: vec![
+                    ("id".into(), AxmlAttrValue::Int(101)),
+                    ("text".into(), AxmlAttrValue::Reference(0x7F01_0000)),
+                ],
+                children: Vec::new(),
+            },
+            AxmlNode {
+                tag: "Button".into(),
+                attrs: vec![
+                    ("id".into(), AxmlAttrValue::Int(102)),
+                    ("text".into(), AxmlAttrValue::Reference(0x7F01_0001)),
+                    ("background".into(), AxmlAttrValue::Reference(0x7F02_0001)),
+                ],
+                children: Vec::new(),
+            },
+        ],
+    });
+    let elf_so = build_minimal_elf64_so(GuestArch::Aarch64);
+
     let apk = build_stored_zip(&[
         ("AndroidManifest.xml", &manifest),
-        ("classes.dex", &dex_bytes),
+        ("resources.arsc", &arsc),
+        ("res/layout/activity_main.xml", &layout_axml),
+        ("classes.dex", &dex1),
+        ("classes2.dex", &dex2),
+        ("lib/arm64-v8a/libapp.so", &elf_so),
     ]);
 
     let info = inspect_apk(&apk)?;
-    if info.manifest.package_name != "uk.osmund.smoke" {
-        return Err("unexpected package name".into());
+    if info.manifest.package_name != "uk.osmund.smoke" || info.dex_entries.len() != 2 {
+        return Err("unexpected APK inspection metadata".into());
     }
-    let primary_dex = extract_primary_dex(&apk)?;
-    let dex = DexFile::parse(&primary_dex)?;
-    let mut vm = DexVm::new();
-    let mut jni = JniEnv::new();
-    let val = vm.execute_method(&dex, "Luk/osmund/Smoke;", "answer", &[], &mut jni)?;
-    let mut root = ViewNode::linear_layout(1, Orientation::Vertical, BgraColor::rgba(1, 33, 105, 255));
-    root.children
-        .push(ViewNode::text_view(2, format!("RES {val:?}"), 40));
+
+    // 1. Validate ELF64 .so W^X compliance
+    let archive = ZipArchive::parse(&apk)?;
+    let so_bytes = archive.read_entry("lib/arm64-v8a/libapp.so", 1024 * 1024)?;
+    let parsed_so = Elf64SharedLib::parse(&so_bytes)?;
+    if parsed_so.arch != GuestArch::Aarch64 {
+        return Err("expected ARM64 ELF64 shared library".into());
+    }
+
+    // 2. Parse resources.arsc & inflate res/layout/activity_main.xml
+    let res_table = ResourceTable::parse(&archive.read_entry("resources.arsc", 1024 * 1024)?)?;
+    let layout_tree =
+        parse_axml_tree(&archive.read_entry("res/layout/activity_main.xml", 1024 * 1024)?)?;
+    let mut root = inflate_axml_layout(&layout_tree, &res_table);
     root.layout(Rect {
         x: 0,
         y: 0,
         width: 360,
         height: 640,
     });
-    if root.children[0].bounds.width != 328 {
-        return Err("unexpected laid-out TextView width".into());
+    let Some(tv) = root.find_view_by_id_mut(101) else {
+        return Err("inflated layout missing TextView id=101".into());
+    };
+    if !matches!(&tv.kind, ViewKind::TextView { text } if text == "OSMUND APK") {
+        return Err("inflated TextView failed to resolve @string/0x7f010000".into());
     }
+
+    // 3. Load multi-DEX via DexClassLoader and execute classes2.dex method
+    let mut loader = DexClassLoader::new();
+    for (_name, dex_bytes) in extract_all_dex(&apk)? {
+        loader.add_dex(DexFile::parse(&dex_bytes)?);
+    }
+    let mut vm = DexVm::new();
+    let mut jni = JniEnv::new();
+    let val = vm.execute_classloader(&loader, "Luk/osmund/Smoke;", "answer", &[], &mut jni)?;
     match val {
         DexValue::Int(42) => Ok(42),
         other => Err(format!("expected 42, got {other:?}")),

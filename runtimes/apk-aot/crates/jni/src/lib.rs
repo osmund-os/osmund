@@ -52,9 +52,13 @@ impl JniEnv {
 
     fn register_builtin_android_natives(&mut self) {
         self.register_native("Landroid/util/Log;", "i", android_log_i);
+        self.register_native("Landroid/os/Build;", "sdkInt", android_build_sdk_int);
         self.register_native("Ljava/lang/Math;", "abs", java_math_abs);
         self.register_native("Ljava/lang/Math;", "max", java_math_max);
         self.register_native("Ljava/lang/String;", "length", java_string_length);
+        self.register_native("Ljava/lang/StringBuilder;", "append", java_sb_append);
+        self.register_native("Ljava/lang/StringBuilder;", "toString", java_sb_to_string);
+        self.register_native("Ljava/lang/System;", "currentTimeMillis", java_system_millis);
     }
 
     pub fn register_native(
@@ -228,6 +232,50 @@ fn java_string_length(env: &mut JniEnv, args: &[DexValue]) -> Result<DexValue, S
     }
 }
 
+fn android_build_sdk_int(_env: &mut JniEnv, _args: &[DexValue]) -> Result<DexValue, String> {
+    Ok(DexValue::Int(35))
+}
+
+fn java_system_millis(_env: &mut JniEnv, _args: &[DexValue]) -> Result<DexValue, String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    Ok(DexValue::Long(ms))
+}
+
+fn java_sb_append(env: &mut JniEnv, args: &[DexValue]) -> Result<DexValue, String> {
+    let Some(DexValue::ObjectRef(handle)) = args.first() else {
+        return Err("StringBuilder.append requires an ObjectRef receiver".into());
+    };
+    let suffix = match args.get(1) {
+        Some(DexValue::String(s)) => s.clone(),
+        Some(DexValue::Int(v)) => v.to_string(),
+        Some(DexValue::Long(v)) => v.to_string(),
+        Some(DexValue::ObjectRef(h)) => env.get_string_utf(*h)?.to_string(),
+        _ => String::new(),
+    };
+    let mut current = match env.get_field(*handle, "buf") {
+        Ok(DexValue::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    current.push_str(&suffix);
+    env.set_field(*handle, "buf", DexValue::String(current))?;
+    Ok(DexValue::ObjectRef(*handle))
+}
+
+fn java_sb_to_string(env: &mut JniEnv, args: &[DexValue]) -> Result<DexValue, String> {
+    let Some(DexValue::ObjectRef(handle)) = args.first() else {
+        return Err("StringBuilder.toString requires an ObjectRef receiver".into());
+    };
+    let s = match env.get_field(*handle, "buf") {
+        Ok(DexValue::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    Ok(DexValue::String(s))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +313,30 @@ mod tests {
         let (cls, msg) = env.exception_clear().unwrap();
         assert_eq!(cls, "Ljava/lang/IllegalStateException;");
         assert_eq!(msg, "test");
+
+        let sb = env.new_object("Ljava/lang/StringBuilder;");
+        env.invoke_native(
+            "Ljava/lang/StringBuilder;",
+            "append",
+            &[DexValue::ObjectRef(sb), DexValue::String("API ".into())],
+        )
+        .unwrap();
+        let sdk = env
+            .invoke_native("Landroid/os/Build;", "sdkInt", &[])
+            .unwrap();
+        env.invoke_native(
+            "Ljava/lang/StringBuilder;",
+            "append",
+            &[DexValue::ObjectRef(sb), sdk],
+        )
+        .unwrap();
+        let built = env
+            .invoke_native(
+                "Ljava/lang/StringBuilder;",
+                "toString",
+                &[DexValue::ObjectRef(sb)],
+            )
+            .unwrap();
+        assert_eq!(built, DexValue::String("API 35".into()));
     }
 }
