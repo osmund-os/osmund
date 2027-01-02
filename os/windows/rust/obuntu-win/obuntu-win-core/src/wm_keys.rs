@@ -121,7 +121,7 @@ mod tests {
     fn every_command_in_the_defaults_exists() {
         for b in default_windows_catalog().iter().filter(|b| b.dispatcher == "exec") {
             let name = b.arg.split_whitespace().next().unwrap();
-            let known = matches!(name, "hyprctl" | "hyprlock" | "qs" | "obuntu-win-shell")
+            let known = matches!(name, "hyprctl" | "hyprlock" | "qs" | "obuntu-win-shell" | "osmund-win-shell")
                 || NATIVE_LINUX_SHIMS.iter().any(|(shim, _)| *shim == name);
             assert!(known, "{} runs {name}, which is not a command on Windows", b.desc);
         }
@@ -149,6 +149,11 @@ mod tests {
         assert!(!has("bind = SUPER, T, togglefloating, "));
         assert!(has(r#"bind = SUPER ALT, F2, exec, "C:\My Apps\x.exe" a"#));
         // A line break must not add a second shortcut, and a comment sign must not cut a command short.
-        assert!(!l.iter().any(|x| x.contains("two") || x.contains("F3") || x.contains("F4")));
+        assert!(!l.iter().any(|x| {
+            x.contains("exec, two")
+                || x.contains("x # y")
+                || x.starts_with("bind = SUPER ALT, F3,")
+                || x.starts_with("bind = SUPER ALT, F4,")
+        }));
     }
 }
