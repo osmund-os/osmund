@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# For scripts and terminals, which call this by name. foot does when a program in it has something to say.
+exec /usr/lib/osmund/notify send "$@"

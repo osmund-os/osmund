@@ -742,6 +742,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "osmund-doctor-core",
+ "rustix",
+]
+
+[[package]]
 name = "osmund-gpu"
 version = "0.1.0"
 dependencies = [
@@ -790,6 +799,19 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "osmund-notify"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "osmund-clock",
+ "osmund-text",
+ "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

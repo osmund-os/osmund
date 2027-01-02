@@ -22,6 +22,8 @@ Item {
     property var threads: []
     property var recents: []
     property bool loaded: false
+    property bool textsKnown: false    // what the store has was read, so an empty list means there is none
+    property bool callsKnown: false
     property string country: "GB"
 
     signal textArrived(string name)
@@ -69,8 +71,8 @@ Item {
     PhoneAsk { id: store; helper: comms.helper }
     function ask(request, done) { store.ask(request, done); }
     function loadContacts() { store.ask({ cmd: "contacts" }, r => { if (r.ok) { comms.contacts = r.contacts; comms.country = r.country; } comms.loaded = true; }); }
-    function loadThreads() { store.ask({ cmd: "sms-list" }, r => { if (r.ok) comms.threads = r.threads; comms.textsChanged(); }); }
-    function loadCalls() { store.ask({ cmd: "calls" }, r => { if (r.ok) comms.recents = r.groups; }); }
+    function loadThreads() { store.ask({ cmd: "sms-list" }, r => { if (r.ok) { comms.threads = r.threads; comms.textsKnown = true; } comms.textsChanged(); }); }
+    function loadCalls() { store.ask({ cmd: "calls" }, r => { if (r.ok) { comms.callsKnown = true; comms.recents = r.groups; } }); }
     // What is stored shows with or without a modem
     Component.onCompleted: { comms.loadContacts(); comms.loadThreads(); comms.loadCalls(); }
 

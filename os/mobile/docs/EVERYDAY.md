@@ -5,7 +5,7 @@ Calculator, Notes, Calendar, Photos and Weather. Their pages are in `core/ui/qui
 | App | Page | Program | What it keeps |
 | --- | --- | --- | --- |
 | Calculator | `PhoneCalculator.qml` | `osmund-everyday` | The last 200 sums, in `~/.local/share/osmund/calculator.json` |
-| Notes | `PhoneNotes.qml` | `osmund-everyday` | One file for each note in `~/Documents/Notes`. Only which are pinned is elsewhere (`notes.json`) |
+| Notes | `PhoneNotebook.qml` | `osmund-everyday` | One file for each note in `~/Documents/Notes`. Only which are pinned is elsewhere (`notes.json`) |
 | Calendar | `PhoneCalendar.qml`, `PhoneCalendarEdit.qml` | `osmund-everyday`, and `osmund-clock` for reminders | One `.ics` file for each event in `~/Documents/Calendar` |
 | Photos | `PhonePhotos.qml`, `PhonePhotoEdit.qml`, `PhoneFileView.qml` | `osmund-files`, with Flea's engine for the Trash | Nothing. Small pictures are in the cache |
 | Weather | `PhoneWeather.qml` | `osmund-everyday` | The places, in `weather.json`. See [WEATHER.md](./WEATHER.md) |
