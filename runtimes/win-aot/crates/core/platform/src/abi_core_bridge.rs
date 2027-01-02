@@ -36,16 +36,28 @@ impl OsmundLinuxAbiHost {
 
     #[inline]
     pub fn capabilities(&self) -> AbiHostCapabilities {
-        let vk = crate::linux_vulkan::probe_vulkan();
-        AbiHostCapabilities {
-            graphics_api: if vk.available {
-                GraphicsApi::Vulkan13
-            } else {
-                GraphicsApi::SoftwareFallback
-            },
-            supports_hidpi: true,
-            supports_wx_jit: true,
-            supports_low_latency_audio: crate::linux_audio::probe_pipewire().available,
+        #[cfg(target_os = "linux")]
+        {
+            let vk = crate::linux_vulkan::probe_vulkan();
+            AbiHostCapabilities {
+                graphics_api: if vk.available {
+                    GraphicsApi::Vulkan13
+                } else {
+                    GraphicsApi::SoftwareFallback
+                },
+                supports_hidpi: true,
+                supports_wx_jit: true,
+                supports_low_latency_audio: crate::linux_audio::probe_pipewire().available,
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            AbiHostCapabilities {
+                graphics_api: GraphicsApi::Direct3D12,
+                supports_hidpi: true,
+                supports_wx_jit: true,
+                supports_low_latency_audio: true,
+            }
         }
     }
 
@@ -55,12 +67,16 @@ impl OsmundLinuxAbiHost {
     }
 
     #[inline]
-    pub const fn default_liquid_glass_options(width: u32, height: u32, dark: bool) -> WindowSurfaceOptions {
+    pub fn default_liquid_glass_options(width: u32, height: u32, dark: bool) -> WindowSurfaceOptions {
+        #[cfg(target_os = "linux")]
+        let hidpi_scale_milli = crate::linux_wayland::host_display_metrics().scale_milli;
+        #[cfg(not(target_os = "linux"))]
+        let hidpi_scale_milli = 1000;
         WindowSurfaceOptions {
             spec: SurfaceSpec {
                 width,
                 height,
-                hidpi_scale_milli: 1000,
+                hidpi_scale_milli,
             },
             material: SurfaceMaterial::LiquidGlass {
                 radius_px: 20,

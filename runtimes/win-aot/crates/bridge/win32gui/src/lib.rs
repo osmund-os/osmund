@@ -170,6 +170,7 @@ pub struct WindowState {
     pub user_data: isize,
     pub extra_longs: HashMap<i32, isize>,
     pub rgba: Vec<u8>,
+    pub damage: obuntu_win_platform::osmund_abi_core::damage::DamageRegion,
     pub wayland: Option<NativeWaylandWindow>,
 }
 
@@ -2264,6 +2265,7 @@ fn create_window_internal(
                 user_data: 0,
                 extra_longs: HashMap::new(),
                 rgba,
+                damage: obuntu_win_platform::osmund_abi_core::damage::DamageRegion::full(w, h),
                 wayland,
             },
         );
@@ -2606,11 +2608,48 @@ pub extern "win64" fn AdjustWindowRect(rc: *mut Rect, style: u32, menu: i32) -> 
     AdjustWindowRectEx(rc, style, menu, 0)
 }
 
-pub extern "win64" fn InvalidateRect(hwnd: usize, _rc: *const Rect, _erase: i32) -> i32 {
+pub extern "win64" fn InvalidateRect(hwnd: usize, rc: *const Rect, _erase: i32) -> i32 {
+    use obuntu_win_platform::osmund_abi_core::damage::{DamageRect, DamageRegion};
     let ok = {
         let mut g = gui().lock().unwrap();
-        if let Some(win) = g.windows.get_mut(&hwnd) {
-            win.needs_paint = true;
+        if let Some((w, h)) = g.windows.get(&hwnd).map(|win| (win.width, win.height)) {
+            let mut off_x = 0i32;
+            let mut off_y = 0i32;
+            let mut cur = hwnd;
+            let mut top_hwnd = hwnd;
+            for _ in 0..32 {
+                let Some(cw) = g.windows.get(&cur) else { break };
+                if cw.parent == 0 {
+                    top_hwnd = cur;
+                    break;
+                }
+                off_x = off_x.saturating_add(cw.x);
+                off_y = off_y.saturating_add(cw.y);
+                cur = cw.parent;
+            }
+            if let Some(win) = g.windows.get_mut(&hwnd) {
+                win.needs_paint = true;
+            }
+            if let Some(top) = g.windows.get_mut(&top_hwnd) {
+                if rc.is_null() {
+                    if top_hwnd == hwnd {
+                        top.damage = DamageRegion::full(top.width, top.height);
+                    } else {
+                        let x = off_x.max(0);
+                        let y = off_y.max(0);
+                        top.damage.push(DamageRect::new(x, y, w, h));
+                    }
+                } else {
+                    let r = unsafe { *rc };
+                    let x0 = off_x.saturating_add(r.left).max(0);
+                    let y0 = off_y.saturating_add(r.top).max(0);
+                    let rw = (r.right.saturating_sub(r.left)).max(0) as u32;
+                    let rh = (r.bottom.saturating_sub(r.top)).max(0) as u32;
+                    if rw > 0 && rh > 0 {
+                        top.damage.push(DamageRect::new(x0, y0, rw, rh));
+                    }
+                }
+            }
             g.msg_queue.push_back(Msg { hwnd, message: WM_PAINT, ..Default::default() });
             true
         } else {
@@ -4102,9 +4141,18 @@ pub extern "win64" fn EndPaint(hwnd: usize, ps: *const PaintStruct) -> i32 {
         if top_ok {
             composite_children_into_toplevel(&mut g, top_hwnd);
             if let Some(win) = g.windows.get_mut(&top_hwnd) {
+                let damage = if win.damage.is_empty() {
+                    obuntu_win_platform::osmund_abi_core::damage::DamageRegion::full(
+                        win.width,
+                        win.height,
+                    )
+                } else {
+                    win.damage
+                };
                 if let Some(wl) = win.wayland.as_mut() {
-                    let _ = wl.present_rgba(win.width, win.height, &win.rgba);
+                    let _ = wl.present_rgba_damaged(win.width, win.height, &win.rgba, &damage);
                 }
+                win.damage = obuntu_win_platform::osmund_abi_core::damage::DamageRegion::empty();
             }
         }
         (top_hwnd, top_ok && is_big_paint)
@@ -5474,6 +5522,76 @@ mod tests {
         DestroyWindow(lb);
         DestroyWindow(chk);
         DestroyWindow(edit);
+        DestroyWindow(top);
+    }
+
+    #[test]
+    fn damage_region_coalesces_partial_invalidate_rect_and_flea_comdlg_returns_win_path() {
+        let cls: Vec<u16> = "OsmundDamageTest\0".encode_utf16().collect();
+        let wc = WndClassW {
+            style: 0,
+            _pad: 0,
+            lpfn_wnd_proc: DefWindowProcW as *const () as usize,
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: 0,
+            h_icon: 0,
+            h_cursor: 0,
+            hbr_background: 0,
+            lpsz_menu_name: std::ptr::null(),
+            lpsz_class_name: cls.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let title: Vec<u16> = "DamageTest\0".encode_utf16().collect();
+        let top = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), 0x1000_0000, 0, 0, 640, 480, 0, 0, 0, 0);
+
+        // Reset initial full-surface damage and push two partial invalidations.
+        {
+            let mut g = gui().lock().unwrap();
+            g.windows.get_mut(&top).unwrap().damage =
+                obuntu_win_platform::osmund_abi_core::damage::DamageRegion::empty();
+        }
+        let r1 = Rect { left: 10, top: 20, right: 110, bottom: 70 };
+        let r2 = Rect { left: 200, top: 100, right: 260, bottom: 140 };
+        assert_eq!(InvalidateRect(top, &r1, 0), 1);
+        assert_eq!(InvalidateRect(top, &r2, 0), 1);
+        {
+            let g = gui().lock().unwrap();
+            let d = g.windows.get(&top).unwrap().damage;
+            assert!(!d.is_empty());
+            assert_eq!(d.as_slice().len(), 2);
+            assert_eq!(d.as_slice()[0].x, 10);
+            assert_eq!(d.as_slice()[0].width, 100);
+            assert_eq!(d.as_slice()[1].x, 200);
+            assert_eq!(d.as_slice()[1].height, 40);
+        }
+        // Null rect upgrades to full-surface damage.
+        assert_eq!(InvalidateRect(top, std::ptr::null(), 1), 1);
+        {
+            let g = gui().lock().unwrap();
+            let d = g.windows.get(&top).unwrap().damage;
+            assert_eq!(d.as_slice().len(), 1);
+            assert_eq!(d.as_slice()[0].width, 640);
+            assert_eq!(d.as_slice()[0].height, 480);
+        }
+
+        // Verify comdlg32.dll!GetOpenFileNameW via deterministic OSMUND_WIN_DIALOG_FILE override.
+        std::env::set_var("OSMUND_WIN_DIALOG_FILE", "/tmp/osmund-demo/report.pdf");
+        let mut file_buf = [0u16; 260];
+        let mut ofn = gui_ext::OpenFileNameW {
+            l_struct_size: std::mem::size_of::<gui_ext::OpenFileNameW>() as u32,
+            hwnd_owner: top,
+            lpstr_file: file_buf.as_mut_ptr(),
+            n_max_file: file_buf.len() as u32,
+            ..Default::default()
+        };
+        assert_eq!(gui_ext::GetOpenFileNameW(&mut ofn), 1);
+        let picked = unsafe { read_utf16z(file_buf.as_ptr()) };
+        assert_eq!(picked, r"Z:\tmp\osmund-demo\report.pdf");
+        assert_eq!(ofn.n_file_offset, 19); // points to "report.pdf"
+        assert_eq!(ofn.n_file_extension, 26); // points to "pdf"
+        std::env::remove_var("OSMUND_WIN_DIALOG_FILE");
+
         DestroyWindow(top);
     }
 }
