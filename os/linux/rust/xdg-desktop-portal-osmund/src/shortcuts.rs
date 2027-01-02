@@ -9,6 +9,7 @@ use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use crate::screenshot::{RESPONSE_OTHER, RESPONSE_SUCCESS};
 use crate::session::PortalSession;
+use crate::wayland::WaylandBridge;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundShortcut {
@@ -45,7 +46,6 @@ impl ShortcutsState {
 /// Encode a Wayland `hyprland_global_shortcuts_manager_v1::register_shortcut` (opcode 0) message.
 ///
 /// Arguments: `shortcut: new_id, id: string, app_id: string, description: string, trigger_description: string`.
-#[allow(dead_code)]
 pub fn encode_wl_register_shortcut(
     mgr_obj_id: u32,
     new_shortcut_id: u32,
@@ -93,12 +93,14 @@ fn shortcuts_to_value(items: &[BoundShortcut]) -> Vec<(String, HashMap<String, O
 
 pub struct GlobalShortcutsPortal {
     pub state: Arc<Mutex<ShortcutsState>>,
+    wayland: Option<WaylandBridge>,
 }
 
 impl GlobalShortcutsPortal {
-    pub fn new() -> Self {
+    pub fn new(wayland: Option<WaylandBridge>) -> Self {
         Self {
             state: Arc::new(Mutex::new(ShortcutsState::default())),
+            wayland,
         }
     }
 }
@@ -123,11 +125,15 @@ impl GlobalShortcutsPortal {
             st.create_session(sh.clone(), app_id.to_string());
         }
         let state_ref = Arc::clone(&self.state);
+        let wl_ref = self.wayland.clone();
         let session = PortalSession::new(
             sh,
             Some(Arc::new(move |h: &str| {
                 if let Ok(mut st) = state_ref.lock() {
                     st.remove_session(h);
+                }
+                if let Some(wl) = &wl_ref {
+                    wl.unbind_session(h.to_string());
                 }
             })),
         );
@@ -162,15 +168,28 @@ impl GlobalShortcutsPortal {
             })
             .collect();
 
-        let bound = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|mut st| st.bind(session_handle.as_str(), parsed));
+        let bound = self.state.lock().ok().and_then(|mut st| {
+            let app_id = st.sessions.get(session_handle.as_str()).map(|(a, _)| a.clone())?;
+            let items = st.bind(session_handle.as_str(), parsed)?;
+            Some((app_id, items))
+        });
 
-        let Some(bound) = bound else {
+        let Some((app_id, bound)) = bound else {
             return (RESPONSE_OTHER, HashMap::new());
         };
+
+        if let Some(wl) = &self.wayland {
+            wl.unbind_session(session_handle.as_str().to_string());
+            for sc in &bound {
+                wl.register_shortcut(
+                    session_handle.as_str().to_string(),
+                    app_id.clone(),
+                    sc.id.clone(),
+                    sc.description.clone(),
+                    sc.trigger_description.clone(),
+                );
+            }
+        }
 
         let mut res = HashMap::new();
         if let Ok(val) = OwnedValue::try_from(Value::from(shortcuts_to_value(&bound))) {
