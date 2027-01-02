@@ -8,15 +8,16 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str =
-    "osmund-camera-settings: the settings the Pixel 6 Pro's camera needs, from its factory image
+    "osmund-camera-settings: the settings the Pixel 6 Pro's cameras need, from its factory image
 
   osmund-camera-settings --from raven-...-factory-....zip --out FOLDER [--room FILE]
 
 --from also takes the image zip inside it, vendor.img, the camera's .apex or liblyric_hwl.so.
 --room is where the vendor image is unpacked for a moment (650 MB); usually beside FOLDER.
 
-The two files are for the phone whose software they came from. Copy them to
-/usr/lib/firmware/osmund/camera on that phone. Don't publish them: they are Google's.
+Writes imx386-uw.bin, imx663-front.bin, imx586-tele.bin and gs101-dcphy.bin for the phone
+whose software they came from. Copy them to /usr/lib/firmware/osmund/camera on that phone.
+Don't publish them: they are Google's.
 ";
 
 /// Removes the unpacked image however this ends.
@@ -50,9 +51,11 @@ fn run() -> Result<(), String> {
     drop(room);
     eprintln!("Working out the settings");
     let library = Library::read(&bytes)?;
-    // Both or neither
+    // All or nothing
     let files = [
         ("imx386-uw.bin", imx386::make(&library)?),
+        ("imx663-front.bin", imx386::make_imx663(&library)?),
+        ("imx586-tele.bin", imx386::make_imx586(&library)?),
         ("gs101-dcphy.bin", dcphy::make(&library)?),
     ];
     for (name, bytes) in files {

@@ -128,6 +128,25 @@ impl Library {
             .step_by(4)
             .find(|&at| self.word(at) == SIGN_RETURN)
     }
+
+    /// Every 8-byte-aligned slot outside `.text` whose stored 64-bit address equals `target`.
+    pub fn pointers_to(&self, target: u64) -> Vec<u64> {
+        let want = target.to_le_bytes();
+        (0..self.image.len() as u64)
+            .step_by(8)
+            .filter(|&at| !self.code.contains(&at))
+            .filter(|&at| {
+                self.image
+                    .get(at as usize..at as usize + 8)
+                    .is_some_and(|s| s == want)
+            })
+            .collect()
+    }
+
+    /// The 64-bit address stored at `slot`.
+    pub fn pointer_at(&self, slot: u64) -> Option<u64> {
+        number::<8>(&self.image, slot as usize)
+    }
 }
 
 /// `paciasp`: how every function that calls others begins in this library.
