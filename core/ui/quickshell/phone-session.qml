@@ -1081,7 +1081,47 @@ ShellRoot {
         }
     }
 
-    // Panels: over the apps, between the bars, so Home always works
+    // Flush deferred panel actions on the next tick so freshly loaded Loader items have finished property initialisation.
+    Timer {
+        id: panelReady
+        interval: 1
+        onTriggered: {
+            menuPanel._applyPending(menuPanel.item);
+            settingsPanel._applyPending(settingsPanel.item);
+            dialerPanel._applyPending(dialerPanel.item);
+            messagesPanel._applyPending(messagesPanel.item);
+            contactsPanel._applyPending(contactsPanel.item);
+            clockPanel._applyPending(clockPanel.item);
+            filesPanel._applyPending(filesPanel.item);
+            installPanel._applyPending(installPanel.item);
+            appsSettings._applyPending(appsSettings.item);
+            aiPanel._applyPending(aiPanel.item);
+            assistantSheet._applyPending(assistantSheet.item);
+        }
+    }
+
+    // Static settings row index so PhoneMenu search finds every Settings page without loading PhoneSettings at startup.
+    readonly property var settingsRows: [
+        { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: root.wifiText === "Offline" ? "Not connected" : root.wifiText },
+        { id: "bluetooth", icon: "bluetooth", title: "Bluetooth", sub: root.blueLine },
+        { id: "display", icon: "sun", title: "Display & Style", sub: (Theme.phoneIos ? "iOS" : Theme.phoneAndroid ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
+        { id: "sounds", icon: "sound", title: "Sounds", sub: root.volumeSilent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+        { id: "notifications", icon: "bell", title: "Notifications", sub: root.noteQuiet ? "Do not disturb is on" : "Lock screen, quiet hours, and each app" },
+        { id: "battery", icon: "battery", title: "Battery", sub: "What used it, and what may go on out of sight" },
+        { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
+        { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
+        { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
+        { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
+        { id: "apps", icon: "apps", title: "Apps", sub: "Storage, permissions and uninstalling" },
+        { id: "updates", icon: "download", title: "Updates", sub: settingsPanel.updateWaits !== "" ? "Version " + settingsPanel.updateWaits + " is there" : "What's new, and when it is installed" },
+        { id: "backup", icon: "drive", title: "Backup", sub: "Copies of your own things, and putting them back" },
+        { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Fingerprint · Randomised MAC · CE+ v3.3.1" },
+        { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
+        { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS" }
+    ]
+
+    // Panels: over the apps, between the bars, so Home always works.
+    // Heavy panels load on demand via Loader and release their QML subtrees when closed; PhoneShade stays eager for instant pull-down.
     PanelWindow {
         // Out of the way while a thread of the AI app reads or touches what is behind it
         visible: root.shownPanel !== "" && !root.locked
@@ -1092,43 +1132,85 @@ ShellRoot {
         WlrLayershell.layer: WlrLayer.Top
         color: Theme.c.bg
 
-        PhoneApps {
+        Loader {
             id: appsPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
             visible: root.panel === "apps"
-            anchors.fill: parent
-            anchors.bottomMargin: 0
-            home: home
-            onCloseRequested: root.panel = ""
-            onSearchRequested: root.openMenu(true)
-            onMenuRequested: root.openMenu(false)
+            active: root.panel === "apps"
+            function goBack() { return item ? item.goBack() : false; }
+            sourceComponent: Component {
+                PhoneApps {
+                    home: home
+                    onCloseRequested: root.panel = ""
+                    onSearchRequested: root.openMenu(true)
+                    onMenuRequested: root.openMenu(false)
+                }
+            }
         }
-        PhoneMenu {
+        Loader {
             id: menuPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
             visible: root.panel === "menu"
-            anchors.fill: parent
-            anchors.bottomMargin: 0
-            home: home
-            comms: root.comms
-            settings: settingsPanel.rows
-            getter: root.getter
-            has: root.menuHas
-            onActed: act => root.menuAct(act)
-            onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
-            onPersonRequested: id => root.showPerson(id)
-            onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
-            onSearchRequested: words => root.searchWeb(words)
-            onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
-            onSaid: words => root.say(words)
-            onCloseRequested: root.panel = ""
+            active: root.panel === "menu" || (root.setupNext !== null && !root.locked)
+            readonly property bool getting: item ? item.getting : false
+            readonly property var at: item ? item.at : "root"
+            readonly property var entries: item ? item.entries : []
+            readonly property var rows: item ? item.rows : []
+            readonly property var stack: item ? item.stack : []
+            readonly property bool typing: item ? item.typing : false
+            readonly property string typed: item ? item.typed : ""
+            property var _pendingShow: null
+            property string _pendingGo: ""
+            property string _pendingSearch: ""
+            property string _pendingSection: ""
+            function show(typing) { if (item) item.show(typing); else _pendingShow = (typing === true); }
+            function go(where) { if (item) item.go(where); else _pendingGo = where; }
+            function search(words) { if (item) item.search(words); else _pendingSearch = words; }
+            function section(id) { if (item) item.section(id); else _pendingSection = id; }
+            function open(row) { if (item) item.open(row); }
+            function goBack() { return item ? item.goBack() : false; }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingShow !== null) { const t = _pendingShow; _pendingShow = null; it.show(t); }
+                if (_pendingGo !== "") { const w = _pendingGo; _pendingGo = ""; it.go(w); }
+                if (_pendingSearch !== "") { const w = _pendingSearch; _pendingSearch = ""; it.search(w); }
+                if (_pendingSection !== "") { const s = _pendingSection; _pendingSection = ""; it.section(s); }
+            }
+            onLoaded: panelReady.restart()
+            sourceComponent: Component {
+                PhoneMenu {
+                    id: menuItem
+                    home: home
+                    comms: root.comms
+                    settings: settingsPanel.rows
+                    getter: root.getter
+                    has: root.menuHas
+                    onActed: act => root.menuAct(act)
+                    onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
+                    onPersonRequested: id => root.showPerson(id)
+                    onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
+                    onSearchRequested: words => root.searchWeb(words)
+                    onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
+                    onSaid: words => root.say(words)
+                    onCloseRequested: root.panel = ""
+                }
+            }
         }
-        PhoneRecents {
-            visible: root.panel === "recents"
+        Loader {
             anchors.fill: parent
             anchors.bottomMargin: 0
-            apps: root.openApps
-            called: id => { const a = home.appNamed(String(id)); return a ? a.name : ""; }
-            onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
-            onClose: id => root.apps(["close", String(id)])
+            visible: root.panel === "recents"
+            active: root.panel === "recents"
+            sourceComponent: Component {
+                PhoneRecents {
+                    apps: root.openApps
+                    called: id => { const a = home.appNamed(String(id)); return a ? a.name : ""; }
+                    onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
+                    onClose: id => root.apps(["close", String(id)])
+                }
+            }
         }
         // Anywhere outside the pull-down puts it away: a tap, or a swipe up
         MouseArea {
@@ -1166,61 +1248,246 @@ ShellRoot {
             onHalfRequested: if (DisplaySafeArea.marked) damage.flip(); else { root.panel = ""; damage.start(); }
             onCloseRequested: root.panel = ""
         }
-        PhoneSettings {
+        Loader {
             id: settingsPanel
-            openApps: root.openApps
-            notes: root.notes
-            visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
             anchors.bottomMargin: 8
-            onCloseRequested: root.panel = ""
-            onOpenAboutRequested: root.panel = "about"
-            onOpenAssistantRequested: root.panel = "assistant"
-            bluetoothSub: root.blueLine
-            onOpenBluetoothRequested: { root.blueFromSettings = root.panel === "settings"; root.panel = "bluetooth"; }
-            onDamageRequested: { root.panel = ""; damage.start(); }
-            onOpenAppsRequested: { root.panel = "appsettings"; appsSettings.pkg = ""; }
+            visible: root.panel === "settings"
+            active: root.panel === "settings"
+            property string page: "root"
+            property string updateWaits: ""
+            readonly property var rows: item ? item.rows : root.settingsRows
+            property string _pendingPage: ""
+            property string _pendingRow: ""
+            property bool _pendingWifi: false
+            onPageChanged: {
+                if (item) { if (item.page !== page) item.page = page; }
+                else if (page !== "root") _pendingPage = page;
+            }
+            onUpdateWaitsChanged: if (item && item.updateWaits !== updateWaits) item.updateWaits = updateWaits
+            function openRow(id) { if (item) { item.openRow(id); page = item.page; } else _pendingRow = id; }
+            function goBack() { return item ? item.goBack() : false; }
+            function refreshWifi() { if (item) item.refreshWifi(); else _pendingWifi = true; }
+            function scanNetworks(force) { if (item) item.scanNetworks(force); else _pendingWifi = true; }
+            function _applyPending(it) {
+                if (!it) return;
+                if (updateWaits !== "") it.updateWaits = updateWaits;
+                if (_pendingRow !== "") { const r = _pendingRow; _pendingRow = ""; _pendingPage = ""; it.openRow(r); page = it.page; }
+                else if (_pendingPage !== "") { const p = _pendingPage; _pendingPage = ""; it.page = p; page = it.page; }
+                if (_pendingWifi) { _pendingWifi = false; it.refreshWifi(); it.scanNetworks(true); }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { page = "root"; _pendingPage = ""; _pendingRow = ""; _pendingWifi = false; }
+            sourceComponent: Component {
+                PhoneSettings {
+                    id: settingsItem
+                    openApps: root.openApps
+                    notes: root.notes
+                    bluetoothSub: root.blueLine
+                    onPageChanged: if (settingsPanel.item === settingsItem && !panelReady.running) settingsPanel.page = settingsItem.page
+                    onCloseRequested: root.panel = ""
+                    onOpenAboutRequested: root.panel = "about"
+                    onOpenAssistantRequested: root.panel = "assistant"
+                    onOpenBluetoothRequested: { root.blueFromSettings = root.panel === "settings"; root.panel = "bluetooth"; }
+                    onDamageRequested: { root.panel = ""; damage.start(); }
+                    onOpenAppsRequested: { root.panel = "appsettings"; appsSettings.pkg = ""; }
+                }
+            }
         }
-        PhoneDialer {
+        Loader {
             id: dialerPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
             visible: root.panel === "dialer"
-            anchors.fill: parent
-            anchors.bottomMargin: 0
-            comms: root.comms
-            onContactRequested: id => root.showPerson(id)
-            onNewContactRequested: number => root.addPerson(number)
-            onMessageRequested: number => root.writeTo(number)
+            active: root.panel === "dialer"
+            property string _pendingFill: ""
+            function fill(v) { if (item) item.fill(v); else _pendingFill = v; }
+            function goBack() { return item ? item.goBack() : false; }
+            function _applyPending(it) { if (it && _pendingFill !== "") { const v = _pendingFill; _pendingFill = ""; it.fill(v); } }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) _pendingFill = ""
+            sourceComponent: Component {
+                PhoneDialer {
+                    id: dialerItem
+                    comms: root.comms
+                    onContactRequested: id => root.showPerson(id)
+                    onNewContactRequested: number => root.addPerson(number)
+                    onMessageRequested: number => root.writeTo(number)
+                }
+            }
         }
-        PhoneMessages {
+        Loader {
             id: messagesPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
             visible: root.panel === "messages"
-            anchors.fill: parent
-            anchors.bottomMargin: 0
-            comms: root.comms
-            onContactRequested: id => root.showPerson(id)
-            onNewContactRequested: number => root.addPerson(number)
+            active: root.panel === "messages"
+            property var _pendingOpen: null
+            property var _pendingStart: null
+            function open(number) { if (item) item.open(number); else _pendingOpen = number; }
+            function startWith(words) { if (item) item.startWith(words); else _pendingStart = words; }
+            function goBack() { return item ? item.goBack() : false; }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingOpen !== null) { const n = _pendingOpen; _pendingOpen = null; it.open(n); }
+                if (_pendingStart !== null) { const w = _pendingStart; _pendingStart = null; it.startWith(w); }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { _pendingOpen = null; _pendingStart = null; }
+            sourceComponent: Component {
+                PhoneMessages {
+                    id: messagesItem
+                    comms: root.comms
+                    onContactRequested: id => root.showPerson(id)
+                    onNewContactRequested: number => root.addPerson(number)
+                }
+            }
         }
-        PhoneContacts {
+        Loader {
             id: contactsPanel
-            visible: root.panel === "contacts"
             anchors.fill: parent
             anchors.bottomMargin: 0
-            comms: root.comms
-            onMessageRequested: number => root.writeTo(number)
+            visible: root.panel === "contacts"
+            active: root.panel === "contacts"
+            property var _pendingOpen: null
+            property var _pendingEdit: null
+            function open(id) { if (item) item.open(id); else _pendingOpen = id; }
+            function edit(person, number) { if (item) item.edit(person, number); else _pendingEdit = { person: person, number: number }; }
+            function goBack() { return item ? item.goBack() : false; }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingOpen !== null) { const i = _pendingOpen; _pendingOpen = null; it.open(i); }
+                if (_pendingEdit !== null) { const e = _pendingEdit; _pendingEdit = null; it.edit(e.person, e.number); }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { _pendingOpen = null; _pendingEdit = null; }
+            sourceComponent: Component {
+                PhoneContacts {
+                    id: contactsItem
+                    comms: root.comms
+                    onMessageRequested: number => root.writeTo(number)
+                }
+            }
         }
-        PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
-        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onInstallRequested: path => root.install(path); onDatesOpened: path => { root.openEveryday("calendar", path); } }
-        PhoneInstall { id: installPanel; visible: root.panel === "install"; anchors.fill: parent; droid: root.droid; isHome: id => home.onHome(id)
-            onCloseRequested: root.panel = ""
-            onOpenRequested: app => root.openAndroid(app)
-            onHomeRequested: id => { if (!home.add(id)) root.say("Home is full. Remove an app first"); }
-            onAppRequested: pkg => root.showAndroid(pkg) }
-        PhoneAppsSettings { id: appsSettings; visible: root.panel === "appsettings"; anchors.fill: parent; droid: root.droid; comms: root.comms; apps: home.allAppsList
-            onCloseRequested: root.panel = "settings"
-            onOpenRequested: app => root.openAndroid(app)
-            onMenuRequested: id => root.appMenu(id) }
-        PhoneAndroidStart { visible: root.panel === "starting"; anchors.fill: parent; droid: root.droid; onCloseRequested: root.goBack() }
+        Loader {
+            id: clockPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "clock"
+            active: root.panel === "clock"
+            property var _pendingAlarm: null
+            property var _pendingTimer: null
+            function alarmAt(hour, minute) { if (item) item.alarmAt(hour, minute); else _pendingAlarm = { hour: hour, minute: minute }; }
+            function timerFor(seconds) { if (item) item.timerFor(seconds); else _pendingTimer = seconds; }
+            function goBack() { return item ? item.goBack() : false; }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingAlarm !== null) { const a = _pendingAlarm; _pendingAlarm = null; it.alarmAt(a.hour, a.minute); }
+                if (_pendingTimer !== null) { const s = _pendingTimer; _pendingTimer = null; it.timerFor(s); }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { _pendingAlarm = null; _pendingTimer = null; }
+            sourceComponent: Component {
+                PhoneClock { id: clockItem; alarms: root.alarms }
+            }
+        }
+        Loader {
+            id: filesPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "files"
+            active: root.panel === "files"
+            readonly property var where: item ? item.where : ({ path: "" })
+            readonly property var rows: item ? item.rows : ({})
+            property var choosing: null
+            onChoosingChanged: if (item) item.choosing = choosing
+            function _applyPending(it) { if (it && choosing !== null) it.choosing = choosing; }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) choosing = null
+            function goBack() { return item ? item.goBack() : false; }
+            function probe() { return item && item.probe ? item.probe() : ({}); }
+            function keySpot(k) { return item && item.keySpot ? item.keySpot(k) : [0, 0, 0]; }
+            sourceComponent: Component {
+                PhoneFiles { id: filesPanel; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onInstallRequested: path => root.install(path); onDatesOpened: path => { root.openEveryday("calendar", path); } }
+            }
+        }
+        Loader {
+            id: installPanel
+            anchors.fill: parent
+            visible: root.panel === "install"
+            active: root.panel === "install"
+            readonly property string step: item ? item.step : ""
+            readonly property bool intro: item ? item.intro : false
+            readonly property string wrong: item ? item.wrong : ""
+            readonly property string mode: item ? item.mode : ""
+            readonly property var shared: item ? item.shared : []
+            readonly property string name: item ? item.name : ""
+            property string _pendingPath: ""
+            function open(path) { if (item) item.open(path); else _pendingPath = path; }
+            function goBack() { return item ? item.goBack() : false; }
+            function scrollTo(y) { if (item) item.scrollTo(y); }
+            function _applyPending(it) { if (it && _pendingPath !== "") { const p = _pendingPath; _pendingPath = ""; it.open(p); } }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) _pendingPath = ""
+            sourceComponent: Component {
+                PhoneInstall {
+                    id: installItem
+                    droid: root.droid
+                    isHome: id => home.onHome(id)
+                    onCloseRequested: root.panel = ""
+                    onOpenRequested: app => root.openAndroid(app)
+                    onHomeRequested: id => { if (!home.add(id)) root.say("Home is full. Remove an app first"); }
+                    onAppRequested: pkg => root.showAndroid(pkg)
+                }
+            }
+        }
+        Loader {
+            id: appsSettings
+            anchors.fill: parent
+            visible: root.panel === "appsettings"
+            active: root.panel === "appsettings"
+            property string pkg: ""
+            readonly property string note: item ? item.note : ""
+            readonly property bool restart: item ? item.restart : false
+            readonly property var perms: item ? item.perms : []
+            property string _pendingPkg: ""
+            property var _pendingShow: null
+            onPkgChanged: {
+                if (item) { if (item.pkg !== pkg) item.pkg = pkg; }
+                else if (pkg !== "") _pendingPkg = pkg;
+            }
+            function show(pkgName, direct) { if (item) item.show(pkgName, direct); else _pendingShow = { pkg: pkgName, direct: direct }; }
+            function goBack() { return item ? item.goBack() : false; }
+            function scrollTo(y) { if (item) item.scrollTo(y); }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingShow !== null) { const s = _pendingShow; _pendingShow = null; _pendingPkg = ""; it.show(s.pkg, s.direct); pkg = it.pkg; }
+                else if (_pendingPkg !== "") { const p = _pendingPkg; _pendingPkg = ""; it.pkg = p; pkg = it.pkg; }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { pkg = ""; _pendingPkg = ""; _pendingShow = null; }
+            sourceComponent: Component {
+                PhoneAppsSettings {
+                    id: appsSettingsItem
+                    droid: root.droid
+                    comms: root.comms
+                    apps: home.allAppsList
+                    onPkgChanged: if (appsSettings.item === appsSettingsItem && !panelReady.running) appsSettings.pkg = appsSettingsItem.pkg
+                    onCloseRequested: root.panel = "settings"
+                    onOpenRequested: app => root.openAndroid(app)
+                    onMenuRequested: id => root.appMenu(id)
+                }
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            visible: root.panel === "starting"
+            active: root.panel === "starting"
+            sourceComponent: Component {
+                PhoneAndroidStart { droid: root.droid; onCloseRequested: root.goBack() }
+            }
+        }
         Loader {
             id: everyday
             visible: root.everydayShown && root.everydayPage === root.panel
@@ -1229,27 +1496,108 @@ ShellRoot {
             sourceComponent: ({ calculator: calculatorPage, notes: notesPage, calendar: calendarPage, photos: photosPage, weather: weatherPage })[root.everydayPage] || null
             onLoaded: root.everydayReady()
         }
-        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
-        PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
-        PhoneBluetooth { id: bluePanel; visible: root.panel === "bluetooth"; anchors.fill: parent; anchors.bottomMargin: 0; radio: root.blueRadio; now: root.blue }
-        PhoneAi {
-            id: aiPanel
-            visible: root.panel === "ai"
-            shown: root.panel === "ai" && !root.locked && !root.screenOff
+        Loader {
             anchors.fill: parent
             anchors.bottomMargin: 0
-            onCloseRequested: root.panel = ""
-            onOpenLink: url => root.openLink(url)
-            onSaid: words => root.say(words)
-            onAssistantSettings: root.panel = "assistant"
-            onTextRequested: words => { root.panel = "messages"; messagesPanel.startWith(words); }
-            // Anthropic's own sign-in, in a terminal. Nothing of it passes through here
-            onSignIn: command => { root.panel = ""; root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T Claude " + command); }
+            visible: root.panel === "camera"
+            active: root.panel === "camera"
+            sourceComponent: Component {
+                PhoneCamera { onCloseRequested: root.panel = "" }
+            }
         }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
-            onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
-            onOpenProject: (computer, project) => root.openProject(computer, project) }
-        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = ""; onUpdatesRequested: { root.panel = "settings"; settingsPanel.openRow("updates"); } }
+        Loader {
+            id: assistantPage
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "assistant"
+            active: root.panel === "assistant"
+            readonly property bool showTasks: item ? item.showTasks : false
+            function goBack() { return item ? item.goBack() : false; }
+            sourceComponent: Component {
+                PhoneAssistantSettings { assist: root.assist }
+            }
+        }
+        Loader {
+            id: bluePanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "bluetooth"
+            active: root.panel === "bluetooth"
+            readonly property bool asking: item ? item.asking : false
+            readonly property var chosen: item ? item.chosen : null
+            readonly property bool trouble: item ? item.trouble : false
+            readonly property bool naming: item ? item.naming : false
+            function goBack() { return item ? item.goBack() : false; }
+            function boxes() { return item ? item.boxes() : []; }
+            function slide(y) { if (item) item.slide(y); }
+            sourceComponent: Component {
+                PhoneBluetooth { radio: root.blueRadio; now: root.blue }
+            }
+        }
+        Loader {
+            id: aiPanel
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "ai"
+            active: root.panel === "ai"
+            property var _pendingAbout: null
+            property var _pendingStart: null
+            function about(v) { if (item) item.about(v); else _pendingAbout = v; }
+            function start(v) { if (item) item.start(v); else _pendingStart = v; }
+            function goBack() { return item ? item.goBack() : false; }
+            function probe() { return item && item.probe ? item.probe() : ({}); }
+            function fill(w) { if (item && item.fill) item.fill(w); }
+            function fillForm(w) { if (item && item.fillForm) item.fillForm(w); }
+            function pick(p) { if (item && item.pick) item.pick(p); }
+            function scrollTo(y) { if (item && item.scrollTo) item.scrollTo(y); }
+            function _applyPending(it) {
+                if (!it) return;
+                if (_pendingAbout !== null) { const v = _pendingAbout; _pendingAbout = null; it.about(v); }
+                if (_pendingStart !== null) { const v = _pendingStart; _pendingStart = null; it.start(v); }
+            }
+            onLoaded: panelReady.restart()
+            onActiveChanged: if (!active) { _pendingAbout = null; _pendingStart = null; }
+            sourceComponent: Component {
+                PhoneAi {
+                    id: aiItem
+                    shown: root.panel === "ai" && !root.locked && !root.screenOff
+                    onCloseRequested: root.panel = ""
+                    onOpenLink: url => root.openLink(url)
+                    onSaid: words => root.say(words)
+                    onAssistantSettings: root.panel = "assistant"
+                    onTextRequested: words => { root.panel = "messages"; messagesPanel.startWith(words); }
+                    // Anthropic's own sign-in, in a terminal. Nothing of it passes through here
+                    onSignIn: command => { root.panel = ""; root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T Claude " + command); }
+                }
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            visible: root.panel === "tailscale"
+            active: root.panel === "tailscale"
+            sourceComponent: Component {
+                PhoneTailscale {
+                    onCloseRequested: root.panel = ""
+                    onOpenLink: url => root.openLink(url)
+                    onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
+                    onOpenProject: (computer, project) => root.openProject(computer, project)
+                }
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            anchors.margins: 8
+            anchors.bottomMargin: 8
+            visible: root.panel === "about"
+            active: root.panel === "about"
+            sourceComponent: Component {
+                PhoneAboutSection {
+                    onCloseRequested: root.panel = ""
+                    onUpdatesRequested: { root.panel = "settings"; settingsPanel.openRow("updates"); }
+                }
+            }
+        }
     }
 
     // Pages start below a dead line; the room above it says which page this is
@@ -1283,7 +1631,16 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-question"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.alpha(Theme.c.bg, 0.8)
-        PhoneQuestion { id: questionPage; anchors.fill: parent; droid: root.droid; comms: root.comms; question: root.question; shown: root.questionShown }
+        Loader {
+            id: questionPage
+            anchors.fill: parent
+            active: root.questionShown
+            readonly property bool awake: item ? item.awake : false
+            function goBack() { if (item) item.goBack(); }
+            sourceComponent: Component {
+                PhoneQuestion { droid: root.droid; comms: root.comms; question: root.question; shown: root.questionShown }
+            }
+        }
     }
 
     // A call, over everything while the phone is in use
@@ -1295,7 +1652,16 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-call"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.c.bg
-        PhoneCall { id: callPage; anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
+        Loader {
+            id: callPage
+            anchors.fill: parent
+            anchors.topMargin: 44
+            active: root.callShown && !root.locked
+            readonly property bool pad: item ? item.pad : false
+            sourceComponent: Component {
+                PhoneCall { comms: root.comms }
+            }
+        }
     }
 
     // An alarm or a timer that rings, the same way
@@ -1307,7 +1673,13 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-ring"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.c.bg
-        PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
+        Loader {
+            anchors.fill: parent
+            active: root.ringShown && !root.locked
+            sourceComponent: Component {
+                PhoneClockRing { alarms: root.alarms; timeText: root.timeText }
+            }
+        }
     }
 
     // Lock screen, and the OLED-black Always-On Display (AOD) when the screen is off.
@@ -1372,9 +1744,25 @@ ShellRoot {
             onClicked: link.hidden = false
         }
         // The call sits on the lock screen and can only be answered or ended. The phone stays locked.
-        PhoneCall { id: lockCall; anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
+        Loader {
+            id: lockCall
+            anchors.fill: parent
+            visible: root.locked && root.callShown
+            active: root.locked && root.callShown
+            readonly property bool pad: item ? item.pad : false
+            sourceComponent: Component {
+                PhoneCall { comms: root.comms }
+            }
+        }
         // An alarm too: it can be snoozed or stopped here, and nothing else
-        PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
+        Loader {
+            anchors.fill: parent
+            visible: root.locked && root.ringShown
+            active: root.locked && root.ringShown
+            sourceComponent: Component {
+                PhoneClockRing { alarms: root.alarms; timeText: root.timeText }
+            }
+        }
         // Always-On Display (AOD): dimmed time + under-display fingerprint target on pure black
         Item {
             id: aodLayer
@@ -1436,7 +1824,13 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-ring-card"
         WlrLayershell.layer: WlrLayer.Overlay
         color: "transparent"
-        PhoneClockRing { anchors.fill: parent; small: true; radius: 18; border.width: 1; border.color: Theme.c.border; alarms: root.alarms }
+        Loader {
+            anchors.fill: parent
+            active: root.ringCard
+            sourceComponent: Component {
+                PhoneClockRing { small: true; radius: 18; border.width: 1; border.color: Theme.c.border; alarms: root.alarms }
+            }
+        }
     }
 
     // The assistant's sheet. A tap above it puts it away, unless it is busy: then only Stop does.
@@ -1454,17 +1848,36 @@ ShellRoot {
             anchors.fill: parent
             Accessible.ignored: true
             MouseArea { anchors.fill: parent; onClicked: if (!root.assistBusy) root.closeAssist() }
-            PhoneAssistant {
+            Loader {
                 id: assistantSheet
                 x: 8
                 width: parent.width - 16
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.phoneNavH + 4
-                assist: root.assist
-                locked: root.locked
-                marks: answerPicker
-                onCloseRequested: root.closeAssist()
-                onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
+                active: root.sheetShown
+                property string about: ""
+                property string _pendingAbout: ""
+                readonly property int keysH: item ? item.keysH : 0
+                onAboutChanged: {
+                    if (item) { if (item.about !== about) item.about = about; }
+                    else if (about !== "") _pendingAbout = about;
+                }
+                function _applyPending(it) { if (it && _pendingAbout !== "") { const a = _pendingAbout; _pendingAbout = ""; it.about = a; about = it.about; } }
+                onLoaded: panelReady.restart()
+                onActiveChanged: if (!active) _pendingAbout = ""
+                function goBack() { return item ? item.goBack() : false; }
+                sourceComponent: Component {
+                    PhoneAssistant {
+                        id: assistantSheetItem
+                        width: assistantSheet.width
+                        assist: root.assist
+                        locked: root.locked
+                        marks: answerPicker
+                        onAboutChanged: if (assistantSheet.item === assistantSheetItem && !panelReady.running) assistantSheet.about = assistantSheetItem.about
+                        onCloseRequested: root.closeAssist()
+                        onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
+                    }
+                }
             }
             PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + Theme.phoneNavH + 4 : 0 }
         }
@@ -1624,13 +2037,18 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-sheet"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.alpha(Theme.c.bg, 0.6)
-        PhoneSheet {
+        Loader {
             anchors.fill: parent
-            title: root.sheet ? root.sheet.title : ""
-            note: root.sheet && root.sheet.note ? root.sheet.note : ""
-            items: root.sheet ? root.sheet.items : []
-            onChosen: id => root.sheetChosen(id)
-            onCloseRequested: root.sheet = null
+            active: root.sheet !== null && !root.dark && (!root.locked || root.sheet.kind === "power")
+            sourceComponent: Component {
+                PhoneSheet {
+                    title: root.sheet ? root.sheet.title : ""
+                    note: root.sheet && root.sheet.note ? root.sheet.note : ""
+                    items: root.sheet ? root.sheet.items : []
+                    onChosen: id => root.sheetChosen(id)
+                    onCloseRequested: root.sheet = null
+                }
+            }
         }
     }
     // Every volume. A tap outside puts it away.

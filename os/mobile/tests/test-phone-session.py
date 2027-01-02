@@ -115,7 +115,7 @@ def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
     shell = (OVERLAY / "usr/lib/osmund/phone-shell").read_text()
-    assert "phone-session.qml" in shell and "phone-shell; swaymsg exit" in conf, "when the shell ends by itself, so does the session"
+    assert "shell.qml" in shell and "OSMUND_FORM=phone" in shell and "phone-shell; swaymsg exit" in conf, "when the shell ends by itself, so does the session"
     assert 'property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"' in qml, "must start locked"
     for helper in set(re.findall(r"/usr/lib/osmund/([a-z-]+)", qml + conf)):
         f = OVERLAY / "usr/lib/osmund" / helper

@@ -49,13 +49,19 @@ fn start(p: &Places, tell: &Sender<Event>, mark: Option<&Mark>) -> Result<Runnin
         || fs::canonicalize(p.at(PROGRAM)).unwrap_or_else(|_| "osmund-shell".into()),
         PathBuf::from,
     );
-    let page = fs::canonicalize(p.at(SCREENS))
-        .map_err(|_| Problem("The phone's screens are missing".into()))?
-        .join("phone-session.qml");
+    let screens_dir = fs::canonicalize(p.at(SCREENS))
+        .map_err(|_| Problem("The phone's screens are missing".into()))?;
+    let unified = screens_dir.join("shell.qml");
+    let page = if unified.exists() {
+        unified
+    } else {
+        screens_dir.join("phone-session.qml")
+    };
     let mut child: Child = Command::new(&program)
         .arg("--enable-processes")
         .arg("-p")
         .arg(&page)
+        .env("OSMUND_FORM", "phone")
         .env("OSMUND_SHELL_MARK", mark.map_or("", |m| m.told.as_str()))
         // A group of its own, so that what it started goes with it. Apps are the compositor's, and stay
         .process_group(0)

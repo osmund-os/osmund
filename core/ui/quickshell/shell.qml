@@ -46,7 +46,7 @@ ShellRoot {
         id: legacyThemeFile
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             if (root._hasOsmundTheme) return;
@@ -61,7 +61,7 @@ ShellRoot {
         id: themeFile
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -78,7 +78,7 @@ ShellRoot {
         id: legacyDiagFile
         path: "/run/obuntu/diagnostics.json"
         printErrors: false   // transitional read fallback
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             if (root._hasOsmundDiag) return;
@@ -93,7 +93,7 @@ ShellRoot {
         id: diagFile
         path: "/run/osmund/diagnostics.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -118,7 +118,7 @@ ShellRoot {
         id: legacyMonFile
         path: "/run/obuntu/monitor.json"
         printErrors: false   // transitional read fallback
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             if (root._hasOsmundMon) return;
@@ -133,7 +133,7 @@ ShellRoot {
         id: monFile
         path: "/run/osmund/monitor.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -160,7 +160,7 @@ ShellRoot {
         id: legacyTrivyFile
         path: "/run/obuntu/trivy.json"
         printErrors: false   // transitional read fallback
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             if (root._hasOsmundTrivy) return;
@@ -175,7 +175,7 @@ ShellRoot {
         id: trivyFile
         path: "/run/osmund/trivy.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -216,7 +216,7 @@ ShellRoot {
         id: legacyPilotHudFile
         path: root.legacyPilotRuntimeDir + "/hud.json"
         printErrors: false   // transitional read fallback
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             if (root._hasOsmundPilotHud) return;
@@ -229,7 +229,7 @@ ShellRoot {
         id: pilotHudFile
         path: root.pilotRuntimeDir + "/hud.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
-        watchChanges: true
+        watchChanges: !Theme.phone
         onFileChanged: reload()
         onLoaded: {
             root._hasOsmundPilotHud = true;
@@ -244,7 +244,7 @@ ShellRoot {
     // Only runs when hud.json did not exist at startup so watch re-attaches once created
     Timer {
         interval: 5000
-        running: root.pilotWatchBroken
+        running: !Theme.phone && root.pilotWatchBroken
         repeat: true
         onTriggered: { pilotHudFile.reload(); legacyPilotHudFile.reload(); }
     }
@@ -281,10 +281,10 @@ ShellRoot {
         }
     }
 
-    // Razor-thin 24px Obuntu top bar on every monitor
+    // Razor-thin 24px Obuntu top bar on every monitor (desktop only; phone uses unified phone-session.qml)
     Variants {
         id: bars
-        model: Quickshell.screens
+        model: Theme.phone ? [] : Quickshell.screens
         TopBar {
             required property var modelData
             screen: modelData
@@ -301,10 +301,10 @@ ShellRoot {
         }
     }
 
-    // Bottom dock with pinned apps on every monitor
+    // Bottom dock with pinned apps on every monitor (desktop only)
     Variants {
         id: docks
-        model: Quickshell.screens
+        model: Theme.phone ? [] : Quickshell.screens
         Dock {
             required property var modelData
             screen: modelData
@@ -313,23 +313,14 @@ ShellRoot {
         }
     }
 
-    // OSmund Mobile: home, lock screen, pull-down and keyboard around this same shell. Loaded with the bar, not
-    // after it, because the lock screen has to be the first thing shown. Empty on desktops.
-    Variants {
-        id: phones
-        model: Theme.phone ? Quickshell.screens.slice(0, 1) : []
-        // By file, not by name: a fault in a phone file must never keep a desktop from starting
-        LazyLoader {
-            id: phoneLoader
-            required property var modelData
-            readonly property var late: later.item
-            source: Qt.resolvedUrl("panels/PhoneShell.qml")
-            active: true
-            onLateChanged: if (item) item.late = late
-            onItemChanged: if (item) { item.screen = modelData; item.late = late; }
-        }
+    // OSmund Mobile: unified lightweight phone shell loaded directly by shell.qml when OSMUND_FORM=phone.
+    // Empty on desktops so a fault in a phone file can never keep a desktop from starting.
+    LazyLoader {
+        id: phoneSession
+        source: Qt.resolvedUrl("phone-session.qml")
+        active: Theme.phone
     }
-    function phone() { return phones.instances && phones.instances.length ? phones.instances[0].item : null; }
+    function phone() { return phoneSession.item; }
     Connections {
         target: Theme
         enabled: Theme.phone
@@ -341,7 +332,7 @@ ShellRoot {
     property var pluginPaths: []
 
     Process {
-        running: true
+        running: !Theme.phone
         command: ["bash", "-c", "d=\"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/obuntu/plugins\"; for p in \"$d\"/*/shell.qml; do [ -f \"$p\" ] && [ ! -e \"${p%/shell.qml}/disabled\" ] && echo \"$p\"; done; true"]
         stdout: StdioCollector {
             onStreamFinished: root.pluginPaths = this.text.trim().split("\n").filter(s => s.length > 0)
@@ -349,7 +340,7 @@ ShellRoot {
     }
 
     Variants {
-        model: root.pluginPaths
+        model: Theme.phone ? [] : root.pluginPaths
         LazyLoader {
             required property var modelData
             source: "file://" + modelData
@@ -357,7 +348,7 @@ ShellRoot {
         }
     }
 
-    // Load panels, overlays and IPC targets right after TopBar and Dock paint their first frame.
+    // Load desktop panels, overlays and IPC targets right after TopBar and Dock paint their first frame.
     readonly property var barList: bars
     readonly property var dockList: docks
     readonly property int deferMs: {
@@ -373,7 +364,7 @@ ShellRoot {
 
     Timer {
         interval: root.deferMs
-        running: true
+        running: !Theme.phone
         onTriggered: later.loading = true
     }
 }
