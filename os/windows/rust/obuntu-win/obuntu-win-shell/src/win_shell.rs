@@ -3302,6 +3302,12 @@ pub fn run_supervisor() -> Result<(), String> {
                 .args(["--shell-pipe", shell_pipe])
                 // The Quickshell build on Windows still serves this pipe name.
                 .args(["--overlay-pipe", "obuntu-qs-ipc"]);
+            match obuntu_win_core::wm_keys::write_wm_keys() {
+                Ok(keys) => {
+                    wm_cmd.arg("--keys").arg(keys);
+                }
+                Err(e) => eprintln!("[shell] shortcuts are off: {e}"),
+            }
         }
         let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,

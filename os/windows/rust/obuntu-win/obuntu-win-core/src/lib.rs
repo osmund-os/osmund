@@ -37,6 +37,7 @@ pub mod updates;
 pub mod win_phase5_core;
 pub mod win_utils;
 pub mod wm_config;
+pub mod wm_keys;
 
 #[cfg(test)]
 mod tests;
