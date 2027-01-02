@@ -501,11 +501,11 @@ fn register_extra_format_styles(syms: &mut HashMap<&'static str, usize>) {
             .collect()
     });
 
-    extern "sysv64" fn pod_ma<const I: usize>(_req: usize) -> MetadataResponse {
+    crate::swift_abi_fn! { fn pod_ma<const I: usize>(_req: usize) -> MetadataResponse {
         let m = POD_METAS.get().and_then(|v| v.get(I)).copied().unwrap_or(0);
         MetadataResponse { value: m as *const c_void, state: 0 }
-    }
-    let pod_accessors: [extern "sysv64" fn(usize) -> MetadataResponse; 18] = [
+    } }
+    let pod_accessors: [crate::swift_abi_ty!(fn(usize) -> MetadataResponse); 18] = [
         pod_ma::<0>, pod_ma::<1>, pod_ma::<2>, pod_ma::<3>, pod_ma::<4>, pod_ma::<5>,
         pod_ma::<6>, pod_ma::<7>, pod_ma::<8>, pod_ma::<9>, pod_ma::<10>,
         pod_ma::<11>, pod_ma::<12>, pod_ma::<13>, pod_ma::<14>, pod_ma::<15>,
@@ -1032,9 +1032,9 @@ fn hash(style: &Iso) -> u64 {
 
 macro_rules! accessors {
     ($($name:ident => $field:ident),*) => {
-        $(extern "sysv64" fn $name(_request: usize) -> MetadataResponse {
+        $($crate::swift_abi_fn! { fn $name(_request: usize) -> MetadataResponse {
             MetadataResponse { value: types().$field as *const c_void, state: 0 }
-        })*
+        } })*
     };
 }
 accessors! { m_style => style, m_date => date_separator, m_date_time => date_time_separator, m_time => time_separator, m_zone => zone_separator }

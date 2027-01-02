@@ -52,6 +52,9 @@ Singleton {
         bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b", accent: "#c8102e", accent2: "#012169",
         border: "#d8d2c5", red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
     })
+    property bool awake: true          // false while a phone's screen is dark: nothing blinks or counts then
+    // Milliseconds until just after the next minute begins, at most 20 s, for clocks that show minutes
+    function untilMinute() { return Math.min(20000, 60050 - Date.now() % 60000); }
     property var keys: null            // the on-screen keyboard's program (KeyLink), when the session has one
     // ---- Letters in text. Our engine counts a string's bytes, and will count as JavaScript does; an emoji has two or
     // more of either. These only trust a place that cuts the text cleanly, so they are right both ways.
@@ -380,7 +383,8 @@ Singleton {
         titlebar_buttons: "right-icons",
         gaps_in_px: 6,
         gaps_out_px: 10,
-        border_px: 1
+        border_px: 1,
+        flea_layout: "osmund"
     })
     property var layout: t.defaultLayout
     readonly property string barPosition: String((t.layout && t.layout.bar) || "top")
@@ -391,6 +395,18 @@ Singleton {
     readonly property string titlebarButtons: String((t.layout && t.layout.titlebar_buttons) || "right-icons")
     readonly property bool isBottomTaskbar: t.barPosition === "bottom"
     readonly property bool isLeftDock: t.dockMode === "left-rail"
+    function _fleaLayoutForId(id) {
+        const s = String(id || "").trim().toLowerCase();
+        if (s === "macos" || s === "mac" || s === "apple" || s === "ios" || s === "finder") return "finder";
+        if (s === "windows-11" || s === "win11" || s === "windows" || s === "explorer") return "explorer";
+        if (s === "ubuntu" || s === "android" || s === "files") return "files";
+        if (s === "omarchy" || s === "commander") return "commander";
+        return "osmund";
+    }
+    // Active cross-platform Flea / Mobile Files layout mode: osmund | finder | explorer | files | commander.
+    readonly property string fleaLayout: t.phone
+        ? (t.phoneIos ? "finder" : t.phoneAndroid ? "files" : "osmund")
+        : String((t.layout && t.layout.flea_layout) || t._fleaLayoutForId(t.layout && t.layout.id))
 
     function _applyLayout(raw) {
         try {

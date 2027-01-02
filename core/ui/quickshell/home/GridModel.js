@@ -299,7 +299,8 @@ function fit(list, columns, rows, blocked) {
     for (let i = 0; i < list.length; i++) {
         const it = copyOf(list[i]);
         it.w = Math.min(it.w, columns);
-        it.h = Math.min(it.h, rows);
+        // Too tall for this page: half of it, if it shares the page, so that the apps under a clock stay with it
+        if (it.h > rows) it.h = list.some(o => o !== list[i] && o.page === list[i].page) ? Math.max(1, Math.floor(rows / 2)) : rows;
         shrink(it, columns, rows, blocked);
         if (it.page >= 0 && it.x >= 0 && it.y >= 0 && isFree(out, it.page, it.x, it.y, it.w, it.h, columns, rows, null, blocked)) out.push(it);
         else later.push(it);
@@ -399,6 +400,8 @@ function readSize(text, form, screen) {
     const size = v => v && typeof v === "object" && whole(v.columns, 2, 12, 0) && whole(v.rows, 1, 20, 0) ? { columns: whole(v.columns, 2, 12, 0), rows: whole(v.rows, 1, 20, 0) } : null;
     return { grid: size(own.grid), cells: size(own.cells) };
 }
+// Whether a name and an icon go into the cells of a grid. A little less than `gridsFor` asks, so a choice isn't lost by a few points.
+function isRoomy(size, width, height) { return width / size.columns >= 68 && height / size.rows >= 80; }
 // Grids worth choosing from: cells no smaller than a finger and a name need. The usual one is among them.
 function gridsFor(width, height, usual) {
     const out = [];

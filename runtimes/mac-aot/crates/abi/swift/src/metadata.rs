@@ -1020,7 +1020,7 @@ pub fn host_descriptor_name(desc: usize) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(name_ptr) }.to_string_lossy().into_owned())
 }
 
-pub(crate) extern "sysv64" fn host_descriptor_metadata_accessor(desc: usize, _request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub(crate) fn host_descriptor_metadata_accessor(desc: usize, _request: usize) -> MetadataResponse {
     if let Some(&meta) = meta_reg().lock().unwrap().desc_to_meta.get(&desc) {
         return MetadataResponse {
             value: meta as *const c_void,
@@ -1045,7 +1045,7 @@ pub(crate) extern "sysv64" fn host_descriptor_metadata_accessor(desc: usize, _re
         value: std::ptr::null(),
         state: 0,
     }
-}
+} }
 
 struct NominalDescArena {
     base: *mut u8,
@@ -1128,6 +1128,26 @@ pub fn alloc_nominal_descriptor(kind_flags: u32, name: &'static str) -> *const N
         code[10..12].copy_from_slice(&[0x48, 0xb8]);
         code[12..20].copy_from_slice(&target.to_le_bytes());
         code[20..22].copy_from_slice(&[0xff, 0xe0]);
+        std::ptr::copy_nonoverlapping(code.as_ptr(), tramp, code.len());
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        // +0..+4  : mov x1, x0                 (0xaa00_03e1)
+        // +4..+8  : adr x0, -(TRAMP_OFF + 4)   (points to base == NominalTypeDescriptor)
+        // +8..+12 : ldr x16, #8                (0x5800_0050; loads literal at +16)
+        // +12..+16: br x16                     (0xd61f_0200)
+        // +16..+24: target (u64)
+        let adr_disp: i32 = -((TRAMP_OFF + 4) as i32);
+        let immlo = (adr_disp as u32) & 0x3;
+        let immhi = ((adr_disp >> 2) as u32) & 0x7_ffff;
+        let adr_x0 = (immlo << 29) | (0x10 << 24) | (immhi << 5);
+        let mut code = [0u8; 24];
+        code[0..4].copy_from_slice(&0xaa00_03e1u32.to_le_bytes());
+        code[4..8].copy_from_slice(&adr_x0.to_le_bytes());
+        code[8..12].copy_from_slice(&0x5800_0050u32.to_le_bytes());
+        code[12..16].copy_from_slice(&0xd61f_0200u32.to_le_bytes());
+        code[16..24].copy_from_slice(&target.to_le_bytes());
         std::ptr::copy_nonoverlapping(code.as_ptr(), tramp, code.len());
     }
 
@@ -2349,7 +2369,7 @@ pub(crate) fn invoke_metadata_accessor(fn_addr: usize, a0: usize, a1: usize, a2:
     #[cfg(target_arch = "x86_64")]
     {
         if is_native_code(fn_addr) {
-            let f: extern "sysv64" fn(usize, usize, usize, usize) -> MetadataResponse =
+            let f: crate::swift_abi_ty!(fn(usize, usize, usize, usize) -> MetadataResponse )=
                 unsafe { std::mem::transmute(fn_addr) };
             let r = f(a0, a1, a2, 0);
             return Some((r.value as usize, r.state));
@@ -2707,7 +2727,7 @@ fn step_of(ran: (usize, usize)) -> Step {
     if is_valid_user_ptr(ran.0, 8) { Step::Needs(ran.0) } else { Step::Done }
 }
 
-pub extern "sysv64" fn swift_getGenericMetadata(
+crate::swift_abi_fn! { pub fn swift_getGenericMetadata(
     _request: usize,
     args: *const *const c_void,
     description: *const c_void,
@@ -2779,7 +2799,7 @@ pub extern "sysv64" fn swift_getGenericMetadata(
         return MetadataResponse { value: std::ptr::null(), state: 0 };
     }
     MetadataResponse { value: meta as *const c_void, state }
-}
+} }
 
 fn describe_descriptor(description: *const c_void) -> String {
     crate::type_names::descriptor_name(description as usize).unwrap_or_else(|| format!("{description:p}"))
@@ -3265,7 +3285,7 @@ pub extern "C" fn swift_getWitnessTable(
     std::ptr::null()
 }
 
-pub extern "sysv64" fn swift_getAssociatedTypeWitness(
+crate::swift_abi_fn! { pub fn swift_getAssociatedTypeWitness(
     request: usize,
     wtable: *const c_void,
     conforming_type: *const c_void,
@@ -3278,15 +3298,15 @@ pub extern "sysv64" fn swift_getAssociatedTypeWitness(
         && is_valid_user_ptr(req_base as usize, 4)
         && (assoc_type as usize) >= (req_base as usize)
     {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
-            let f: extern "sysv64" fn(
+            let f: crate::swift_abi_ty!(fn(
                 usize,
                 *const c_void,
                 *const c_void,
                 *const c_void,
                 *const c_void,
-            ) -> MetadataResponse = unsafe { std::mem::transmute(ext as usize) };
+            ) -> MetadataResponse )= unsafe { std::mem::transmute(ext as usize) };
             let r = f(request, wtable, conforming_type, req_base, assoc_type);
             if !r.value.is_null() {
                 return r;
@@ -3370,7 +3390,7 @@ pub extern "sysv64" fn swift_getAssociatedTypeWitness(
         &describe_descriptor(swift_getTypeContextDescriptor(conforming_type)),
     );
     MetadataResponse { value: std::ptr::null(), state: 0 }
-}
+} }
 
 /// Resolves a tagged associated-conformance witness: an accessor reached through a
 /// (possibly indirect) relative pointer, or a mangled conformance resolved by looking up
@@ -3602,7 +3622,7 @@ fn trace_types() -> bool {
     *ON.get_or_init(|| std::env::var_os("OBUNTU_MAC_TRACE_TYPES").is_some())
 }
 
-pub extern "sysv64" fn swift_getOpaqueTypeMetadata2(
+crate::swift_abi_fn! { pub fn swift_getOpaqueTypeMetadata2(
     request: usize,
     arguments: *const *const c_void,
     descriptor: *const c_void,
@@ -3612,9 +3632,9 @@ pub extern "sysv64" fn swift_getOpaqueTypeMetadata2(
     if !is_host {
         let ext = crate::stdlib::external_stdlib().get_opaque_metadata2;
         if ext != 0 {
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {
-                let f: extern "sysv64" fn(usize, *const *const c_void, *const c_void, usize) -> MetadataResponse =
+                let f: crate::swift_abi_ty!(fn(usize, *const *const c_void, *const c_void, usize) -> MetadataResponse )=
                     unsafe { std::mem::transmute(ext as usize) };
                 return f(request, arguments, descriptor, index);
             }
@@ -3643,16 +3663,16 @@ pub extern "sysv64" fn swift_getOpaqueTypeMetadata2(
     drop(reg);
     report_type_error("cannot resolve opaque type", &format!("{:#x}[{index}]", descriptor as usize));
     MetadataResponse { value: std::ptr::null(), state: 0 }
-}
+} }
 
-pub extern "sysv64" fn swift_getOpaqueTypeMetadata(
+crate::swift_abi_fn! { pub fn swift_getOpaqueTypeMetadata(
     request: usize,
     arguments: *const *const c_void,
     descriptor: *const c_void,
     index: usize,
 ) -> MetadataResponse {
     swift_getOpaqueTypeMetadata2(request, arguments, descriptor, index)
-}
+} }
 
 pub extern "C" fn swift_getOpaqueTypeConformance2(
     arguments: *const *const c_void,
@@ -3687,7 +3707,7 @@ pub extern "C" fn swift_getOpaqueTypeConformance(
     swift_getOpaqueTypeConformance2(arguments, descriptor, index)
 }
 
-pub extern "sysv64" fn swift_getForeignTypeMetadata(
+crate::swift_abi_fn! { pub fn swift_getForeignTypeMetadata(
     _request: usize,
     non_unique: *mut c_void,
 ) -> MetadataResponse {
@@ -3703,7 +3723,7 @@ pub extern "sysv64" fn swift_getForeignTypeMetadata(
         value: ptr as *const c_void,
         state: 0,
     }
-}
+} }
 
 const VWT_ALIGN_MASK: u32 = 0xff;
 const VWT_IS_NON_POD: u32 = 0x0001_0000;
@@ -3804,7 +3824,7 @@ pub fn found(value: *const c_void) -> MetadataResponse {
     MetadataResponse { value, state: unfinished::state(value as usize) }
 }
 
-pub extern "sysv64" fn swift_getTupleTypeMetadata(
+crate::swift_abi_fn! { pub fn swift_getTupleTypeMetadata(
     _request: usize,
     flags: usize,
     elements: *const *const c_void,
@@ -3818,9 +3838,9 @@ pub extern "sysv64" fn swift_getTupleTypeMetadata(
     }
     let elems: Vec<usize> = (0..n).map(|i| unsafe { *elements.add(i) as usize }).collect();
     found(crate::tuple_meta::labelled_tuple_metadata(&elems, &tuple_labels(labels)))
-}
+} }
 
-pub extern "sysv64" fn swift_getTupleTypeMetadata2(
+crate::swift_abi_fn! { pub fn swift_getTupleTypeMetadata2(
     _request: usize,
     elt0: *const c_void,
     elt1: *const c_void,
@@ -3828,9 +3848,9 @@ pub extern "sysv64" fn swift_getTupleTypeMetadata2(
     _proposed_witnesses: *const ValueWitnessTable,
 ) -> MetadataResponse {
     found(crate::tuple_meta::labelled_tuple_metadata(&[elt0 as usize, elt1 as usize], &tuple_labels(labels)))
-}
+} }
 
-pub extern "sysv64" fn swift_getTupleTypeMetadata3(
+crate::swift_abi_fn! { pub fn swift_getTupleTypeMetadata3(
     _request: usize,
     elt0: *const c_void,
     elt1: *const c_void,
@@ -3840,7 +3860,7 @@ pub extern "sysv64" fn swift_getTupleTypeMetadata3(
 ) -> MetadataResponse {
     let elems = [elt0 as usize, elt1 as usize, elt2 as usize];
     found(crate::tuple_meta::labelled_tuple_metadata(&elems, &tuple_labels(labels)))
-}
+} }
 
 const FN_NUM_PARAMS: usize = 0xffff;
 const FN_HAS_PARAM_FLAGS: usize = 0x0200_0000;
@@ -4452,7 +4472,7 @@ fn layout_class_metadata_fields(
     }
 }
 
-pub extern "sysv64" fn swift_initClassMetadata2(
+crate::swift_abi_fn! { pub fn swift_initClassMetadata2(
     self_meta: *mut c_void,
     _flags: usize,
     num_fields: usize,
@@ -4460,9 +4480,9 @@ pub extern "sysv64" fn swift_initClassMetadata2(
     field_offsets: *mut usize,
 ) -> MetadataResponse {
     layout_class_metadata_fields(self_meta, num_fields, field_types, field_offsets)
-}
+} }
 
-pub extern "sysv64" fn swift_updateClassMetadata2(
+crate::swift_abi_fn! { pub fn swift_updateClassMetadata2(
     self_meta: *mut c_void,
     _flags: usize,
     num_fields: usize,
@@ -4470,7 +4490,7 @@ pub extern "sysv64" fn swift_updateClassMetadata2(
     field_offsets: *mut usize,
 ) -> MetadataResponse {
     layout_class_metadata_fields(self_meta, num_fields, field_types, field_offsets)
-}
+} }
 
 // --- Enum Metadata Initialization & Tag Operations ---
 
@@ -4952,9 +4972,9 @@ pub extern "C" fn swift_storeEnumTagMultiPayload(
     }
 }
 
-pub extern "sysv64" fn swift_checkMetadataState(_request: usize, meta: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn swift_checkMetadataState(_request: usize, meta: *const c_void) -> MetadataResponse {
     MetadataResponse { value: meta, state: unfinished::state(meta as usize) }
-}
+} }
 
 pub extern "C" fn swift_getTypeByMangledNameInContextInMetadataState(
     _state: usize,
@@ -4967,7 +4987,7 @@ pub extern "C" fn swift_getTypeByMangledNameInContextInMetadataState(
     crate::demangle::resolve_mangled_type(name, name_len, context, generic_args)
 }
 
-pub extern "sysv64" fn swift_getSingletonMetadata(
+crate::swift_abi_fn! { pub fn swift_getSingletonMetadata(
     _request: usize,
     desc: *const c_void,
 ) -> MetadataResponse {
@@ -5052,7 +5072,7 @@ pub extern "sysv64" fn swift_getSingletonMetadata(
         value: swift_getForeignTypeMetadata(0, desc as *mut c_void).value,
         state: 0,
     }
-}
+} }
 
 // --- Section Registration Hooks ---
 
@@ -5274,7 +5294,7 @@ mod pointer_xi_tests {
         // UnsafeContinuation<Int, Never> wraps `Sv`; Optional<UnsafeContinuation> must store nil as 0.
         let int_m = lookup_known_mangled_type("Si").unwrap();
         let never_m = lookup_known_mangled_type("s5NeverO").unwrap();
-        let acc: extern "sysv64" fn(usize, usize, usize, usize) -> MetadataResponse =
+        let acc: crate::swift_abi_ty!(fn(usize, usize, usize, usize) -> MetadataResponse )=
             unsafe { std::mem::transmute(syms["_$sSccMa"]) };
         let cont_m = acc(0, int_m as usize, never_m as usize, 0).value;
         assert_eq!(metadata_size(cont_m), 8);
@@ -5323,12 +5343,12 @@ mod pointer_xi_tests {
             pat: FakePattern,
             name: [u8; 16],
         }
-        extern "sysv64" fn slow_complete(meta: *mut c_void, _ctx: *mut c_void, _pat: *const c_void) -> usize {
+        crate::swift_abi_fn! { fn slow_complete(meta: *mut c_void, _ctx: *mut c_void, _pat: *const c_void) -> usize {
             std::thread::sleep(std::time::Duration::from_millis(30));
             let tl = TypeLayout { size: 24, stride: 24, flags: 7, extra_inhabitant_count: 0x7fff_ffff };
             swift_initEnumMetadataSingleCase(meta, 0, &tl);
             0
-        }
+        } }
         static mut BUNDLE: Bundle = Bundle {
             desc: FakeDesc {
                 flags: 0x0000_00d2, // generic enum (kind 18 | 0x80 | 0x40)
@@ -5417,12 +5437,12 @@ mod pointer_xi_tests {
             &[],
         );
         static BASE_WT: [usize; 2] = [0x1111_2222, 0x3333_4444];
-        extern "sysv64" fn base_accessor(_self_ty: *const c_void, _conforming_ty: *const c_void, wt: *const c_void) -> *const c_void {
+        crate::swift_abi_fn! { fn base_accessor(_self_ty: *const c_void, _conforming_ty: *const c_void, wt: *const c_void) -> *const c_void {
             // Verify negative private slot `wt[-1]` was already populated from `instantiation_args[0]`
             let cond = unsafe { *((wt as *const usize).sub(1)) };
             assert_eq!(cond, 0xCAFE_BABE);
             BASE_WT.as_ptr() as *const c_void
-        }
+        } }
 
         // Build a 0xff 0x08 <rel32> tagged entry pointing at `base_accessor` inside a single
         // heap allocation along with a conditional resilient conformance descriptor.
@@ -5577,11 +5597,11 @@ mod pointer_xi_tests {
     #[test]
     fn opaque_type_conformance_ff09_accessor_is_invoked() {
         static FAKE_WT: [usize; 2] = [0x1111, 0x2222];
-        extern "sysv64" fn test_opaque_conf_accessor(args: *const *const c_void) -> *const c_void {
+        crate::swift_abi_fn! { fn test_opaque_conf_accessor(args: *const *const c_void) -> *const c_void {
             let arg0 = unsafe { *args as usize };
             assert_eq!(arg0, 0xdead_beef);
             FAKE_WT.as_ptr() as *const c_void
-        }
+        } }
         // Build an executable-free 0xff 0x0a indirect slot so the rel32 can reach any address.
         #[repr(C, align(8))]
         struct OpaqueConfLayout {

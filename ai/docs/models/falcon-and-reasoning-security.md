@@ -28,6 +28,15 @@ Architecture & security evaluation mapping two August 2026 papers directly onto 
   | `hybrid-falcon1a` (scalar inner-prod) | 8,891,936 | 2 / 4 | 2,176.0 | **2.82×** | 6.1226 | +0.6024 | 41,882 | 3,551 MB |
 
   - **Key takeaway:** Within Falcon, the paper's expected hierarchy reproduces cleanly (`Falcon-1` beats `Falcon-3A` by `-0.2050` nat, which beats `Falcon-1A` by `-0.1189` nat). On our 8.9M-param 2:1 hybrid proxy, `hybrid-2to1` (GLA) remains the strongest O(1)-state default (`-0.2146` nat better and `2.57×` faster training than scalar `Falcon-1`), while `Falcon1Attention` now uses an overflow-free non-positive-exponent chunk-parallel WY solve (FP32 `solve_triangular` under `bf16` autocast) ready for future long-context ($\ge 16\text{k}$) associative-recall sweeps.
+- **Empirical RTX 2000 Ada Fused `GLA + Engram` A/B (seed 0, 300 steps, 2.46M tokens, `bf16` autocast, equal-FLOPs 2× Engram table on layers `[1, 3]`):**
+
+  | Arm | Active FLOP Params | Engram Table Params | 4k KV Cache (KB) | Compression | Held-Out Val Loss | vs `full-gqa` | Train tok/s | Peak VRAM |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | `full-gqa` | 8,621,312 | 0 | 6,144.0 | 1.00× | 6.0789 | — | 39,741 | 2,623 MB |
+  | `hybrid-2to1` (GLA) | 8,887,824 | 0 | 2,176.0 | **2.82×** | 6.1715 | +0.0925 | 26,253 | 3,373 MB |
+  | **`hybrid-2to1-engram`** | **8,883,728** | **17,324,736** | **2,176.0** | **2.82×** | **6.1378** | **+0.0589** | 20,819 | 3,658 MB |
+
+  - **Key takeaway:** Fusing equal-FLOPs Engram n-gram memory into `hybrid-2to1` GLA cuts the small-scale GLA quality gap to `full-gqa` by **36.3%** (`-0.0337` nat) at **zero extra FLOPs** and **zero extra KV-cache RAM** (`2.82×` 4k KV compression). Both `OBUNTU_S2_HYBRID_ATTN` (`gla-2to1`, `gla-3to1`, `falcon1a-2to1`) and `OBUNTU_S2_QAT` (`paretoq-2bit`, `bitnet-1.58`) are now composable directly inside [s2_sharded_pretrain.py](../../tools/training/scratch/s2_sharded_pretrain.py) alongside `OBUNTU_S2_ENGRAM_TABLE_MULT`.
 - **CPU Verification:** [test_hybrid_attn_experiment.py](../../tools/training/scratch/tests/test_hybrid_attn_experiment.py) verifies strict causality, boundary sentinels, gradient flow, `bfloat16` autocast finiteness, and machine-precision equivalence (`atol=1e-4`) between parallel/chunk-WY and exact $O(1)$ recurrent forward passes for all three Falcon variants.
 
 ---

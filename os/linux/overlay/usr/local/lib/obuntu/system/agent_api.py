@@ -860,7 +860,7 @@ register(Capability(
 def _window_layout(ctx: Ctx) -> str:
     txt = ctx.read_text(ctx.obuntu_config / "window-layout.conf") or ""
     m = re.search(r"^\s*#\s*obuntu-layout\s*:\s*([a-zA-Z0-9_-]+)", txt, re.M)
-    if m and m.group(1).lower() in ("freedom", "stacked", "tiling", "master"):
+    if m and m.group(1).lower() in ("freedom", "morphglass", "stacked", "tiling", "master"):
         return m.group(1).lower()
     if "obuntu-layout-freedom" in txt:
         return "freedom"
@@ -872,9 +872,9 @@ def _window_layout(ctx: Ctx) -> str:
 
 
 register(Capability(
-    "windows.layout", "Window layout mode: freedom (floating overlays), stacked (tabbed), tiling (splits) or master.",
-    {"type": "string", "enum": ["freedom", "stacked", "tiling", "master"],
-     "x-aliases": {"floating": "freedom", "float": "freedom", "overlay": "freedom",
+    "windows.layout", "Window layout mode: freedom (floating overlays), morphglass (floating windows that fuse), stacked (tabbed), tiling (splits) or master.",
+    {"type": "string", "enum": ["freedom", "morphglass", "stacked", "tiling", "master"],
+     "x-aliases": {"floating": "freedom", "float": "freedom", "overlay": "freedom", "morph": "morphglass",
                    "tabbed": "stacked", "tabs": "stacked", "stack": "stacked",
                    "dwindle": "tiling", "tile": "tiling", "splits": "tiling"}},
     _window_layout, _cli(lambda v: ["obuntu-window", "layout", v, "--quiet"], 10), settle=3.0))
@@ -1498,7 +1498,7 @@ _INTENTS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, Any]]
     (re.compile(r"^(?:switch to |use |set )?(power[- ]saver|balanced|performance) (?:mode|profile)$"),
      lambda m: ("power.profile", m.group(1).replace(" ", "-"))),
     (re.compile(r"^(?:go to |switch to )?workspace (\d{1,2})$"), lambda m: ("workspace.active", int(m.group(1)))),
-    (re.compile(r"^(?:switch to |use |set )?(freedom|stacked|tiling|master) (?:window )?layout$"),
+    (re.compile(r"^(?:switch to |use |set )?(freedom|morphglass|stacked|tiling|master) (?:window )?layout$"),
      lambda m: ("windows.layout", m.group(1))),
 ]
 

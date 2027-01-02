@@ -137,7 +137,7 @@ fn define_all(
         arena::set_rel(descriptor + 8, pattern);
         crate::rt::wr16(descriptor + 16, len as u16);
         crate::rt::wr16(descriptor + 18, 1); // 0 private words, bit 0 = RequiresInstantiation
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let tramp = arena::alloc_exec(22, 16);
             let target = host_generic_conformance_instantiator as *const () as usize as u64;
@@ -233,7 +233,7 @@ fn register_external_conformances(entries: &[(u64, Conformance)]) {
     for (i, &desc) in to_register.iter().enumerate() {
         arena::set_rel(rec_buf + (i * 4) as u64, desc);
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let f: extern "C" fn(*const i32, *const i32) = unsafe { std::mem::transmute(reg_fn as usize) };
         let begin = rec_buf as *const i32;

@@ -635,6 +635,74 @@ impl Eyes {
         found
     }
 
+    /// What is in a box, or chosen in a list. Only [`super::there`] asks, for the person's card: an AI is never
+    /// told. Empty when the app doesn't say.
+    pub(super) fn contents(&mut self, who: &str, t: &Thing) -> String {
+        if !t.can_type {
+            // Firefox says the choice of a closed list, and where a slider is, in words of its own
+            let more = self.bus.call(who, t.path(), ACC, "GetAttributes", "", &[]);
+            let value = list(&more).iter().find_map(|m| match m.list() {
+                [k, v] if k.str() == "valuetext" => Some(v.str().to_string()),
+                _ => None,
+            });
+            if let Some(v) = value.filter(|v| !v.is_empty()) {
+                return v;
+            }
+        }
+        if t.kind == "slider" {
+            let now = self
+                .bus
+                .property(who, t.path(), "org.a11y.atspi.Value", "CurrentValue");
+            return match now {
+                Ok(V::Num(n)) => n.to_string(),
+                Ok(V::Var(_, v)) => match *v {
+                    V::Num(n) => n.to_string(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            };
+        }
+        let mut out = String::new();
+        self.inside(who, t.path(), !t.can_type, 0, &mut out);
+        out
+    }
+
+    fn inside(&mut self, who: &str, path: &str, list_: bool, deep: u8, out: &mut String) {
+        const SELECTED: u32 = 23;
+        let all_of_it = [V::I32(0), V::I32(-1)];
+        let kids = self.bus.call(who, path, ACC, "GetChildren", "", &[]);
+        let kids: Vec<String> = list(&kids)
+            .iter()
+            .filter_map(|k| Some(k.list().get(1)?.str().to_string()))
+            .take(300)
+            .collect();
+        if !list_ {
+            let text = self.bus.call(who, path, TEXT, "GetText", "ii", &all_of_it);
+            // Where a paragraph is, the text has a stand-in
+            let own = words(&text).replace('\u{fffc}', " ");
+            out.push_str(own.trim());
+            out.push(' ');
+        }
+        if deep > 5 || out.len() > 400 {
+            return;
+        }
+        for k in kids {
+            if list_ {
+                let state = self.bus.call(who, &k, ACC, "GetState", "", &[]);
+                let chosen = list(&state).first().map_or(0, V::u32) >> SELECTED & 1 == 1;
+                if chosen {
+                    let name = self.bus.property(who, &k, ACC, "Name");
+                    out.push_str(name.as_ref().map_or("", V::str));
+                    return;
+                }
+            }
+            self.inside(who, &k, list_, deep + 1, out);
+            if list_ && !out.is_empty() {
+                return;
+            }
+        }
+    }
+
     /// A control as it is now, if it is still there under the same name.
     pub fn again(&mut self, who: &str, t: &Thing, at: Rect, seen: &Seen) -> Option<Thing> {
         let mut nodes = vec![Node {

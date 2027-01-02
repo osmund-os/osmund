@@ -81,6 +81,31 @@ def test_joined_network_is_marked():
     assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
 
 
+def test_haptics_helper():
+    haptics = load("phone-haptics")
+    eff = haptics.pack_rumble_effect(30, 0x6000, 0x8000)
+    assert len(eff) == 48, f"expected 48-byte ff_effect, got {len(eff)}"
+    ev = haptics.pack_play_event(0, 1)
+    assert len(ev) == 24, f"expected 24-byte input_event, got {len(ev)}"
+    with tempfile.TemporaryDirectory() as tmp:
+        assert haptics.find_vibrator(pathlib.Path(tmp), pathlib.Path(tmp)) is None
+        assert haptics.play_pattern("reject", dev_path=pathlib.Path(tmp) / "missing") is False
+
+
+def test_fingerprint_never_starts_by_itself():
+    """Its first start writes storage that can never be put back, so only the owner turns it on."""
+    units = OVERLAY / "etc/systemd/system"
+    assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in (units / "osmund-fingerprint.service").read_text()
+    image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
+    assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
+    blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()
+    assert {"blacklist sg", "blacklist goodix_fp"} <= set(blocked)
+    published = subprocess.run(["git", "ls-files", str(ROOT)], cwd=REPO, text=True, capture_output=True).stdout.split("\n")
+    for f in map(pathlib.Path, published):
+        assert f.suffix != ".app" and f.name not in ("fp-bridge", "standins.so"), f"{f} must not be published"
+
+
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
@@ -287,6 +312,110 @@ def test_help_from_the_lock_screen():
     assert set(re.findall(r'(?:number: |called\()"(\d+)"', page)) == {"999", "112", "111", "101"}
     assert 'text: "Emergency"' in lock and "onClicked: lockRoot.helpOpen = true" in lock
     assert 'onEmergency: number => link.dial(number, "")' in session
+
+
+def test_inactivity_dim_timeout_and_backlight():
+    """Inactivity dims 10 s before timeout, locks on timeout, restores brightness on wake, and honours busy/Never."""
+    keys = load("osmund-mobile-keys")
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        bl_dir = pathlib.Path(tmp) / "backlight" / "dsi0"
+        bl_dir.mkdir(parents=True)
+        (bl_dir / "max_brightness").write_text("2047\n")
+        (bl_dir / "brightness").write_text("1600\n")
+        bl = keys.Backlight(pathlib.Path(tmp) / "backlight")
+        keys.backlight = bl
+        keys.RUN = pathlib.Path(tmp) / "run"
+        keys.STATE = keys.RUN / "buttons.json"
+        keys.state = {"seq": 0, "screen_off": False, "dimmed": False, "prox_near": False}
+
+        # Never (0) never dims or turns off
+        assert keys.idle_step(999.0, 0.0, 0, False, False, lambda: False) == ("none", None)
+
+        # 30 s timeout: dims at 20 s, turns off at 30 s
+        act, dl = keys.idle_step(19.0, 0.0, 30, False, False, lambda: False)
+        assert act == "none" and dl == 20.0
+        act, dl = keys.idle_step(20.0, 0.0, 30, False, False, lambda: False)
+        assert act == "dim" and dl == 30.0
+        assert bl.dim() is True
+        dimmed_val = int((bl_dir / "brightness").read_text().strip())
+        assert 11 <= dimmed_val < 1600, dimmed_val
+
+        # Busy (media / call) keeps awake instead of dimming or turning off
+        assert keys.idle_step(20.0, 0.0, 30, False, False, lambda: True) == ("busy", None)
+        assert keys.idle_step(35.0, 0.0, 30, False, True, lambda: True) == ("busy", None)
+
+        # Timeout blanks backlight (never 0) and writes timeout event
+        act, _ = keys.idle_step(30.0, 0.0, 30, False, True, lambda: False)
+        assert act == "off"
+        keys.set_screen_off(True, event="timeout")
+        st = json.loads(keys.STATE.read_text())
+        assert st["screen_off"] is True and st["event"] == "timeout" and st["dimmed"] is False
+        assert int((bl_dir / "brightness").read_text().strip()) == 11
+
+        # Wake restores the exact saved brightness
+        keys.set_screen_off(False, event="power")
+        st = json.loads(keys.STATE.read_text())
+        assert st["screen_off"] is False and st["prox_near"] is False
+        assert int((bl_dir / "brightness").read_text().strip()) == 1600
+
+
+def test_in_call_proximity_detection_and_overlay():
+    """Proximity blanks only on active earpiece calls via IIO or s6sy761 ear geometry, and QML blocks cheek touches."""
+    keys = load("osmund-mobile-keys")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys.PHONE_RUNTIME = tmp
+        tel = pathlib.Path(tmp) / "telephony.json"
+
+        # No call -> False
+        tel.write_text(json.dumps({"call": None, "audio": {"speaker": False}}))
+        assert not keys.earpiece_call_active()
+
+        # Incoming ringing call -> False (user must see Answer button)
+        tel.write_text(json.dumps({"call": {"state": "incoming", "ringing": True}, "audio": {"speaker": False}}))
+        assert not keys.earpiece_call_active()
+
+        # Active earpiece call -> True
+        tel.write_text(json.dumps({"call": {"state": "active", "ringing": False}, "audio": {"speaker": False}}))
+        assert keys.earpiece_call_active()
+
+        # Speakerphone or Bluetooth -> False
+        tel.write_text(json.dumps({"call": {"state": "active", "ringing": False}, "audio": {"speaker": True}}))
+        assert not keys.earpiece_call_active()
+        tel.write_text(json.dumps({"call": {"state": "active", "ringing": False}, "audio": {"speaker": False, "bluetooth": True}}))
+        assert not keys.earpiece_call_active()
+
+        # IIO sysfs proximity sensor path
+        iio_dev = pathlib.Path(tmp) / "iio" / "iio:device0"
+        iio_dev.mkdir(parents=True)
+        (iio_dev / "in_proximity_nearlevel").write_text("100\n")
+        (iio_dev / "in_proximity_raw").write_text("40\n")
+        assert keys.read_iio_proximity(pathlib.Path(tmp) / "iio") is False
+        (iio_dev / "in_proximity_raw").write_text("150\n")
+        assert keys.read_iio_proximity(pathlib.Path(tmp) / "iio") is True
+
+        # Pixel 6 Pro s6sy761 multi-touch ear/cheek detector
+        ear = keys.EarTouchProximity()
+        pack = lambda *evs: b"".join(struct.pack(keys.EVENT_FMT, 0, 0, keys.EV_ABS, c, v) for c, v in evs)
+        # Normal fingertip in upper half does NOT trigger
+        assert not ear.feed(pack((keys.ABS_MT_TRACKING_ID, 1), (keys.ABS_MT_POSITION_Y, 1200), (keys.ABS_MT_TOUCH_MAJOR, 12)), 10.0, True)
+        ear.feed(pack((keys.ABS_MT_TRACKING_ID, -1)), 10.1, True)
+        # Large ear/cheek press in upper screen triggers immediately
+        assert ear.feed(pack((keys.ABS_MT_TRACKING_ID, 2), (keys.ABS_MT_POSITION_Y, 600), (keys.ABS_MT_TOUCH_MAJOR, 34)), 11.0, True)
+        # Lift holds briefly (hysteresis) then releases cleanly
+        assert ear.feed(pack((keys.ABS_MT_TRACKING_ID, -1)), 11.5, True)
+        assert ear.evaluate(12.0, True) is True
+        assert ear.evaluate(12.4, True) is False
+        # Multi-point upper-screen contact triggers and immediately clears when call ends / switches to speaker
+        assert ear.feed(pack((keys.ABS_MT_SLOT, 0), (keys.ABS_MT_TRACKING_ID, 3), (keys.ABS_MT_POSITION_Y, 500),
+                             (keys.ABS_MT_SLOT, 1), (keys.ABS_MT_TRACKING_ID, 4), (keys.ABS_MT_POSITION_Y, 900)), 15.0, True)
+        assert ear.evaluate(15.1, False) is False
+
+    # QML proximity guard window exists and syncs Theme.awake
+    session = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
+    assert '"osmund-phone-proximity"' in session
+    assert 'objectName: "proximity-guard"' in session
+    assert "preventStealing: true" in session
+    assert "Theme.awake = !root.dark && !root.proxBlank" in session
 
 
 if __name__ == "__main__":

@@ -77,8 +77,14 @@ impl HostDesktop for LinuxDesktop {
             .map_err(|e| format!("xdg-open({url}) failed: {e}"))
     }
 
-    fn open_file_dialog(&self, _desc: &FileDialogDesc) -> Result<Vec<PathBuf>, String> {
-        Ok(Vec::new())
+    fn open_file_dialog(&self, desc: &FileDialogDesc) -> Result<Vec<PathBuf>, String> {
+        let req = crate::abi_core_bridge::to_flea_request(desc);
+        let resp = osmund_abi_core::request_validated_file_dialog(self, &req)?;
+        if resp.cancelled {
+            Ok(Vec::new())
+        } else {
+            Ok(resp.selected_paths.into_iter().map(PathBuf::from).collect())
+        }
     }
 }
 

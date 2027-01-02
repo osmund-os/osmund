@@ -273,7 +273,7 @@ crate::swift_entry!(obuntu_aot_catransform3d_to_objc, body_catransform3d_to_objc
 crate::swift_entry!(obuntu_aot_optional_to_objc, body_optional_to_objc);
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         let entries: &[(&'static str, usize)] = &[

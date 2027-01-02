@@ -92,13 +92,13 @@ extern "C" fn body_cfobject_cvararg(f: &mut SwiftFrame) {
     f.ret1(res.array_storage as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cfobject_eq, body_cfobject_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cfobject_hash_into, body_cfobject_hash_into);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cfobject_hash_val, body_cfobject_hash_val);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_cfobject_cvararg, body_cfobject_cvararg);
 
 pub fn register_cf_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
@@ -106,7 +106,7 @@ pub fn register_cf_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_$s14CoreFoundation9_CFObjectMp", d.proto_cfobject as usize);
     syms.insert("_$s14CoreFoundation9_CFObjectPSHTb", d.base_hashable_req);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let entries: &[(&'static str, usize)] = &[
         ("_$s14CoreFoundation9_CFObjectPAAE2eeoiySbx_xtFZ", crate::swift_entry_addr!(obuntu_aot_cfobject_eq)),
         ("_$s14CoreFoundation9_CFObjectPAAE4hash4intoys6HasherVz_tF", crate::swift_entry_addr!(obuntu_aot_cfobject_hash_into)),
@@ -114,7 +114,7 @@ pub fn register_cf_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$s14CoreFoundation9_CFObjectPAAE16_cVarArgEncodingSaySiGvg", crate::swift_entry_addr!(obuntu_aot_cfobject_cvararg)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let entries: &[(&'static str, usize)] = &[
         ("_$s14CoreFoundation9_CFObjectPAAE2eeoiySbx_xtFZ", swift_cfobject_equal as *const () as usize),
         ("_$s14CoreFoundation9_CFObjectPAAE4hash4intoys6HasherVz_tF", swift_cfobject_hash_into as *const () as usize),

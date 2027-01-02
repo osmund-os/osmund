@@ -153,6 +153,8 @@ jobs:
           fi
 
       - name: Verify GitHub-safe filenames and generate canonical SHA256SUMS
+        env:
+          OSMUND_MLDSA65_PRIVATE_KEY: ${{ secrets.OSMUND_MLDSA65_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           OUT_DIR="$PWD/dist-headless-release"
@@ -177,6 +179,16 @@ jobs:
             sha256sum -c SHA256SUMS
           )
           cat "${OUT_DIR}/SHA256SUMS"
+          # Optional FIPS-204 ML-DSA-65 detached signature of SHA256SUMS when OpenSSL 3.5+ and signing key are present
+          if [[ -n "${OSMUND_MLDSA65_PRIVATE_KEY:-}" ]] && openssl list -signature-algorithms 2>/dev/null | grep -qi "ML-DSA-65"; then
+            KEY_TMP="$(mktemp)"
+            trap 'rm -f "$KEY_TMP"' EXIT
+            printf '%s\n' "$OSMUND_MLDSA65_PRIVATE_KEY" > "$KEY_TMP"
+            chmod 600 "$KEY_TMP"
+            openssl pkeyutl -sign -inkey "$KEY_TMP" -rawin -in "${OUT_DIR}/SHA256SUMS" -out "${OUT_DIR}/SHA256SUMS.mldsa65.sig"
+            rm -f "$KEY_TMP"
+            echo "Signed SHA256SUMS with NIST FIPS-204 ML-DSA-65"
+          fi
           ls -lh "$OUT_DIR"
 
       - name: Upload workflow build artifact

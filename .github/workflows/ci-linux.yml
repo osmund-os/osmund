@@ -47,6 +47,10 @@ jobs:
           cargo test --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked
           cargo run --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked -- self-test
 
+      - name: Unit-test xdg-desktop-portal-osmund (zero unsafe, locked)
+        run: |
+          cargo test --manifest-path os/linux/rust/xdg-desktop-portal-osmund/Cargo.toml --locked
+
   linux-packaging-and-tests:
     name: Debian Packaging, Themes & Unit Suites
     runs-on: ubuntu-latest

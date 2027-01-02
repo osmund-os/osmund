@@ -15,9 +15,9 @@ fn key_type() -> u64 {
         md as u64
     })
 }
-extern "sysv64" fn accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: key_type() as *const c_void, state: 0 }
-}
+} }
 // init?(rawValue:): arg0-1 = the string (+1). Every string is a key.
 extern "C" fn body_init(f: &mut SwiftFrame) {
     wr64(f.indirect, f.arg(0));

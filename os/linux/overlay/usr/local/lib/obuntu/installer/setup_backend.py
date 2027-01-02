@@ -36,7 +36,7 @@ THEME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
 VALID_PROFILES = ("bare", "standard", "developer", "ai", "custom")
 VALID_APP_SETS = ("bare", "standard")
-VALID_LAYOUTS = ("freedom", "stacked", "tiling", "master")
+VALID_LAYOUTS = ("freedom", "morphglass", "stacked", "tiling", "master")
 VALID_FILE_MANAGERS = ("flea", "thunar", "none")
 VALID_BROWSERS = ("zen", "ladybird", "brave", "firefox", "chromium", "chrome", "none")
 VALID_DOCK_STYLES = ("obuntu", "spacedock", "autohide", "hidden")
@@ -155,6 +155,13 @@ WINDOW_LAYOUTS_META = [
         "badge": "Familiar",
         "icon": "󰖯",
         "summary": "Floating windows with drag, snap, and overlay controls — effortless for macOS & Windows switchers.",
+    },
+    {
+        "id": "morphglass",
+        "title": "MorphGlass — Fused Windows",
+        "badge": "Fluid",
+        "icon": "󰖯",
+        "summary": "Floating windows that fuse into one group when dragged together, then move and resize as one.",
     },
     {
         "id": "stacked",

@@ -10,6 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::bell;
 use crate::code::find;
 use crate::modem::{Call, CallState, IncomingText, Modem, Sent};
 use crate::numbers::{countries, dialable, known_country, shown, textable, EMERGENCY};
@@ -110,7 +111,7 @@ pub fn run(cmd: &str, request: &Value, modem: &impl Modem, places: &Places) -> R
         "dial" => dial(&store, modem, number)?,
         "hangup" => hang_up(&store, modem, q.text("id"))?,
         "accept" => accept(&store, modem, q.text("id"))?,
-        "dtmf" => tones(modem, q.text("keys"))?,
+        "dtmf" => tones(modem, places, q.text("id"), q.text("keys"))?,
         "mute" | "speaker" | "record" => {
             let on = match q.text("value") {
                 "on" => true,
@@ -216,15 +217,20 @@ fn accept(store: &Store, modem: &impl Modem, id: &str) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn tones(modem: &impl Modem, keys: &str) -> Result<Value> {
+fn tones(modem: &impl Modem, places: &Places, id: &str, keys: &str) -> Result<Value> {
     let fine = |b: u8| b.is_ascii_digit() || b == b'*' || b == b'#';
     if keys.is_empty() || keys.len() > 32 || !keys.bytes().all(fine) {
         return said("Only 0 to 9, * and # can be sent");
     }
     let status = modem.status()?;
-    let Some(call) = status.live().find(|c| c.state == CallState::Active) else {
+    let active = status
+        .live()
+        .find(|c| c.state == CallState::Active && (id.is_empty() || c.id == id))
+        .or_else(|| status.live().find(|c| c.state == CallState::Active));
+    let Some(call) = active else {
         return said("Tones work once the call is answered");
     };
+    bell::play_dtmf(&places.runtime, keys);
     modem.tones(&call.id, keys)?;
     Ok(json!({}))
 }

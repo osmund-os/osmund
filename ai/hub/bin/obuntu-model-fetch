@@ -40,7 +40,7 @@ DIRECT=(
 declare -A DIRECT_NOTE=(
   [turn]="Silero VAD v5.1.2: MIT License, Copyright (c) 2020-present Silero Team (github.com/snakers4/silero-vad).
 Smart Turn v3.2: BSD 2-Clause License, Copyright (c) Daily / pipecat-ai (huggingface.co/pipecat-ai/smart-turn-v3).
-Obuntu Voice uses them on this computer only; no audio leaves it."
+OSmund Voice uses them on this computer only; no audio leaves it."
   [pilot]="OSmund Actor Pro 4B (GRPO v7): MIT License, OSmund Contributors (huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF).
 Derived from mPLUG/GUI-Owl-1.5-4B-Instruct: MIT License, Copyright (c) 2022 mPLUG.
 Training data and its licences are listed in the model card at the address above."
@@ -110,9 +110,9 @@ post_install_hint() {
   elif [[ "${name}" == "s1" ]]; then
     echo "Note: install the runner too:  sudo apt install obuntu-s1"
   elif [[ "${name}" == "speaker" ]]; then
-    echo "Obuntu Voice can now recognise who is speaking: add voices in the AI Hub's Voice tab."
+    echo "OSmund Voice can now recognise who is speaking: add voices in the AI Hub's Voice tab."
   elif [[ "${name}" == "turn" ]]; then
-    echo "Obuntu Voice now waits through pauses mid-sentence and answers fast when you are done."
+    echo "OSmund Voice now waits through pauses mid-sentence and answers fast when you are done."
   elif [[ "${name}" == "vision" ]]; then
     echo "Obuntu Screen Vision (detector + OCR) is ready: check with  obuntu-computer vision status"
   elif [[ "${name}" == "verifier" ]]; then

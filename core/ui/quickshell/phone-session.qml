@@ -14,6 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
+    property bool proxNear: false
     property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
@@ -119,7 +120,7 @@ ShellRoot {
         if (act.kind === "open") {
             if (to === "damage") { root.panel = ""; damage.start(); }
             else if (to === "share") { root.openApp("files"); root.say("Hold a file, then Share"); }
-            else if (to === "downloads") { root.openApp("files"); filesPanel.open(Quickshell.env("HOME") + "/Downloads"); }
+            else if (to === "downloads") { root.panel = ""; root.sway("exec /usr/lib/osmund/phone-files \"$HOME/Downloads\""); }
             else if (to === "remove") menuPanel.go("remove");
             else root.openApp(to);
             return;
@@ -180,7 +181,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -283,7 +284,8 @@ ShellRoot {
             return JSON.stringify({
                 locked: root.locked, panel: root.shownPanel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
-                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : "",
+                listens: typist.talk !== null
             });
         }
         function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
@@ -318,7 +320,32 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
+    // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
+    onDarkChanged: {
+        Theme.awake = !root.dark && !root.proxBlank;
+        if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
+        offTimer.stop();
+        if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
+        root.apps(["light"]);
+        root.tellTime();
+        wifiProc.running = true;
+        batteryProc.running = true;
+    }
+    onProxBlankChanged: Theme.awake = !root.dark && !root.proxBlank
+    // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
+    // off, once the black picture is on the glass
+    property bool realOff: false
+    // Said twice: "off" and "on" are two programs, and a quick press must never let "off" arrive last
+    Timer { id: onAgain; interval: 600; onTriggered: if (!root.dark) root.sway("output * power on") }
+    Timer { id: offTimer; interval: 1500; onTriggered: if (root.dark) root.sway("output * power off") }
+    FileView {
+        path: "/etc/osmund/mobile/battery.conf"
+        printErrors: false
+        onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
+    }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
+    readonly property bool callEarpiece: (root.callPhase === "active" || root.callPhase === "dialling") && root.comms !== null && root.comms.audio && root.comms.audio.speaker !== true && root.comms.audio.bluetooth !== true && root.comms.audio.headset !== true
+    readonly property bool proxBlank: root.proxNear && root.callEarpiece && !root.dark
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -356,9 +383,9 @@ ShellRoot {
                 items: r.choices.map(c => ({ id: "use-" + c.id, name: c.name, icon: asked.kind === "maps" ? "pin" : "send" })) };
         });
     }
-    // Firefox's own choice of search engine
-    function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
-    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
+    // Firefox's own choice of search engine. It may be frozen, and then it couldn't answer the one that asks it
+    function searchWeb(words) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
+    function openLink(url) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     // A screen that is broken in part: DisplaySafeArea knows the good part, and every window here has its margins.
     // Apps follow the bars: what a bar keeps for itself starts at the edge of the screen, margin and all
@@ -371,7 +398,7 @@ ShellRoot {
     }
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
-    // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
+    // can't be helped, so they always have the whole screen. Home's tiles go round a patch (HomeGrid.holes)
     readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
@@ -388,7 +415,7 @@ ShellRoot {
         [root.assistOpen, "patch", 0],
         [root.keysShown, "patch", Theme.phoneNavH + keys.implicitHeight],
         [root.pageTyping, "patch", Theme.phoneNavH + 340],
-        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", 0]
+        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", home.buttonsTall]
     ]
     readonly property var reachNow: root.reaches.find(r => r[0]) || [false, "", 0]
     readonly property string reach: root.reachNow[1]
@@ -399,7 +426,8 @@ ShellRoot {
     readonly property int pageDrop: Math.max(0, DisplaySafeArea.skipTop - Theme.phoneBarH)
     readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
 
-    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
+    // app-env: the compositor may draw with the graphics chip, which apps mustn't inherit
+    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd.indexOf("exec ") === 0 ? "exec /usr/lib/osmund/app-env " + cmd.slice(5) : cmd]); }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
     // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
     property bool keysWanted: false
@@ -418,6 +446,9 @@ ShellRoot {
     readonly property bool ownPage: root.shownPanel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
+    // The assistant looks for itself too, but this is sooner
+    readonly property bool noVoice: root.callPhase !== "" || root.ringing || typist.talk !== null
+    onNoVoiceChanged: if (root.noVoice) helper.hush()
     KeyLink {
         id: typist
         busy: root.locked || root.dark || root.callPhase !== ""
@@ -560,6 +591,7 @@ ShellRoot {
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("flea-gui", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -577,9 +609,13 @@ ShellRoot {
                 root.buttonSeq = b.seq;
                 if (b.screen_off) root.locked = true;
                 root.screenOff = b.screen_off === true;
+                root.proxNear = b.prox_near === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
-                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
+                if (b.event === "power") {
+                    helper.hush();
+                    if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); }
+                }
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     if (b.name === "ringing") return;
@@ -602,8 +638,9 @@ ShellRoot {
         }
     }
     Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
-    Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
-    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    function tellTime() { root.timeText = Qt.formatTime(new Date(), "HH:mm"); }
+    Timer { id: beat; interval: 1000; running: !root.dark; repeat: true; onTriggered: { root.tellTime(); beat.interval = Theme.untilMinute(); } }
+    Timer { interval: 15000; running: !root.dark; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
     // What people call each kind of network
     readonly property string radioName: {
         const t = root.modem.short;
@@ -651,8 +688,9 @@ ShellRoot {
         PhoneHome {
             id: home
             anchors.fill: parent
-            barH: Theme.phoneBarH + root.pageDrop
-            navH: Theme.phoneNavH + root.pageLift
+            // Its tiles go round a line, so home doesn't start below one. Only the search box can't: a line there lifts it
+            barH: Theme.phoneBarH
+            navH: Theme.phoneNavH + (DisplaySafeArea.line && DisplaySafeArea.lineEnd > DisplaySafeArea.partH - Theme.phoneNavH - (Theme.phoneIos ? 170 : 90) ? root.pageLift : 0)
             onSearch: root.openMenu(true)
             onTalk: root.assistOpen = true
             awake: !root.screenOff && !root.locked && !root.appInFront && root.panel === ""
@@ -904,7 +942,7 @@ ShellRoot {
             onActed: act => root.menuAct(act)
             onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
             onPersonRequested: id => root.showPerson(id)
-            onFileRequested: (path, folder) => { root.openApp("files"); filesPanel.openFound(path, folder); }
+            onFileRequested: (path, folder) => { root.panel = ""; const dir = (folder || path || "").replace(/["\\$`;\n]/g, ""); root.sway(dir ? "exec /usr/lib/osmund/phone-files \"" + dir + "\"" : "exec /usr/lib/osmund/phone-files"); }
             onSearchRequested: words => root.searchWeb(words)
             onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
             onSaid: words => root.say(words)
@@ -1053,7 +1091,7 @@ ShellRoot {
         PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
     }
 
-    // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
+    // Lock screen, and the OLED-black Always-On Display (AOD) when the screen is off.
     PanelWindow {
         visible: root.locked || root.dark
         anchors { top: true; bottom: true; left: true; right: true }
@@ -1062,10 +1100,11 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-lock"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        // lint-ok: OLED black keeps off pixels unlit on Always-On Display
         color: "#000000"
         PhoneLock {
-            anchors.fill: parent
             id: lockPanel
+            anchors.fill: parent
             visible: root.locked && !root.dark
             onUnlocked: { root.locked = false; if (lockPanel.after !== "") { root.openApp(lockPanel.after); lockPanel.after = ""; } }
             nextAlarm: root.nextAlarm
@@ -1105,7 +1144,54 @@ ShellRoot {
         PhoneCall { id: lockCall; anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
-        MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+        // Always-On Display (AOD): dimmed time + under-display fingerprint target on pure black
+        Item {
+            id: aodLayer
+            objectName: "aod-layer"
+            anchors.fill: parent
+            visible: root.dark && root.locked
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.20)
+                text: root.timeText
+                color: Theme.alpha(Theme.c.fg, 0.55)
+                font.family: Theme.font
+                font.pixelSize: 64
+                font.weight: Font.Light
+            }
+            FingerprintIcon {
+                objectName: "aod-finger-target"
+                readonly property var s: lockPanel.sensor
+                readonly property real across: s ? aodLayer.width / s.w : 1
+                readonly property real down: s ? aodLayer.height / s.h : 1
+                visible: lockPanel.aodFingerReady
+                stateMode: "aod"
+                sensorRadius: s ? Math.round(s.r * across) : 34
+                x: s ? Math.round(s.x * across) - sensorRadius : (aodLayer.width - width) / 2
+                y: s ? Math.round(s.y * down) - sensorRadius : aodLayer.height - 200
+            }
+            MouseArea { anchors.fill: parent; enabled: aodLayer.visible }
+        }
+        MouseArea { anchors.fill: parent; visible: root.dark && !root.locked; enabled: root.dark && !root.locked }
+    }
+
+    // In-call proximity blanking: darkens the screen and swallows all cheek/ear touches while held to the ear.
+    PanelWindow {
+        visible: root.proxBlank
+        anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-proximity"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+        MouseArea {
+            objectName: "proximity-guard"
+            anchors.fill: parent
+            enabled: root.proxBlank
+            hoverEnabled: true
+            preventStealing: true
+        }
     }
 
     // An alarm during a call

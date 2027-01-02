@@ -634,6 +634,7 @@ extern "C-unwind" fn inv_args_retained(obj: *const c_void, _: *const c_char) -> 
 
 /// Sends the frame's message, storing what comes back in it. `passed_on`: its receiver has no
 /// method for it, so that it is one of ours that takes it further.
+#[allow(unused_variables)]
 fn send_frame(frame: &mut CallFrame, stret: bool, passed_on: bool) {
     #[cfg(target_arch = "x86_64")]
     if passed_on || !guest_imps_are_hooked() {

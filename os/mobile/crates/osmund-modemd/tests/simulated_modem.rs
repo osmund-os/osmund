@@ -774,14 +774,22 @@ fn a_call_goes_through_its_states_with_sound() {
     assert!(s.muted && s.speaker);
     on.app.speaker(false).unwrap();
     assert!(!on.status().sound.speaker);
-    on.app.tones(&id, "1#").unwrap();
+    on.app.tones(&id, "123*#").unwrap();
     assert!(on.app.dial("123").is_err());
     on.app.hang_up(&id).unwrap();
     on.wait_status("the end", |s| state(s) == Some(CallState::Ended));
     on.wait_status("silence", |s| !s.sound.running && !s.sound.muted);
     assert_eq!(
         on.typed(),
-        ["ATD07700900999;", "AT+VTS=1", "AT+VTS=#", "AT+CHUP"]
+        [
+            "ATD07700900999;",
+            "AT+VTS=\"1\",2",
+            "AT+VTS=\"2\",2",
+            "AT+VTS=\"3\",2",
+            "AT+VTS=\"*\",2",
+            "AT+VTS=\"#\",2",
+            "AT+CHUP",
+        ]
     );
     on.app.forget(&id).unwrap();
     assert_eq!(on.status().calls, []);

@@ -65,6 +65,7 @@ VM_COMM_RE = re.compile(r"^(?:qemu-system.*|waydroid|virtiofsd|lxc-start)$")
 SHELL_EXACT_COMMS = {
     "Hyprland",
     "Xwayland",
+    "osmund-shell",
     "quickshell",
     "qs",
     "mako",
@@ -442,6 +443,7 @@ def _friendly_app_name(comm: str, argv: list[str]) -> str:
         "foot": "Foot",
         "flea": "Flea",
         "flea-gui": "Flea",
+        "osmund-shell": "OSmund Shell",
         "quickshell": "Quickshell",
         "qs": "Quickshell",
     }
@@ -551,7 +553,7 @@ def scan_processes(
                 bool(OBUNTU_USER_SVC_RE.search(cgroup)) and not is_app_cg
             )
             if not is_app_cg and (_is_shell_comm(comm) or is_shell_cg):
-                name = _friendly_app_name(comm, argv or []) if comm in ("quickshell", "qs") else comm
+                name = _friendly_app_name(comm, argv or []) if comm in ("osmund-shell", "quickshell", "qs") else comm
                 bucket_kib["shell"] += rss_anon
                 bucket_contribs["shell"][name][0] += rss_anon
                 bucket_contribs["shell"][name][1] += 1

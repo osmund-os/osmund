@@ -98,6 +98,10 @@ pub struct Settings {
     /// off, computer, or the name of an engine in /usr/lib/osmund/speech
     pub speech: String,
     pub speech_computer: String,
+    /// Short answers are said
+    pub aloud: bool,
+    /// By whom. Without a name, the first voice there is
+    pub voice: String,
 }
 
 /// The latest Opus: what Anthropic suggests for most work.
@@ -123,6 +127,8 @@ impl Default for Settings {
             apps_model: APPS_MODEL.into(),
             speech: "off".into(),
             speech_computer: String::new(),
+            aloud: false,
+            voice: String::new(),
         }
     }
 }
@@ -154,6 +160,10 @@ impl Settings {
                 self.computer_model = v
             }
             "screen" => self.screen = value == true,
+            "aloud" => self.aloud = value == true,
+            "voice" if (1..=20).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_lowercase()) => {
+                self.voice = v
+            }
             "apps" if ["off", "names", "pictures"].contains(&v.as_str()) => self.apps = v,
             "speech" if v == "off" || v == "computer" || engines.contains(&v) => self.speech = v,
             _ => return said("That is not a choice there is"),

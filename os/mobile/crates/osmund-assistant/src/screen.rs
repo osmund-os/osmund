@@ -119,6 +119,8 @@ pub struct Where {
     pub app_name: String,
     /// "call" or "ring" while that has the screen
     pub busy: String,
+    /// The keyboard is listening to its owner
+    pub listens: bool,
     /// The assistant's own sheet is open
     pub sheet: bool,
     /// Where the shell's own windows lie over the app: the keyboard, a message, the volume
@@ -209,6 +211,7 @@ impl Shell {
             app: v["app"].as_u64().unwrap_or(0),
             app_name: s("app_name"),
             busy: s("busy"),
+            listens: v["listens"] == true,
             sheet: v["sheet"] == true,
             covers: v["covers"].as_array().map_or_else(Vec::new, |all| {
                 let n = |r: &Value, i: usize| r[i].as_f64().map_or(0, |n| n as i32);

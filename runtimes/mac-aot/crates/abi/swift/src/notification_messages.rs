@@ -310,9 +310,9 @@ fn types() -> &'static NotifMsgTypes {
 
 macro_rules! def_ma {
     ($fn_name:ident, $field:ident) => {
-        extern "sysv64" fn $fn_name(_req: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { fn $fn_name(_req: usize) -> MetadataResponse {
             MetadataResponse { value: types().$field as *const c_void, state: 0 }
-        }
+        } }
     };
 }
 

@@ -22,7 +22,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "explorer-shell",
         windows_component: "Windows Explorer Desktop, Taskbar & Start Power Flyout (explorer.exe)",
-        obuntu_replacement: "obuntu-win-shell.exe (24px Top Bar + 36px Dock + Alt+K Keys + Alt+Shift+E Power + Supervisor) + obuntu-win-wm.exe",
+        obuntu_replacement: "osmund-win-shell.exe (24px Top Bar + 36px Dock + Alt+K Keys + Alt+Shift+E Power + Supervisor) + osmund-win-wm.exe",
         kill_processes: &["explorer", "StartMenuExperienceHost", "ShellExperienceHost"],
         remove_appx: &[],
         remove_capabilities: &[],
@@ -31,7 +31,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "explorer-files",
         windows_component: "Windows File Explorer & Thumbnail Cache",
-        obuntu_replacement: "flea-gui.exe / flea.exe (obuntu-os/flea Windows platform layer, fallback obuntu-win-files.exe)",
+        obuntu_replacement: "flea-gui.exe / flea.exe (obuntu-os/flea Windows platform layer, fallback osmund-win-files.exe)",
         kill_processes: &[],
         remove_appx: &[],
         remove_capabilities: &[],
@@ -40,7 +40,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-edge-browser",
         windows_component: "Microsoft Edge, EdgeUpdate, WebView2 bloat & legacy Internet Explorer",
-        obuntu_replacement: "obuntu-win.exe browser (user-selected Zen / Brave / Firefox / LibreWolf / Chromium / Vivaldi; Edge purged once alternative is present)",
+        obuntu_replacement: "osmund-win.exe browser (user-selected Zen / Brave / Firefox / LibreWolf / Chromium / Vivaldi; Edge purged once alternative is present)",
         kill_processes: &["msedge", "msedgewebview2", "MicrosoftEdgeUpdate"],
         remove_appx: &["Microsoft.MicrosoftEdge.Stable", "Microsoft.MicrosoftEdgeDevToolsClient"],
         remove_capabilities: &["Browser.InternetExplorer~~~~0.0.11.0"],
@@ -49,7 +49,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-search",
         windows_component: "Windows Search Indexer, SearchHost, Windows.edb & Bing Search",
-        obuntu_replacement: "obuntu-win index/search (NTFS USN Journal flat arena + AVX2/SSE2 SIMD) + obuntu-win-shell --palette (Alt+Space)",
+        obuntu_replacement: "osmund-win index/search (NTFS USN Journal flat arena + AVX2/SSE2 SIMD) + osmund-win-shell --palette (Alt+Space)",
         kill_processes: &["SearchHost", "SearchApp", "SearchIndexer"],
         remove_appx: &["Microsoft.BingSearch"],
         remove_capabilities: &[],
@@ -58,7 +58,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-taskmgr-osd",
         windows_component: "WinUI Task Manager, WpnService Action Center & PrintSpooler idle residency",
-        obuntu_replacement: "obuntu-win-shell --perf/--osd + obuntu-win procs/startup/service + obuntu-win print on|off",
+        obuntu_replacement: "osmund-win-shell --perf/--osd + osmund-win procs/startup/service + osmund-win print on|off",
         kill_processes: &["ShellExperienceHost"],
         remove_appx: &[],
         remove_capabilities: &[],
@@ -67,7 +67,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-mmc-utilities",
         windows_component: "MMC Event Viewer (eventvwr.msc), Resource Monitor (resmon.exe), cleanmgr/Storage Sense, Services MMC, Device Manager (devmgmt.msc), HotPlug.dll USB Eject, Task Scheduler MMC (taskschd.msc), Firewall MMC (wf.msc), msinfo32/dxdiag, sysdm.cpl Env & Settings Apps/Display/Audio",
-        obuntu_replacement: "obuntu-win logs/netstat/storage/service/display/sys/hw/devices/env/tasks/firewall/apps (sub-5ms JSON backends for real Quickshell .qml)",
+        obuntu_replacement: "osmund-win logs/netstat/storage/service/display/sys/hw/devices/env/tasks/firewall/apps (sub-5ms JSON backends for real Quickshell .qml)",
         kill_processes: &[],
         remove_appx: &[],
         remove_capabilities: &[],
@@ -76,7 +76,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-calculator",
         windows_component: "Windows Calculator UWP (Microsoft.WindowsCalculator)",
-        obuntu_replacement: "obuntu-win-shell.exe --palette built-in =expr calculator",
+        obuntu_replacement: "osmund-win-shell.exe --palette built-in =expr calculator",
         kill_processes: &["CalculatorApp"],
         remove_appx: &["Microsoft.WindowsCalculator"],
         remove_capabilities: &[],
@@ -85,7 +85,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-notes-editor",
         windows_component: "Windows Notepad UWP, Sticky Notes & WordPad",
-        obuntu_replacement: "obuntu-win-shell.exe --notes (Alt+Shift+N lightweight Win32 editor & scratchpad)",
+        obuntu_replacement: "osmund-win-shell.exe --notes (Alt+Shift+N lightweight Win32 editor & scratchpad)",
         kill_processes: &["Notepad"],
         remove_appx: &["Microsoft.WindowsNotepad", "Microsoft.MicrosoftStickyNotes"],
         remove_capabilities: &["Microsoft.Windows.WordPad~~~~0.0.1.0"],
@@ -94,7 +94,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-photos-paint",
         windows_component: "Windows Photos UWP & Paint UWP",
-        obuntu_replacement: "obuntu-win-files.exe --view (lightweight native Win32/GDI+ image viewer)",
+        obuntu_replacement: "osmund-win-files.exe --view (lightweight native Win32/GDI+ image viewer)",
         kill_processes: &["PhotosApp", "PhotosService", "mspaint"],
         remove_appx: &["Microsoft.Windows.Photos", "Microsoft.Paint"],
         remove_capabilities: &[],
@@ -103,7 +103,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-widgets",
         windows_component: "Windows Widgets & WebView2 News Feed",
-        obuntu_replacement: "obuntu-win-shell.exe native 24px GDI Top Bar (CPU/RAM/Battery/Volume/Clock)",
+        obuntu_replacement: "osmund-win-shell.exe native 24px GDI Top Bar (CPU/RAM/Battery/Volume/Clock)",
         kill_processes: &["Widgets", "WidgetService", "msedgewebview2"],
         remove_appx: &[
             "MicrosoftWindows.Client.WebExperience",
@@ -128,7 +128,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-snipping-tool",
         windows_component: "Snipping Tool, CapturePicker & ScreenClippingHost",
-        obuntu_replacement: "obuntu-win.exe capture (Alt+Shift+C RAM-only Win32 BitBlt clipboard capture)",
+        obuntu_replacement: "osmund-win.exe capture (Alt+Shift+C RAM-only Win32 BitBlt clipboard capture)",
         kill_processes: &["ScreenClippingHost", "SnippingTool"],
         remove_appx: &["Microsoft.ScreenSketch", "Microsoft.Windows.CapturePicker"],
         remove_capabilities: &[],
@@ -137,7 +137,7 @@ pub const REPLACED_COMPONENTS: &[ReplacedComponent] = &[
     ReplacedComponent {
         id: "windows-help-diagnostics",
         windows_component: "Windows Get Help, Feedback Hub, Tips, Quick Assist & Steps Recorder",
-        obuntu_replacement: "obuntu-win.exe doctor + obuntu-win-shell.exe --cheatsheet (Alt+K)",
+        obuntu_replacement: "osmund-win.exe doctor + osmund-win-shell.exe --cheatsheet (Alt+K)",
         kill_processes: &["QuickAssist", "psr"],
         remove_appx: &[
             "Microsoft.GetHelp",

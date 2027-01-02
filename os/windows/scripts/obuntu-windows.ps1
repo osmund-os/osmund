@@ -23,7 +23,7 @@
     .\scripts\obuntu-windows.ps1 -Defaults -Profile workstation -Theme obuntu-obsidian
 
 .EXAMPLE
-    # Explorer-free shell replacement mode (boots directly into native Rust obuntu-win-wm + obuntu-win-shell + obuntu-win-files):
+    # Explorer-free shell replacement mode (boots directly into native Rust osmund-win-wm + osmund-win-shell + osmund-win-files):
     .\scripts\obuntu-windows.ps1 -Defaults -ShellMode replace
 
 .EXAMPLE

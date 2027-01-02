@@ -28,7 +28,14 @@ class HybridAttnExperimentTests(unittest.TestCase):
         self.assertEqual(kv_hyb["linear_state_bytes"], kv_hyb_32k["linear_state_bytes"])
         self.assertEqual(
             HA.ALL_ARMS,
-            ("full-gqa", "hybrid-2to1", "hybrid-falcon1a", "hybrid-falcon3a", "hybrid-falcon1"),
+            (
+                "full-gqa",
+                "hybrid-2to1",
+                "hybrid-2to1-engram",
+                "hybrid-falcon1a",
+                "hybrid-falcon3a",
+                "hybrid-falcon1",
+            ),
         )
 
     @unittest.skipUnless(HAS_TORCH_TF, "torch/transformers not installed")
@@ -116,6 +123,43 @@ class HybridAttnExperimentTests(unittest.TestCase):
                 self.assertTrue(torch.isfinite(logits_bf16.float()).all())
                 logits_bf16.float().sum().backward()
                 self.assertIsNotNone(attn0.beta_proj.weight.grad)
+
+    def test_s2_pretrain_efficiency_hyperparams_parsing(self) -> None:
+        import s2_sharded_pretrain as SP
+
+        hp_default = SP.hyperparams({})
+        self.assertEqual(hp_default["hybrid_attn"], "off")
+        self.assertEqual(hp_default["qat"], "off")
+
+        hp_fused = SP.hyperparams({"OBUNTU_S2_HYBRID_ATTN": "gla-2to1", "OBUNTU_S2_QAT": "paretoq-2bit"})
+        self.assertEqual(hp_fused["hybrid_attn"], "gla-2to1")
+        self.assertEqual(hp_fused["qat"], "paretoq-2bit")
+
+    @unittest.skipUnless(HAS_TORCH_TF, "torch/transformers not installed")
+    def test_s2_pretrain_fuses_gla_engram_and_qat(self) -> None:
+        import torch
+        import s2_sharded_pretrain as SP
+
+        hp = SP.hyperparams({
+            "OBUNTU_S2_ENGRAM_TABLE_MULT": "1.0",
+            "OBUNTU_S2_HYBRID_ATTN": "gla-2to1",
+            "OBUNTU_S2_QAT": "paretoq-2bit",
+        })
+        model, _ = SP.build_engram_model(
+            vocab=64, eos_id=2, small=True, layers=6, hp=hp, tokenizer_file=None, saved=None,
+        )
+        eff = SP.apply_s2_efficiency_transforms(model, hybrid_attn=hp["hybrid_attn"], qat=hp["qat"])
+        self.assertEqual(eff["linear_layers"], [0, 1, 3, 4])
+        self.assertGreater(eff["qat_replaced"], 0)
+
+        ids = torch.randint(0, 64, (2, 10))
+        logits = model(input_ids=ids).logits
+        self.assertEqual(tuple(logits.shape), (2, 10, 64))
+        self.assertTrue(torch.isfinite(logits).all())
+        logits.sum().backward()
+        # Verify gradients flow through GLA, QAT, and Engram layers simultaneously
+        self.assertIsNotNone(model.lm.model.layers[0].self_attn.g_proj.weight.grad)
+        self.assertIsNotNone(model.lm.model.layers[0].mlp.gate_proj.scale.grad)
 
 
 if __name__ == "__main__":

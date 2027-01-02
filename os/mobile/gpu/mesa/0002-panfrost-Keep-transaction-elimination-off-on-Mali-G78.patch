@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Fri, 1 Jan 2027 03:39:11 +0000
+Subject: [PATCH] panfrost: Keep transaction elimination off on Mali-G78
+
+One user of a Pixel 6 reports that with transaction elimination the GPU
+leaves stale tiles behind and hangs within seconds under a compositor, and
+that PAN_MESA_DEBUG=nocrc avoids both. Another uses the same GPU every day
+without noticing either. The cause is not known.
+
+A missed optimisation is better than a hung GPU, so turn it off for this
+model. PAN_MESA_DEBUG=crc turns it on again, to look for the cause.
+---
+ src/gallium/drivers/panfrost/pan_resource.c | 3 +++
+ src/gallium/drivers/panfrost/pan_screen.c   | 1 +
+ src/panfrost/lib/pan_util.h                 | 1 +
+ src/panfrost/model/pan_model.c              | 3 ++-
+ src/panfrost/model/pan_model.h              | 5 +++++
+ 5 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+index 30b59e2..5a1799a 100644
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -838,6 +838,9 @@ static bool
+ panfrost_should_checksum(const struct panfrost_device *dev,
+                          const struct panfrost_resource *pres)
+ {
++   if (dev->model->quirks.no_crc && !(dev->debug & PAN_DBG_CRC))
++      return false;
++
+    /* When checksumming is enabled, the tile data must fit in the
+     * size of the writeback buffer, so don't checksum formats
+     * that use too much space. */
+diff --git a/src/gallium/drivers/panfrost/pan_screen.c b/src/gallium/drivers/panfrost/pan_screen.c
+index 23659ae..20aa597 100644
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -53,6 +53,7 @@ static const struct debug_named_value panfrost_debug_options[] = {
+    {"gl3",        PAN_DBG_GL3,        "Enable experimental GL 3.x implementation, up to 3.3"},
+    {"noafbc",     PAN_DBG_NO_AFBC,    "Disable AFBC support"},
+    {"nocrc",      PAN_DBG_NO_CRC,     "Disable transaction elimination"},
++   {"crc",        PAN_DBG_CRC,        "Enable transaction elimination even where it is off by default"},
+    {"linear",     PAN_DBG_LINEAR,     "Force linear textures"},
+    {"strict_import", PAN_DBG_STRICT_IMPORT, "Use the explicit WSI stride and fail if it's not properly aligned"},
+    {"nocache",    PAN_DBG_NO_CACHE,   "Disable BO cache"},
+diff --git a/src/panfrost/lib/pan_util.h b/src/panfrost/lib/pan_util.h
+index da09f1f..2008e48 100644
+--- a/src/panfrost/lib/pan_util.h
++++ b/src/panfrost/lib/pan_util.h
+@@ -33,6 +33,7 @@
+ #define PAN_DBG_YUV        0x20000
+ #define PAN_DBG_FORCE_PACK 0x40000
+ #define PAN_DBG_CS         0x80000
++#define PAN_DBG_CRC        0x100000
+ 
+ struct pan_blendable_format;
+ 
+diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
+index b45b691..11c8060 100644
+--- a/src/panfrost/model/pan_model.c
++++ b/src/panfrost/model/pan_model.c
+@@ -86,7 +86,8 @@ const struct pan_model pan_model_list[] = {
+    VALHALL_MODEL(PAN_PROD_ID(9, 0, 3), 0, "G57",    "G77", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+                                               MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
+    VALHALL_MODEL(PAN_PROD_ID(9, 2, 2), 0, "G78",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+-                                              MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
++                                              MODEL_RATES_X(2, 4, 8,  32,  32, 8),
++                                              MODEL_QUIRKS( .no_crc = true )),
+    VALHALL_MODEL(PAN_PROD_ID(10, 8, 7), 0, "G610",   "G710", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
+                                               MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
+    /* var/cvt/sfu rates might not be correct (we haven't found any detailed documentation) */
+diff --git a/src/panfrost/model/pan_model.h b/src/panfrost/model/pan_model.h
+index 3858b73..c8d91eb 100644
+--- a/src/panfrost/model/pan_model.h
++++ b/src/panfrost/model/pan_model.h
+@@ -88,6 +88,11 @@ struct pan_model {
+        */
+       bool no_hierarchical_tiling;
+       bool max_4x_msaa;
++
++      /* Transaction elimination is reported to leave stale tiles and to hang
++       * the GPU. Keep it off unless PAN_MESA_DEBUG=crc asks for it.
++       */
++      bool no_crc;
+    } quirks;
+ };
+ 
+-- 
+2.53.0
+

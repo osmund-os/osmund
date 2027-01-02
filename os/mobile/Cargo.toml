@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/osmund-fingerprint",
     "crates/osmund-limiter",
     "crates/osmund-mobile",
     "crates/osmund-modemd",
@@ -10,9 +11,11 @@ members = [
     "crates/osmund-camera",
     "crates/osmund-keys",
     "crates/osmund-assistant",
+    "crates/osmund-battery",
     "crates/osmund-text",
     "crates/osmund-files",
     "crates/osmund-speech",
+    "crates/osmund-gpu",
     "crates/osmund-update",
     "crates/osmund-backup",
 ]

@@ -43,12 +43,12 @@ fn types() -> &'static Types {
         }
     })
 }
-extern "sysv64" fn m_index(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn m_index(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().index as *const c_void, state: 0 }
-}
-extern "sysv64" fn m_ranges(_request: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn m_ranges(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().ranges as *const c_void, state: 0 }
-}
+} }
 
 /// The object of the value at `p`, for changing: a copy when other values have it too.
 fn own(p: u64) -> *mut c_void {
@@ -532,9 +532,9 @@ fn indexing_iterator() -> u64 {
         d
     })
 }
-extern "sysv64" fn m_iterator(_request: usize, c: usize, table: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn m_iterator(_request: usize, c: usize, table: usize) -> MetadataResponse {
     crate::gtype::access(indexing_iterator(), [c, table, 0])
-}
+} }
 fn iterator_of(c: u64) -> u64 {
     crate::gtype::instantiate(indexing_iterator(), &[c])
 }

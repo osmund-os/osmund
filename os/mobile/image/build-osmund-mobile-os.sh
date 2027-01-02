@@ -25,6 +25,7 @@ MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
+BATTERY_BIN=""
 TEXT_BIN=""
 KEYS_BIN=""
 CAMERA_BIN=""
@@ -50,6 +51,7 @@ Options:
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
+  --battery-bin <path>      Path to pre-built target-arch osmund-battery binary (what used the battery, a slower processor in the dark)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
@@ -75,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --battery-bin) BATTERY_BIN="${2:?}"; shift 2 ;;
     --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
@@ -215,6 +218,12 @@ elif [[ "${ARCH}" == "$(uname -m)" ]]; then
   chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
 fi
 
+# The fingerprint reader's program, built beside it. Off on the phone until its owner turns it on
+fingerprint_bin="$(dirname "${OSMUND_BIN:-${HOST_CLI}}")/osmund-fingerprint"
+if [[ -x "${fingerprint_bin}" && ( -n "${OSMUND_BIN}" || "${ARCH}" == "$(uname -m)" ) ]]; then
+  install -m 0755 "${fingerprint_bin}" "${ROOTFS_DIR}/usr/local/bin/osmund-fingerprint"
+fi
+
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
@@ -234,6 +243,7 @@ stage_service() {
 }
 stage_service "${SOUND_BIN}" osmund-sound osmund-aoc osmund-speakers
 stage_service "${MODEMD_BIN}" osmund-modemd osmund-modem osmund-modemd
+stage_service "${BATTERY_BIN}" osmund-battery osmund-battery-use
 if [[ -n "${LIMITER_LIB}" ]]; then
   install -D -m 0644 "${LIMITER_LIB}" "${ROOTFS_DIR}/usr/lib/osmund/ladspa/osmund_limiter.so"
 fi

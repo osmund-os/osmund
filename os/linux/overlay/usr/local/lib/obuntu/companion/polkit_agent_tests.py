@@ -652,20 +652,22 @@ class Transports(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0)
         polkit_agent.release_desk_agent(run, state=state, sleep=nosleep)
         self.assertTrue((state / "polkit-desk-off").exists(), "the shell's own prompt is told to step aside")
-        self.assertEqual(calls[0], ["systemctl", "--user", "stop", "hyprpolkitagent.service"])
-        self.assertEqual(calls[1][:4], ["pkill", "-u", str(os.getuid()), "-f"])
+        self.assertEqual(calls[0], ["systemctl", "--user", "stop", "osmund-polkit-fallback.service"])
+        self.assertEqual(calls[1], ["systemctl", "--user", "stop", "hyprpolkitagent.service"])
+        self.assertEqual(calls[2][:4], ["pkill", "-u", str(os.getuid()), "-f"])
         calls.clear()
         self.assertTrue(polkit_agent.restore_desk_agent(run, state=state, sleep=nosleep, shell_running=no_shell))
         self.assertFalse((state / "polkit-desk-off").exists(), "the shell's prompt may come back")
-        self.assertEqual(calls[0], ["systemctl", "--user", "start", "hyprpolkitagent.service"])
+        self.assertEqual(calls[0], ["systemctl", "--user", "start", "osmund-polkit-fallback.service"])
         calls.clear()
 
         def run2(argv, **kw):
             calls.append(argv)
             return subprocess.CompletedProcess(argv, 1 if argv[0] == "systemctl" else 0)
-        self.assertTrue(polkit_agent.restore_desk_agent(run2, exists=lambda p: p.endswith("hyprpolkitagent"), state=state,
+        self.assertTrue(polkit_agent.restore_desk_agent(run2, exists=lambda p: p.endswith("obuntu-polkit-agent"), state=state,
                                                         sleep=nosleep, shell_running=no_shell), "falls back to a transient unit")
         self.assertEqual(calls[-1][0], "systemd-run")
+        self.assertIn("run-desk", calls[-1])
         self.assertFalse(polkit_agent.restore_desk_agent(lambda a, **k: subprocess.CompletedProcess(a, 1), exists=lambda p: False,
                                                          state=state, sleep=nosleep, shell_running=no_shell))
 
@@ -724,6 +726,12 @@ class Transports(unittest.TestCase):
             self.assertIn(need, unit)
         self.assertNotIn("NoNewPrivileges=yes", unit, "the setuid polkit helper must still be able to run")
         self.assertNotIn("0.0.0.0", unit)
+        fb = (root / "etc/systemd/user/osmund-polkit-fallback.service").read_text()
+        for need in ("ExecCondition=/usr/local/bin/obuntu-polkit-desk fallback-needed",
+                     "ExecStart=/usr/local/bin/obuntu-polkit-agent run-desk",
+                     "LimitCORE=0", "UMask=0077", "ProtectSystem=strict"):
+            self.assertIn(need, fb)
+        self.assertNotIn("NoNewPrivileges=yes", fb, "the setuid polkit helper must still be able to run")
         binp = root / "usr/local/bin/obuntu-polkit-agent"
         self.assertTrue(os.access(binp, os.X_OK))
         self.assertTrue(binp.read_text().startswith("#!/usr/bin/env python3"))
@@ -1202,6 +1210,24 @@ class CliPolkit(unittest.TestCase):
             j = json.loads(out)
             self.assertEqual((rc, j["trusted"], j["user"], j["needs_password"]), (0, "tailscale", core.login_user(), True))
             self.assertTrue(j["url"].startswith("https://laptop.tail1234.ts.net:47800/pair#t="))
+
+
+    def test_polkit_agent_works_standalone_without_companion_core(self):
+        """osmund-desktop ships obuntu-polkit-agent without osmund-phone (companion.core)."""
+        src = pathlib.Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as td:
+            pkg = pathlib.Path(td) / "companion"
+            pkg.mkdir()
+            for fname in ("__init__.py", "permission.py", "polkit_agent.py"):
+                (pkg / fname).write_text((src / fname).read_text())
+            res = subprocess.run(
+                [sys.executable, "-c",
+                 "import companion.polkit_agent as pa; assert pa.phone_ready() is False; assert pa.allowed() is False"],
+                cwd=td,
+                env={"PYTHONPATH": td, "PATH": "/usr/bin:/bin"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":
