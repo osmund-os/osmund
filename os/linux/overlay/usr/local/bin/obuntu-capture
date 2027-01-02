@@ -99,7 +99,7 @@ settle() {
   local p gp
   p="$(ps -o comm= -p "$PPID" 2>/dev/null || true)"
   gp="$(ps -o comm= -p "$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')" 2>/dev/null || true)"
-  [[ "$p" == Hyprland || "$gp" == Hyprland ]] || sleep 0.3
+  [[ "$p" == Hyprland || "$gp" == Hyprland || "$p" == osmund-wm || "$gp" == osmund-wm ]] || sleep 0.3
 }
 
 # --- screen freeze while picking (native RAM freeze or hyprpicker fallback) ---
@@ -925,7 +925,24 @@ case "$mode" in
     obuntu_notify "Screen Recording" "$label"
     ;;
   color)
-    col="$(hyprpicker -a 2>/dev/null || true)"
+    col=""
+    if [[ -z "${OSMUND_OWN_SESSION:-}" ]] && command -v hyprpicker >/dev/null 2>&1; then
+      col="$(hyprpicker -a 2>/dev/null || true)"
+    elif command -v slurp >/dev/null 2>&1 && command -v grim >/dev/null 2>&1; then
+      pos="$(slurp -p 2>/dev/null || true)"
+      if [[ -n "$pos" ]]; then
+        col="$(grim -g "$pos" -t ppm - 2>/dev/null | python3 -c '
+import sys
+data = sys.stdin.buffer.read()
+if len(data) >= 3 and data.startswith(b"P6"):
+    r, g, b = data[-3], data[-2], data[-1]
+    print(f"#{r:02X}{g:02X}{b:02X}")
+' 2>/dev/null || true)"
+        if [[ -n "$col" ]] && command -v wl-copy >/dev/null 2>&1; then
+          printf '%s' "$col" | wl-copy || true
+        fi
+      fi
+    fi
     [[ -n "$col" ]] && obuntu_notify "Colour Picked" "${col} copied to clipboard"
     ;;
   ocr)

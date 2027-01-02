@@ -1,10 +1,10 @@
-//! Native Win32/GDI+ Desktop Wallpaper Surface (`obuntu-win-shell.exe --wallpaper`).
+//! Native Win32/GDI+ Desktop Wallpaper Surface (`osmund-win-shell.exe --wallpaper`).
 //! Obuntu's `hyprpaper` twin for Explorer-Free Windows:
 //! - Covers the full virtual desktop strictly at `HWND_BOTTOM` (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`)
 //! - Zero desktop icons, zero click stealing, <4 MB RAM, 0% CPU idle
 //! - Renders the active theme's official Obuntu `wallpaper.jpg` (cover-fit cropped via `gdiplus.dll`)
 //! - Holds no decoded bitmap at rest: DWM keeps the painted surface, a rare repaint decodes again
-//! - Hot-reloads automatically (directory change notification, no polling) whenever `obuntu-win theme set <id>` updates `current/shell.json`
+//! - Hot-reloads automatically (directory change notification, no polling) whenever `osmund-win theme set <id>` updates `current/shell.json`
 
 use obuntu_win_core::theme::{
     default_program_data_root, default_state_root, hex_to_colorref, legacy_program_data_root,

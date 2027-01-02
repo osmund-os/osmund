@@ -157,7 +157,7 @@ Rectangle {
             height: entry.rowH
             color: Theme.c.accent
         }
-        Timer { id: blink; interval: 550; running: entry.active; repeat: true; onTriggered: beam.on = !beam.on }
+        Timer { id: blink; interval: 550; running: entry.active && Theme.awake; repeat: true; onTriggered: beam.on = !beam.on }
     }
     Text {
         visible: entry.text === ""

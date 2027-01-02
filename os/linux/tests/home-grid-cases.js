@@ -163,6 +163,12 @@ function check(G) {
     const usual = G.tidy([{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 3 }].concat(Array.from({ length: 12 }, (_, n) => ({ kind: "app", id: "a" + n, page: 0, x: n % 4, y: 4 + Math.floor(n / 4) }))), 4, 7);
     const line = G.cellsUnder([{ x: -12, y: 108, width: 480, height: 16 }], 4, 7, 114, 112);
     const lined = G.fit(usual, 4, 7, line), clock = G.find(lined, "t1");
+    // Half the screen is broken: too few rows for the clock and the apps it was arranged with
+    is("a low page: the clock in one row, apps under it", spots(G.fit(usual, 4, 2).filter(t => t.page === 0)), "t1@0,0,0 4x1 t2@0,0,1 1x1 t3@0,1,1 1x1 t4@0,2,1 1x1 t5@0,3,1 1x1");
+    is("the rest on the next, nothing lost", [G.fit(usual, 4, 2).length, G.pageCount(G.fit(usual, 4, 2))], [13, 2]);
+    is("and nothing on top of anything", G.fit(usual, 4, 1).every((a, i, all) => all.every((b, j) => i === j || a.page !== b.page || a.y !== b.y || a.x + a.w <= b.x || b.x + b.w <= a.x)), true);
+    is("a tile with a page to itself fills it", spots(G.fit([{ key: "t1", kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 7 }], 4, 2)), "t1@0,0,0 4x2");
+    is("seven rows need room", [G.isRoomy({ columns: 4, rows: 7 }, 456, 830), G.isRoomy({ columns: 4, rows: 7 }, 456, 310), G.isRoomy({ columns: 5, rows: 7 }, 456, 800)], [true, false, true]);
     is("under the line", [clock.page, clock.x, clock.y, clock.w, clock.h], [0, 0, 2, 4, 2]);
     is("the apps stay", spots(lined.filter(t => t.key !== "t1")), spots(usual.filter(t => t.key !== "t1")));
     is("one page", G.pageCount(lined), 1);

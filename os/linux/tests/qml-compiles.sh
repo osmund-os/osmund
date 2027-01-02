@@ -6,7 +6,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 UI="${1:-$HERE/../../../core/ui/quickshell}"
-QS="$(command -v quickshell || command -v qs || true)"
+QS="${OSMUND_QS_BIN:-$(command -v quickshell || command -v qs || true)}"
 [ -n "$QS" ] || { echo "SKIP: compiling the QML needs quickshell"; exit 0; }
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT; chmod 700 "$T"
 cp -r "$UI" "$T/q"

@@ -1,5 +1,5 @@
-//! Native Win32 System Backends for Real Quickshell `.qml` (`obuntu-win sys ...`)
-//! and Live Surgical Bloat Analyzer (`obuntu-win bloat-audit`):
+//! Native Win32 System Backends for Real Quickshell `.qml` (`osmund-win sys ...`)
+//! and Live Surgical Bloat Analyzer (`osmund-win bloat-audit`):
 //! - Sub-2ms direct Core Audio COM (`IMMDeviceEnumerator` / `IAudioEndpointVolume`) volume & mute
 //!   control (0 PowerShell overhead, keeps `Audiosrv` 100% protected!)
 //! - Direct `GetSystemPowerStatus` + `powercfg` scheme control
@@ -309,7 +309,7 @@ pub fn sys_cli(args: &[String], as_json: bool) -> Result<(), String> {
                     let pct = args
                         .get(3)
                         .and_then(|v| v.parse::<u8>().ok())
-                        .ok_or("usage: obuntu-win sys audio set <0..100>")?;
+                        .ok_or("usage: osmund-win sys audio set <0..100>")?;
                     set_audio_volume_pct(pct)?
                 }
                 "up" => {
@@ -397,7 +397,7 @@ pub fn sys_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 3. Surgical Live Bloat Analyzer (`obuntu-win bloat-audit [--json]`)
+// 3. Surgical Live Bloat Analyzer (`osmund-win bloat-audit [--json]`)
 // ============================================================================
 
 fn file_size_mb(path: &str) -> u64 {
@@ -544,7 +544,7 @@ pub fn run_bloat_audit_cli(as_json: bool) {
         rep.pagefile_mb
     );
     println!(
-        "  Estimated Reclaimable:     ~{} MB RAM | ~{} MB disk (run `obuntu-win slim --prune-drivers`)",
+        "  Estimated Reclaimable:     ~{} MB RAM | ~{} MB disk (run `osmund-win slim --prune-drivers`)",
         rep.estimated_reclaimable_ram_mb, rep.estimated_reclaimable_disk_mb
     );
 }

@@ -319,7 +319,8 @@ ShellRoot {
             return JSON.stringify({
                 locked: root.locked, panel: root.shownPanel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
-                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : root.questionShown ? "question" : ""
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : root.questionShown ? "question" : "",
+                listens: typist.talk !== null
             });
         }
         function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
@@ -350,6 +351,28 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
+    // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
+    onDarkChanged: {
+        Theme.awake = !root.dark;
+        if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
+        offTimer.stop();
+        if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
+        root.apps(["light"]);
+        root.tellTime();
+        wifiProc.running = true;
+        batteryProc.running = true;
+    }
+    // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
+    // off, once the black picture is on the glass
+    property bool realOff: false
+    // Said twice: "off" and "on" are two programs, and a quick press must never let "off" arrive last
+    Timer { id: onAgain; interval: 600; onTriggered: if (!root.dark) root.sway("output * power on") }
+    Timer { id: offTimer; interval: 1500; onTriggered: if (root.dark) root.sway("output * power off") }
+    FileView {
+        path: "/etc/osmund/mobile/battery.conf"
+        printErrors: false
+        onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
+    }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
@@ -388,9 +411,9 @@ ShellRoot {
                 items: r.choices.map(c => ({ id: "use-" + c.id, name: c.name, icon: asked.kind === "maps" ? "pin" : "send" })) };
         });
     }
-    // Firefox's own choice of search engine
-    function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
-    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
+    // Firefox's own choice of search engine. It may be frozen, and then it couldn't answer the one that asks it
+    function searchWeb(words) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
+    function openLink(url) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     // A screen that is broken in part: DisplaySafeArea knows the good part, and every window here has its margins.
     // Apps follow the bars: what a bar keeps for itself starts at the edge of the screen, margin and all
@@ -403,7 +426,7 @@ ShellRoot {
     }
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
-    // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
+    // can't be helped, so they always have the whole screen. Home's tiles go round a patch (HomeGrid.holes)
     readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
@@ -420,7 +443,7 @@ ShellRoot {
         [root.assistOpen, "patch", 0],
         [root.keysShown, "patch", Theme.phoneNavH + keys.implicitHeight],
         [root.pageTyping, "patch", Theme.phoneNavH + 340],
-        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", 0]
+        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", home.buttonsTall]
     ]
     readonly property var reachNow: root.reaches.find(r => r[0]) || [false, "", 0]
     readonly property string reach: root.reachNow[1]
@@ -431,7 +454,8 @@ ShellRoot {
     readonly property int pageDrop: Math.max(0, DisplaySafeArea.skipTop - Theme.phoneBarH)
     readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
 
-    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
+    // app-env: the compositor may draw with the graphics chip, which apps mustn't inherit
+    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd.indexOf("exec ") === 0 ? "exec /usr/lib/osmund/app-env " + cmd.slice(5) : cmd]); }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
     // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
     property bool keysWanted: false
@@ -450,6 +474,9 @@ ShellRoot {
     readonly property bool ownPage: root.shownPanel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
+    // The assistant looks for itself too, but this is sooner
+    readonly property bool noVoice: root.callPhase !== "" || root.ringing || typist.talk !== null
+    onNoVoiceChanged: if (root.noVoice) helper.hush()
     KeyLink {
         id: typist
         busy: root.locked || root.dark || root.callPhase !== ""
@@ -598,7 +625,10 @@ ShellRoot {
                 root.screenOff = b.screen_off === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
-                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
+                if (b.event === "power") {
+                    helper.hush();
+                    if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); }
+                }
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     if (b.name === "ringing") return;
@@ -621,8 +651,9 @@ ShellRoot {
         }
     }
     Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
-    Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
-    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    function tellTime() { root.timeText = Qt.formatTime(new Date(), "HH:mm"); }
+    Timer { id: beat; interval: 1000; running: !root.dark; repeat: true; onTriggered: { root.tellTime(); beat.interval = Theme.untilMinute(); } }
+    Timer { interval: 15000; running: !root.dark; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
     // What people call each kind of network
     readonly property string radioName: {
         const t = root.modem.short;
@@ -670,8 +701,9 @@ ShellRoot {
         PhoneHome {
             id: home
             anchors.fill: parent
-            barH: Theme.phoneBarH + root.pageDrop
-            navH: Theme.phoneNavH + root.pageLift
+            // Its tiles go round a line, so home doesn't start below one. Only the search box can't: a line there lifts it
+            barH: Theme.phoneBarH
+            navH: Theme.phoneNavH + (DisplaySafeArea.line && DisplaySafeArea.lineEnd > DisplaySafeArea.partH - Theme.phoneNavH - (Theme.phoneIos ? 170 : 90) ? root.pageLift : 0)
             onSearch: root.openMenu(true)
             onTalk: root.assistOpen = true
             awake: !root.screenOff && !root.locked && !root.appInFront && root.panel === ""

@@ -1,0 +1,33 @@
+[Unit]
+Description=OSmund desk polkit authentication agent fallback (when the desktop shell prompt is not registered)
+Documentation=file:///usr/local/bin/obuntu-polkit-agent
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=simple
+ExecCondition=/usr/local/bin/obuntu-polkit-desk fallback-needed
+ExecStart=/usr/local/bin/obuntu-polkit-agent run-desk
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=45
+UMask=0077
+LimitCORE=0
+MemoryMax=128M
+TasksMax=48
+# no NoNewPrivileges: the agent runs polkit's setuid helper
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=-%h/.config/obuntu -%h/.local/state/obuntu
+
+[Install]
+WantedBy=graphical-session.target

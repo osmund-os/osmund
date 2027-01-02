@@ -16,9 +16,9 @@ fn representation() -> u64 {
     static T: OnceLock<u64> = OnceLock::new();
     *T.get_or_init(|| enums::define(crate::gtype::module_descriptor("Foundation"), "NumberRepresentation", "So9NSScannerC10FoundationE20NumberRepresentationO", &[], 2))
 }
-extern "sysv64" fn m_representation(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn m_representation(_request: usize) -> MetadataResponse {
     MetadataResponse { value: representation() as *const c_void, state: 0 }
-}
+} }
 static DECIMAL: u32 = 0;
 static HEXADECIMAL: u32 = 1;
 

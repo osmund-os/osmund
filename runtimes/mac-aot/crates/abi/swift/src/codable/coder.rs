@@ -143,11 +143,11 @@ fn strategies() -> &'static Strategies {
         }
     })
 }
-extern "sysv64" fn strategy_type<const N: usize>(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn strategy_type<const N: usize>(_request: usize) -> MetadataResponse {
     let s = strategies();
     let md = [s.decode_dates, s.encode_dates, s.decode_keys, s.encode_keys][N];
     MetadataResponse { value: md as *const c_void, state: 0 }
-}
+} }
 
 /// Keeps the strategy at `from`, which the setter was given to own, and returns its address.
 fn keep(o: &mut Options, what: &'static str, ty: u64, from: u64) -> u64 {
@@ -349,9 +349,9 @@ fn formatting_type() -> u64 {
         crate::metadata::intern_mangled_type("10Foundation11JSONEncoderC16OutputFormattingV", crate::metadata::KIND_STRUCT, 8, 8, d).0 as u64
     })
 }
-extern "sysv64" fn formatting_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn formatting_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: formatting_type() as *const c_void, state: 0 }
-}
+} }
 extern "C" fn formatting<const BITS: u64>(f: &mut SwiftFrame) {
     f.write_indirect_u64(BITS);
 }
@@ -388,9 +388,9 @@ entries! {
     obuntu_codable_format_slashes = formatting::<PLAIN_SLASHES>;
 }
 
-extern "sysv64" fn coder_type<const N: usize>(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn coder_type<const N: usize>(_request: usize) -> MetadataResponse {
     MetadataResponse { value: classes()[N].md as *const c_void, state: 0 }
-}
+} }
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let mut add = |name: String, at: usize| {

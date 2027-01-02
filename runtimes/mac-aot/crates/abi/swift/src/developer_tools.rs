@@ -40,13 +40,13 @@ fn resource_types() -> &'static ResourceTypes {
     })
 }
 
-extern "sysv64" fn ma_image_resource(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_image_resource(_request: usize) -> MetadataResponse {
     MetadataResponse { value: resource_types().image as *const c_void, state: 0 }
-}
+} }
 
-extern "sysv64" fn ma_color_resource(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_color_resource(_request: usize) -> MetadataResponse {
     MetadataResponse { value: resource_types().color as *const c_void, state: 0 }
-}
+} }
 
 /// A resource's `(name, bundle)` read from its 24-byte value.
 pub fn read_resource(ptr: u64) -> Option<(String, *mut c_void)> {
@@ -102,11 +102,11 @@ extern "C" fn body_nscolor_resource(f: &mut SwiftFrame) {
     f.ret1(col as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dts_resource_init, body_resource_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dts_nsimage_resource, body_nsimage_resource);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dts_nscolor_resource, body_nscolor_resource);
 
 pub fn register_developer_tools_symbols(syms: &mut HashMap<&'static str, usize>) {
@@ -121,7 +121,7 @@ pub fn register_developer_tools_symbols(syms: &mut HashMap<&'static str, usize>)
     syms.insert("_$s21DeveloperToolsSupport13ColorResourceVMn", color_desc);
     syms.insert("_$s21DeveloperToolsSupport13ColorResourceVN", t.color);
     syms.insert("_$s21DeveloperToolsSupport13ColorResourceVWV", metadata_vwt(t.color as *const c_void) as usize);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let init = crate::swift_entry_addr!(obuntu_aot_dts_resource_init);
         syms.insert("_$s21DeveloperToolsSupport13ImageResourceV4name6bundleACSS_So8NSBundleCtcfC", init);

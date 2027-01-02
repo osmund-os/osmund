@@ -7,10 +7,13 @@
   phone-apps close ID       close an app
   phone-apps back           what the Back button does in an app
   phone-apps home           leave the app for the home screen
+  phone-apps dark | light   the screen went dark, or lit up again
+  phone-apps wake NAME      something is about to ask this app for something: thaw it
 
 An app out of sight is stopped by the kernel (cgroup freezer), so it uses no processor time at all,
-and carries on exactly where it was. One that is busy with something worth finishing keeps running:
-playing sound, downloading, or a terminal with a program in it.
+and carries on exactly where it was. So is the app in front, once the screen has been dark for a while.
+One that is busy with something worth finishing keeps running: playing or recording sound, downloading, a
+terminal with a program in it, or T3 Code at work. Settings, Battery can say otherwise for each app.
 """
 import json
 import os
@@ -28,7 +31,14 @@ LIST = RUNTIME / "apps.json"
 SHOTS = RUNTIME / "shots"
 HOME_WS = "home"
 GRACE = 8.0           # seconds an app has to finish up after it leaves the screen
+DARK_GRACE = 30.0     # the same for the app in front when the screen goes dark: it is often lit again at once
+ALWAYS_GRACE = 2.0    # and for one that is always frozen: time to save what was typed
 RECHECK = 20.0        # how often a busy one is looked at again
+DARK_RECHECK = 60.0   # and in the dark, where each look costs the most
+WORKING = 0.03        # T3 Code uses this much of one core or more while an answer comes in
+LINE = RUNTIME / "phone-apps.sock"
+GONE = RUNTIME / "apps-gone.json"    # what closed apps had used, for Settings, Battery (osmund-battery)
+CHOICES = pathlib.Path(os.path.expanduser("~/.config/osmund/app-battery.json"))
 BUTTONS = pathlib.Path("/run/osmund/buttons.json")
 SHELLS = {"bash", "sh", "dash", "zsh", "fish", "login"}
 
@@ -150,12 +160,22 @@ def runs_claude(pid, app):
     return is_terminal(app) and any(name_of(p) == "claude" for p in children(pid))
 
 
-def busy(pid, app_id):
-    """Why an app should keep running out of sight, or ''."""
+def choice(app):
+    """What its owner chose for an app: "on", "frozen" or "normal"."""
+    try:
+        how = json.loads(CHOICES.read_text()).get(app)
+    except (OSError, ValueError, AttributeError):
+        how = None
+    return how if how in ("on", "frozen") else "normal"
+
+
+def busy(pid, app_id, others=()):
+    """Why an app should keep running out of sight, or ''. `others` are the processes in its group: a program that
+    left its terminal (tmux, nohup) is no longer a child of it, and would be frozen with it."""
     if app_id.startswith("android."):
         return android(pid, "busy")
-    family = [pid] + children(pid)
-    if app_id in ("foot", "footclient"):
+    family = list(dict.fromkeys([pid, *children(pid), *others]))
+    if is_terminal(app_id):
         for p in family[1:]:
             if name_of(p) not in SHELLS:
                 return name_of(p) or "program"
@@ -170,10 +190,11 @@ def busy(pid, app_id):
         except OSError:
             continue
     try:
-        r = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True, text=True, timeout=1)
-        for s in json.loads(r.stdout or "[]"):
-            if not s.get("corked") and int(s["properties"].get("application.process.id", 0)) in family:
-                return "sound"
+        for what in ("sink-inputs", "source-outputs"):
+            r = subprocess.run(["pactl", "-f", "json", "list", what], capture_output=True, text=True, timeout=1)
+            for s in json.loads(r.stdout or "[]"):
+                if not s.get("corked") and int(s["properties"].get("application.process.id", 0)) in family:
+                    return "sound"
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         pass
     return ""
@@ -185,7 +206,9 @@ class Freezer:
     def __init__(self):
         here = pathlib.Path("/proc/self/cgroup").read_text().strip().split("::")[-1]
         base = pathlib.Path("/sys/fs/cgroup" + here)
-        self.base = base.parent if base.name == "session" else base
+        # Asked from inside an app, such as a terminal, the service's own group is one up
+        self.base = base.parent if base.name == "session" or base.name.startswith("app-") else base
+        self.names = {}         # pid -> app, until its group is gone
 
     def adopt(self, pid):
         group = self.base / f"app-{pid}"
@@ -214,13 +237,50 @@ class Freezer:
             android(pid, "thaw")
         return done
 
+    def inside(self, pid):
+        try:
+            return [int(p) for p in (self.base / f"app-{pid}" / "cgroup.procs").read_text().split()]
+        except (OSError, ValueError):
+            return []
+
+    def used(self, pid):
+        """Microseconds of processor time since it opened."""
+        try:
+            for line in (self.base / f"app-{pid}" / "cpu.stat").read_text().splitlines():
+                if line.startswith("usage_usec "):
+                    return int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+        return 0
+
     def tidy(self, alive):
+        """True when a closed app is still on its way out, so its group can't go yet."""
+        gone, waits = {}, False
         for group in self.base.glob("app-*"):
-            if int(group.name[4:]) not in alive:
-                try:
-                    group.rmdir()
-                except OSError:
-                    pass
+            pid = int(group.name[4:])
+            if pid in alive:
+                continue
+            used = self.used(pid)
+            try:
+                # What it left running, such as a job that outlives its terminal, must not stay frozen with no
+                # window to thaw it
+                self.set(pid, False)
+                group.rmdir()
+            except OSError:
+                waits = waits or pid in self.names
+                continue
+            if self.names.get(pid):
+                gone[str(pid)] = {"app": self.names.pop(pid), "usec": used}
+        if gone:
+            try:
+                had = json.loads(GONE.read_text())
+            except (OSError, ValueError):
+                had = {}
+            had.update(gone)
+            tmp = GONE.with_suffix(".new")
+            tmp.write_text(json.dumps(dict(list(had.items())[-200:])))
+            os.replace(tmp, GONE)
+        return waits
 
 
 class Apps:
@@ -230,6 +290,7 @@ class Apps:
         self.apps = {}          # pid -> what is known about it
         self.current = HOME_WS
         self.dark = False
+        self.leftover = None    # when to look again for the group of a closed app
         SHOTS.mkdir(exist_ok=True)
 
     def look(self):
@@ -253,8 +314,10 @@ class Apps:
                     if ws != place:
                         self.sway.do(f'[con_id={w["id"]}] move container to workspace "{place}"')
             main = wins[0][0]
+            self.freezer.names[pid] = main.get("app_id") or ""
             self.apps[pid].update(app=main.get("app_id") or "", title=called(pid, main.get("name") or ""), win=main["id"])
-        self.freezer.tidy(set(self.apps))
+        # Once more in a moment, not for ever: a job may outlive its terminal
+        self.leftover = time.time() + 3 if self.freezer.tidy(set(self.apps)) else None
         for ws in self.sway.ask(1):
             if ws.get("focused"):
                 self.enter(ws["name"])
@@ -263,33 +326,89 @@ class Apps:
     def enter(self, name):
         for pid, a in self.apps.items():
             if f"app-{pid}" == name and not self.dark:
-                a.update(left=None, order=time.time(), why="")
+                a.update(left=None, order=time.time(), why="", wait=None, seen=None)
                 if a["frozen"]:
                     self.freezer.set(pid, False)
                     a["frozen"] = False
             elif a["left"] is None and not a["frozen"]:
-                a["left"] = time.time()
+                a.update(left=time.time(), wait=None, seen=None)
         self.current = name
 
     def rest(self):
         """Freeze what has been out of sight long enough and isn't busy."""
         now, changed = time.time(), False
+        if self.leftover is not None and now >= self.leftover:
+            self.leftover = None
+            self.freezer.tidy(set(self.apps))
         for pid, a in self.apps.items():
-            if a["left"] is None or a["frozen"] or now < a["left"] + GRACE:
+            if a["left"] is None or a["frozen"] or now < a["left"] + self.grace(pid, a):
                 continue
-            a["why"] = busy(pid, a.get("app", ""))
+            a["why"] = self.reason(pid, a, now)
             if a["why"]:
-                a["left"] = now + RECHECK - GRACE
+                # Counted from now, without the grace it had already
+                a.update(left=now, wait=DARK_RECHECK if self.dark else RECHECK)
             else:
                 a["frozen"] = self.freezer.set(pid, True)
-                a["left"] = None if a["frozen"] else now + RECHECK
+                a.update(left=None if a["frozen"] else now, wait=RECHECK, seen=None)
             changed = True
         if changed:
             self.tell()
 
+    def grace(self, pid, a):
+        if a.get("wait"):
+            return a["wait"]
+        if choice(a.get("app", "")) == "frozen":
+            return ALWAYS_GRACE
+        return DARK_GRACE if self.current == f"app-{pid}" else GRACE
+
+    def reason(self, pid, a, now):
+        """Why it goes on running, or ''."""
+        app = a.get("app", "")
+        how = choice(app)
+        if how != "normal":
+            return "chosen" if how == "on" else ""
+        why = busy(pid, app, self.freezer.inside(pid))
+        # T3 Code works on another computer; here it only shows. While an answer comes in it is kept going, to
+        # say when it is done. That is seen from the processor time it uses between two looks
+        if not why and app == "t3-code":
+            used, before = self.freezer.used(pid), a.get("seen")
+            a["seen"] = (now, used)
+            if before is None or used - before[1] > WORKING * 1e6 * (now - before[0]):
+                return "working"
+        return why
+
     def next_look(self):
-        waits = [a["left"] + GRACE - time.time() for a in self.apps.values() if a["left"] is not None and not a["frozen"]]
+        waits = [a["left"] + self.grace(pid, a) - time.time() for pid, a in self.apps.items() if a["left"] is not None and not a["frozen"]]
+        if self.leftover is not None:
+            waits.append(self.leftover - time.time())
         return max(0.1, min(waits)) if waits else None
+
+    def thaw(self, pid):
+        """Running again. Out of sight it gets its time before it is looked at once more."""
+        a = self.apps[pid]
+        if a["frozen"]:
+            self.freezer.set(pid, False)
+        seen = self.current == f"app-{pid}" and not self.dark
+        a.update(frozen=False, why="", wait=None, seen=None, left=None if seen else time.time())
+
+    def hear(self, words):
+        """One line from the shell, from Settings, or from this program started with a word."""
+        what, _, name = words.partition(" ")
+        if what in ("dark", "light"):
+            self.dark = what == "dark"
+            self.enter(self.current)
+        elif what == "wake":
+            for pid, a in self.apps.items():
+                if name in (a.get("app"), a.get("app", "").rpartition(".")[2]):
+                    self.thaw(pid)
+        elif what == "choices":
+            # Decided again for all that are out of sight
+            for pid, a in self.apps.items():
+                if a["frozen"] or a["left"] is not None:
+                    self.thaw(pid)
+        else:
+            return
+        self.tell()
 
     def tell(self):
         rows = [{"id": pid, "app": a.get("app", ""), "title": a.get("title", ""), "frozen": a["frozen"], "busy": a["why"],
@@ -305,13 +424,18 @@ class Apps:
     def run(self):
         events = Sway()
         events.ask(2, json.dumps(["window", "workspace"]))
+        LINE.unlink(missing_ok=True)
+        line = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        line.bind(str(LINE))
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         self.look()
         try:
             while True:
                 wait = self.next_look()
-                ready, _, _ = select.select([events.sock], [], [], wait)
-                if ready:
+                ready, _, _ = select.select([events.sock, line], [], [], wait)
+                if line in ready:
+                    self.hear(line.recv(200).decode(errors="replace").strip())
+                if events.sock in ready:
                     kind, what = events.receive()
                     change = what.get("change")
                     # Only "focus" is about what is on screen; others name a workspace that came or went
@@ -332,6 +456,15 @@ def thaw(pid):
     Freezer().set(pid, False)
 
 
+def say(words):
+    """To the one that runs. Without it nothing is frozen either."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(words.encode(), str(LINE))
+    except OSError:
+        pass
+
+
 def keep_picture(sway):
     """A small picture of the app being left, for the switcher."""
     for ws in sway.ask(1):
@@ -348,6 +481,9 @@ def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "run":
         Apps().run()
+        return 0
+    if what in ("dark", "light", "choices") or (what == "wake" and len(sys.argv) == 3):
+        say(" ".join(sys.argv[1:]))
         return 0
     sway = Sway()
     if what in ("show", "close") and len(sys.argv) == 3 and sys.argv[2].isdigit():

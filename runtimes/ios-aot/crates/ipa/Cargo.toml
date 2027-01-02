@@ -1,0 +1,16 @@
+[package]
+name = "osmund-ios-ipa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Pure-Rust iOS .ipa unpacker, Info.plist loader, and Mach-O ARM64 inspection powered by mac-aot's obuntu-macho."
+
+[dependencies]
+osmund-abi-core = { path = "../../../abi-core" }
+osmund-apk-pkg = { path = "../../../apk-aot/crates/pkg" }
+obuntu-macho = { path = "../../../mac-aot/crates/core/macho" }
+
+[lints]
+workspace = true

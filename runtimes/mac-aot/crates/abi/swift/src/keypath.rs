@@ -938,12 +938,12 @@ extern "C" fn raw_hash_witness(f: &mut SwiftFrame) {
 }
 crate::swift_entry!(obuntu_aot_kp_raw_hash_w, raw_hash_witness);
 
-extern "sysv64" fn any_key_path_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn any_key_path_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: class_metadata(Class::Any, 0, 0) as *const c_void, state: 0 }
-}
-extern "sysv64" fn class_accessor<const I: usize>(_request: usize, root: u64, value: u64) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn class_accessor<const I: usize>(_request: usize, root: u64, value: u64) -> MetadataResponse {
     MetadataResponse { value: class_metadata(CLASSES[I].0, root, value) as *const c_void, state: 0 }
-}
+} }
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let d = class_descriptors();

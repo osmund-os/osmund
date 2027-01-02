@@ -651,7 +651,7 @@ def run_sandbox(net: str, run: str, model: str, folder: str) -> int:
         argv += ["obuntu-ai", "agents", "local", run.split(":", 1)[1]] + ([model] if model and model != "auto" else [])
     else:
         argv.append(run)
-    print("\033[1mObuntu AI sandbox\033[0m  ·  " + folder)
+    print("\033[1mOSmund AI sandbox\033[0m  ·  " + folder)
     print("  Only this folder can be changed. Your home folder, keys and logins are hidden.")
     print("  Network: " + ("ON (internet and local Ollama reachable)" if net == "on" else "OFF (fully offline)"))
     print("  Type exit to leave.\n", flush=True)

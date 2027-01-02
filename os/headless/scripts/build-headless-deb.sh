@@ -104,6 +104,8 @@ RENDER_TMP="${STAGE}/rendered"
 
 for rel in \
   "etc/sysctl.d/99-osmund-headless.conf" \
+  "etc/ssl/osmund-pqc.cnf" \
+  "etc/profile.d/99-osmund-console-hardening.sh" \
   "etc/apt/preferences.d/99-osmund-no-telemetry" \
   "etc/apt/apt.conf.d/51osmund-unattended-upgrades" \
   "etc/apt/apt.conf.d/99-osmund-headless-slim" \
@@ -152,6 +154,8 @@ EOF
 
 cat > "${PKG_ROOT}/DEBIAN/conffiles" <<'EOF'
 /etc/sysctl.d/99-osmund-headless.conf
+/etc/ssl/osmund-pqc.cnf
+/etc/profile.d/99-osmund-console-hardening.sh
 /etc/apt/preferences.d/99-osmund-no-telemetry
 /etc/apt/apt.conf.d/51osmund-unattended-upgrades
 /etc/apt/apt.conf.d/99-osmund-headless-slim
@@ -170,7 +174,7 @@ fi
 install -d -m 0750 -o osmund-agent -g osmund-agent /var/lib/osmund-agents /var/lib/osmund-headless /run/osmund /run/osmund-agents || true
 if [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload || true
-  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target || true
+  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target ctrl-alt-del.target || true
   systemctl mask ModemManager.service avahi-daemon.service bluetooth.service cups.service cups-browsed.service fwupd.service multipathd.service packagekit.service udisks2.service || true
   systemctl enable osmund-headless-tuning.service osmund-boot-health.service osmund-deferred-reboot.timer osmund-headless-mcp.service || true
 fi

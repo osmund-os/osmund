@@ -105,7 +105,7 @@ fn register(d: u64, params: u16, reqs: &Requirements, instantiate: metadata::Hos
     d
 }
 
-extern "sysv64" fn gtype_accessor_dispatch(
+crate::swift_abi_fn! { fn gtype_accessor_dispatch(
     request: usize,
     arg0: usize,
     arg1: usize,
@@ -126,13 +126,13 @@ extern "sysv64" fn gtype_accessor_dispatch(
     } else {
         metadata::host_descriptor_metadata_accessor(desc as usize, request)
     }
-}
+} }
 
 /// Emits a small metadata-accessor trampoline in `arena::alloc_exec` and binds it to
 /// `AccessFunctionPtr` (`d + 12`) so Apple's `libswiftCore.dylib` can instantiate both
 /// concrete and bound-generic host descriptors via mangled names.
 fn attach_accessor(d: u64) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let tramp = arena::alloc_exec(22, 16);
         let dispatch = gtype_accessor_dispatch as *const () as usize as u64;

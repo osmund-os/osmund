@@ -33,7 +33,8 @@ case "${1:-status}" in
     status)
         if [ -e "$state/polkit-desk-off" ]; then echo phone
         elif shell_registered; then echo shell
-        elif systemctl --user -q is-active hyprpolkitagent.service 2>/dev/null; then echo fallback
+        elif systemctl --user -q is-active osmund-polkit-fallback.service 2>/dev/null \
+          || systemctl --user -q is-active hyprpolkitagent.service 2>/dev/null; then echo fallback
         elif shell_running; then echo starting
         else echo none
         fi ;;

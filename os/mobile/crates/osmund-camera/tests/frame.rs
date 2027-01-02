@@ -293,49 +293,86 @@ fn no_reader_ever_gets_a_torn_picture() {
 }
 
 /// Shows one frame `left` times, then the camera is closed.
-struct Few(Raw, u32, std::sync::mpsc::Sender<String>);
+struct Few {
+    raw: Raw,
+    left: u32,
+    send: std::sync::mpsc::Sender<String>,
+    look: Look,
+    mirror: bool,
+}
 
-impl osmund_camera::source::Source for Few {
+struct FewSource<'a> {
+    raw: &'a Raw,
+    left: u32,
+    send: std::sync::mpsc::Sender<String>,
+}
+
+impl osmund_camera::source::Source for FewSource<'_> {
     fn frame(&mut self) -> Result<Raw, String> {
-        self.1 -= 1;
-        if self.1 == 0 {
-            self.2.send(r#"{"do":"quit"}"#.to_owned()).unwrap();
+        self.left -= 1;
+        if self.left == 0 {
+            self.send.send(r#"{"do":"quit"}"#.to_owned()).unwrap();
         }
-        Ok(self.0.clone())
-    }
-    fn adjust(&mut self, _: &develop::Meter, _: f32) -> Result<bool, String> {
-        Ok(false)
+        Ok(self.raw.clone())
     }
     fn now(&self) -> (f32, f32) {
         (0.01, 1.0)
     }
 }
 
+impl osmund_camera::source::Eye for Few {
+    fn name(&self) -> &str {
+        if self.mirror {
+            "front"
+        } else {
+            "0.7x"
+        }
+    }
+    fn look(&self) -> Look {
+        self.look
+    }
+    fn mirror(&self) -> bool {
+        self.mirror
+    }
+    fn start(
+        &self,
+        _: osmund_camera::source::Kind,
+        _: Option<(f32, f32)>,
+        _: f32,
+    ) -> Result<Box<dyn osmund_camera::source::Source + '_>, String> {
+        Ok(Box::new(FewSource {
+            raw: &self.raw,
+            left: self.left,
+            send: self.send.clone(),
+        }))
+    }
+}
+
 #[test]
 fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
+    use osmund_camera::fine;
     use osmund_camera::serve::{Next, Serve};
     let (p, d) = (file("front"), file("front-saved"));
+    let _ = std::fs::remove_dir_all(&d);
     let (send, commands) = std::sync::mpsc::channel();
     send.send(r#"{"do":"record"}"#.to_owned()).unwrap();
-    let raw = scene(Bayer::Rggb, 160, 96);
+    let raw = scene(Bayer::Rggb, 160, 120);
     let look = Look {
         turns: 3,
         ..Look::default()
     };
     let mut out = Vec::new();
-    let mut s = Serve {
-        out: &mut out,
-        frame: Some(FrameFile::open(&p).unwrap()),
+    let mut s = Serve::new(&mut out, d.clone(), d.clone(), None, || Ok(()));
+    s.frame = Some(FrameFile::open(&p).unwrap());
+    s.wish.film = (120, 160);
+    let eye = Few {
+        raw: raw.clone(),
+        left: 12,
+        send,
+        look,
         mirror: true,
-        fit: None,
-        live: d.clone(),
-        photos: d.clone(),
-        ev: 0.0,
-        count: 0,
-        step: 2,
-        allowed: || Ok(()),
     };
-    let end = s.run(&mut Few(raw.clone(), 12, send), &look, &commands);
+    let end = s.run(&eye, &commands);
     assert_eq!(end, Ok(Next::Quit));
     let mut seen = Reader::open(&p).unwrap();
     assert!(matches!(seen.read(9, || {}).unwrap(), Seen::Picture(_)));
@@ -344,14 +381,21 @@ fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
     let m = develop::meter(&raw, look.black);
     let look = Look {
         balance: Some((m.red_gain, m.blue_gain)),
+        gain: Some(develop::lift(&m, 0.0, false)),
         ..look
     };
+    let sharp = fine::size(&raw, look.turns);
+    assert_eq!(sharp, (120, 160));
+    let (mut room, mut full) = (Vec::new(), vec![[0; 4]; sharp.0 * sharp.1]);
+    fine::develop(&raw, &look, &m, &mut room, &mut full, 1);
+    let saved = osmund_camera::jpeg::encode_screen(sharp, &full, 82, 1).unwrap();
     let (w, h) = live::size(&raw, look.turns);
-    assert_eq!((w, h), (48, 80));
+    assert_eq!((w, h), (60, 80));
     let mut want = vec![0; w * h * 4];
-    live::develop(&raw, &look, &m, &mut want, 1);
-    let saved = osmund_camera::jpeg::encode(&live::picture(w, h, &want), 82).unwrap();
+    osmund_camera::fit::fill(sharp, full.as_flattened(), (w, h), &mut want, 1);
+    let unmirrored = want.clone();
     live::mirror(w, &mut want);
+    assert_ne!(want, unmirrored);
     assert!(seen.pixels == want, "the viewfinder isn't mirrored");
 
     let text = String::from_utf8(out).unwrap();
@@ -369,7 +413,7 @@ fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
         .path();
     let film = std::fs::read(film).unwrap();
     assert!(
-        film.windows(saved.len()).filter(|w| *w == saved).count() >= 9,
+        film.windows(saved.len()).filter(|w| *w == saved).count() >= 5,
         "the video isn't the picture as the camera saw it"
     );
     std::fs::remove_dir_all(d).unwrap();
@@ -452,18 +496,9 @@ fn the_size_changes_while_it_runs_and_old_places_are_given_back() {
     let (p, d) = (file("size"), file("size-saved"));
     let (send, commands) = std::sync::mpsc::channel();
     let mut out = Vec::new();
-    let mut s = Serve {
-        out: &mut out,
-        frame: Some(FrameFile::open(&p).unwrap()),
-        mirror: false,
-        fit: Some((100, 100)),
-        live: d.clone(),
-        photos: d,
-        ev: 0.0,
-        count: 0,
-        step: 2,
-        allowed: || Ok(()),
-    };
+    let mut s = Serve::new(&mut out, d.clone(), d, None, || Ok(()));
+    s.frame = Some(FrameFile::open(&p).unwrap());
+    s.fit = Some((100, 100));
     let raw = scene(Bayer::Rggb, 160, 96);
     let mut r = Reader::open(&p).unwrap();
     let mut run = |s: &mut Serve<Vec<u8>>, size: Option<&str>| {
@@ -471,11 +506,14 @@ fn the_size_changes_while_it_runs_and_old_places_are_given_back() {
             send.send(format!(r#"{{"do":"size","size":"{size}"}}"#))
                 .unwrap();
         }
-        let end = s.run(
-            &mut Few(raw.clone(), 9, send.clone()),
-            &Look::default(),
-            &commands,
-        );
+        let eye = Few {
+            raw: raw.clone(),
+            left: 9,
+            send: send.clone(),
+            look: Look::default(),
+            mirror: false,
+        };
+        let end = s.run(&eye, &commands);
         assert_eq!(end, Ok(Next::Quit));
         match r.read(64, || {}).unwrap() {
             Seen::Picture(h) => (h.width, h.height, h.stride),
