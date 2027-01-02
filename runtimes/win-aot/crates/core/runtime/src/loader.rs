@@ -1023,3 +1023,82 @@ fn align_up(v: usize, align: usize) -> usize {
 fn align_down(v: usize, align: usize) -> usize {
     v & !(align - 1)
 }
+
+/// Zero-`dyn` `osmund_abi_core::loader::BinaryLoaderBackend` implementation for Windows PE32+/PE32/ARM64.
+pub struct WinPeBinaryLoader;
+
+impl obuntu_win_platform::osmund_abi_core::loader::BinaryLoaderBackend for WinPeBinaryLoader {
+    #[inline(always)]
+    fn supported_packages(&self) -> &'static [obuntu_win_platform::osmund_abi_core::loader::AppPackageKind] {
+        use obuntu_win_platform::osmund_abi_core::loader::AppPackageKind;
+        const PKGS: &[AppPackageKind] = &[AppPackageKind::WindowsPe];
+        PKGS
+    }
+
+    fn probe_image(
+        &self,
+        bytes: &[u8],
+    ) -> Result<obuntu_win_platform::osmund_abi_core::loader::LoadedImageSummary, String> {
+        use obuntu_win_platform::osmund_abi_core::loader::{GuestArch, LoadedImageSummary};
+        use obuntu_win_platform::osmund_abi_core::GuestBinaryFormat;
+
+        let pe = PeFile::parse(bytes).map_err(|e| format!("invalid PE image: {e}"))?;
+        let arch = match pe.arch() {
+            PeArch::X86_64 | PeArch::X86 => GuestArch::X86_64,
+            PeArch::Arm64 => GuestArch::Aarch64,
+            other => return Err(format!("unsupported PE machine arch: {other:?}")),
+        };
+        Ok(LoadedImageSummary {
+            format: GuestBinaryFormat::Pe32Plus,
+            arch,
+            entry_point: pe.optional.image_base.wrapping_add(pe.optional.entry_point_rva as u64),
+            segment_count: pe.sections.len(),
+            total_mapped_bytes: pe.optional.size_of_image as u64,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obuntu_win_platform::osmund_abi_core::loader::{AppPackageKind, BinaryLoaderBackend, GuestArch};
+
+    #[test]
+    fn win_pe_binary_loader_probes_real_pe64_and_rejects_invalid_bytes() {
+        let loader = WinPeBinaryLoader;
+        assert_eq!(loader.supported_packages(), &[AppPackageKind::WindowsPe]);
+        assert!(loader.probe_image(b"not a pe file").is_err());
+
+        // Minimal valid PE32+ image (DOS + PE\0\0 + COFF + Optional64 + 1 .text section)
+        let mut img = vec![0u8; 0x400];
+        img[0] = b'M';
+        img[1] = b'Z';
+        img[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        img[0x80..0x84].copy_from_slice(b"PE\0\0");
+        // COFF: Machine=AMD64 (0x8664), NumberOfSections=1, SizeOfOptionalHeader=0xF0
+        img[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        img[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+        img[0x94..0x96].copy_from_slice(&0x00F0u16.to_le_bytes());
+        // Optional header (PE32+ magic 0x020B)
+        let opt = 0x98usize;
+        img[opt..opt + 2].copy_from_slice(&0x020Bu16.to_le_bytes());
+        img[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // EntryPoint RVA
+        img[opt + 24..opt + 32].copy_from_slice(&0x0001_4000_0000u64.to_le_bytes()); // ImageBase
+        img[opt + 56..opt + 60].copy_from_slice(&0x4000u32.to_le_bytes()); // SizeOfImage
+        img[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfHeaders
+        // Section header .text
+        let sec = opt + 0xF0;
+        img[sec..sec + 5].copy_from_slice(b".text");
+        img[sec + 8..sec + 12].copy_from_slice(&0x100u32.to_le_bytes()); // VirtualSize
+        img[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // VirtualAddress
+        img[sec + 16..sec + 20].copy_from_slice(&0x100u32.to_le_bytes()); // SizeOfRawData
+        img[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
+        img[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes()); // RX code
+
+        let summary = loader.probe_image(&img).expect("probe valid PE32+");
+        assert_eq!(summary.arch, GuestArch::X86_64);
+        assert_eq!(summary.entry_point, 0x0001_4000_1000);
+        assert_eq!(summary.segment_count, 1);
+        assert_eq!(summary.total_mapped_bytes, 0x4000);
+    }
+}
