@@ -86,10 +86,11 @@ jobs:
                   os/mobile/scripts/package-mobile-release.sh \
                   os/mobile/image/build-osmund-mobile-os.sh \
                   os/mobile/image/gs101-kernel-bringup.sh
-          for f in os/mobile/{scripts/{modem-switch,speaker-level,gpu-check},gpu/mesa}/*.sh os/mobile/tests/test-{modem-switch,speaker-level,gpu-check}.sh; do bash -n "$f"; done
+          for f in os/mobile/{scripts/{modem-switch,speaker-level,gpu-check},gpu/mesa}/*.sh os/mobile/tests/test-{modem-switch,speaker-level,gpu-check,app-env}.sh; do bash -n "$f"; done
           sudo bash os/mobile/tests/test-modem-switch.sh
           sudo bash os/mobile/tests/test-speaker-level.sh
           sudo bash os/mobile/tests/test-gpu-check.sh
+          bash os/mobile/tests/test-app-env.sh
           shellcheck os/mobile/scripts/build-mobile-image.sh \
                      os/mobile/scripts/flash-mobile-device.sh \
                      os/mobile/scripts/bench-mobile.sh \

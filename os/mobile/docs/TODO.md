@@ -20,7 +20,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Notifications: pull-down and lock screen | Being built: `feat/mobile-notifications` |
 | Bluetooth page: pair, connect, call sound | Being built: `feat/mobile-bluetooth` |
 | Battery life: real sleep, freezing, fewer wake-ups | Being built: `feat/mobile-battery-life`. Real sleep is worked out on paper first |
-| Graphics chip | Passed every step on the phone on 1 January 2027: no wrong pixel, 92 pictures a second at 572 MHz ([GPU.md](GPU.md)). Sway can draw with it (`/etc/osmund/mobile/use-gpu`); apps still draw by processor, as Firefox stops when told to use it: `feat/mobile-gpu` |
+| Graphics chip | Passed every step on the phone on 1 January 2027: no wrong pixel, 92 pictures a second at 572 MHz ([GPU.md](GPU.md)). Sway, Firefox and web apps draw with it (`/etc/osmund/mobile/use-gpu`); other apps stay on the processor: `feat/mobile-gpu` |
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |
 | Fingerprint | Offline work done. The last step can't be undone and needs Jordan's yes |
 | eSIM, 5G, 4G and Wi-Fi calling | Not started; Lebara's network refuses 4G calling on this SIM |
