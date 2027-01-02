@@ -59,6 +59,10 @@ P=/pkg/wm; R=/src/osmund-wm
 install -Dm755 "$R/build/osmund-wm" "$P/usr/bin/osmund-wm"
 install -Dm755 "$R/build/osmund-wm-mcp" "$P/usr/bin/osmund-wm-mcp"
 install -Dm644 -t "$P/usr/share/doc/osmund-wm" "$R/LICENSE" "$R/THIRD-PARTY-NOTICES.md"
+# Only on the PATH of our own session, so desktop tools calling `hyprctl` reach `osmund-wm ctl` without taking Hyprland's binary
+install -d "$P/usr/lib/osmund/own-session"
+printf '#!/bin/sh\nexec /usr/bin/osmund-wm ctl "$@"\n' > "$P/usr/lib/osmund/own-session/hyprctl"
+chmod 755 "$P/usr/lib/osmund/own-session/hyprctl"
 install -d "$P/usr/share/wayland-sessions" "$P/DEBIAN"
 cat > "$P/usr/share/wayland-sessions/osmund-own.desktop" <<EOF
 [Desktop Entry]
