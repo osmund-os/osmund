@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use osmund_abi_core::{AppPackageKind, GuestArch, HostPlatform, SurfaceSpec};
 use osmund_apk_dex::{build_dex_v039, DexClassLoader, DexFile, DexValue, DexVm};
-use osmund_apk_host::{encode_bgra_as_bmp, OsmundApkHost};
+use osmund_apk_host::{encode_bgra_as_bmp, AppStorageJail, OsmundApkHost};
 use osmund_apk_jni::JniEnv;
 use osmund_apk_pkg::{
     build_minimal_elf64_so, build_stored_zip, build_synthetic_arsc, encode_axml_tree,
@@ -89,6 +89,72 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("build-sample-apk") => {
+            let Some(out_apk) = args.get(2) else {
+                eprintln!("usage: osmund-apk-aot build-sample-apk <out.apk>");
+                return ExitCode::from(2);
+            };
+            let apk = build_sample_apk_bytes();
+            match fs::write(out_apk, &apk) {
+                Ok(()) => {
+                    println!(
+                        "osmund-apk-aot build-sample-apk OK: {} bytes -> {out_apk}",
+                        apk.len()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("build-sample-apk failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("launch") => {
+            let Some(apk_path) = args.get(2) else {
+                eprintln!("usage: osmund-apk-aot launch <app.apk> [--json]");
+                return ExitCode::from(2);
+            };
+            let json = args.iter().any(|a| a == "--json");
+            match launch_apk_native(apk_path) {
+                Ok(report) => {
+                    if json {
+                        println!(
+                            "{{\"ok\":true,\"package\":\"{}\",\"version\":\"{}\",\"main_activity\":\"{}\",\"dex_count\":{},\"native_libs\":{},\"elf_wx_ok\":{},\"storage_root\":\"{}\",\"render_w\":{},\"render_h\":{}}}",
+                            escape_json(&report.package_name),
+                            escape_json(&report.version_name),
+                            escape_json(&report.main_activity),
+                            report.dex_count,
+                            report.native_lib_count,
+                            report.elf_wx_ok,
+                            escape_json(&report.storage_root),
+                            report.render_w,
+                            report.render_h
+                        );
+                    } else {
+                        println!(
+                            "osmund-apk-aot launch OK: package={} version={} activity={} dex={} native_libs={} elf_wx_ok={} render={}x{}",
+                            report.package_name,
+                            report.version_name,
+                            report.main_activity,
+                            report.dex_count,
+                            report.native_lib_count,
+                            report.elf_wx_ok,
+                            report.render_w,
+                            report.render_h
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if json {
+                        println!("{{\"ok\":false,\"error\":\"{}\"}}", escape_json(&e));
+                    } else {
+                        eprintln!("launch failed: {e}");
+                    }
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("self-test") => match run_end_to_end_self_test() {
             Ok(result) => {
                 println!("osmund-apk-aot self-test OK: dex_result={result}");
@@ -100,7 +166,9 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: osmund-apk-aot <probe|inspect <app.apk>|self-test>");
+            eprintln!(
+                "usage: osmund-apk-aot <probe|inspect <app.apk>|run <app.apk> <Lpkg/Class;> <method>|render-bmp <app.apk> <out.bmp>|build-sample-apk <out.apk>|launch <app.apk> [--json]|self-test>"
+            );
             ExitCode::from(2)
         }
     }
@@ -155,13 +223,95 @@ fn run_apk_method(path: &str, class_desc: &str, method_name: &str) -> Result<Dex
     vm.execute_classloader(&loader, class_desc, method_name, &[], &mut jni)
 }
 
-fn run_end_to_end_self_test() -> Result<i32, String> {
-    // Build a complete binary APK in memory containing:
-    // - AndroidManifest.xml (AXML)
-    // - resources.arsc (@string/0x7f010000 = "OSMUND APK", @color/0x7f020000 = Admiralty Navy)
-    // - res/layout/activity_main.xml (AXML referencing @string and @color)
-    // - classes.dex + classes2.dex (multi-DEX v039 bytecode computing 7 * 6 = 42)
-    // - lib/arm64-v8a/libapp.so (W^X-compliant ELF64 shared library)
+struct LaunchReport {
+    package_name: String,
+    version_name: String,
+    main_activity: String,
+    dex_count: usize,
+    native_lib_count: usize,
+    elf_wx_ok: bool,
+    storage_root: String,
+    render_w: u32,
+    render_h: u32,
+}
+
+fn escape_json(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn launch_apk_native(apk_path: &str) -> Result<LaunchReport, String> {
+    let apk_bytes = fs::read(apk_path).map_err(|e| format!("failed to read '{apk_path}': {e}"))?;
+    let info = inspect_apk(&apk_bytes)?;
+    let archive = ZipArchive::parse(&apk_bytes)?;
+
+    // Verify every ELF64 native library inside the APK is W^X-compliant.
+    let mut elf_wx_ok = true;
+    for lib_path in &info.native_libs {
+        let so_bytes = archive.read_entry(lib_path, 32 * 1024 * 1024)?;
+        if Elf64SharedLib::parse(&so_bytes).is_err() {
+            elf_wx_ok = false;
+        }
+    }
+
+    // Load all DEX files into DexClassLoader to verify bytecode integrity.
+    let mut loader = DexClassLoader::new();
+    for (_name, dex_bytes) in extract_all_dex(&apk_bytes)? {
+        loader.add_dex(DexFile::parse(&dex_bytes)?);
+    }
+
+    // Inflate layout if present, otherwise synthesize a minimal root View.
+    let res_table = match archive.read_entry("resources.arsc", 16 * 1024 * 1024) {
+        Ok(b) => ResourceTable::parse(&b)?,
+        Err(_) => ResourceTable::empty(),
+    };
+    let root = match archive.read_entry("res/layout/activity_main.xml", 4 * 1024 * 1024) {
+        Ok(b) => {
+            let tree = parse_axml_tree(&b)?;
+            inflate_axml_layout(&tree, &res_table)
+        }
+        Err(_) => osmund_apk_ui::ViewNode::text_view(1, info.manifest.package_name.clone(), 48),
+    };
+
+    let jail = AppStorageJail::open(
+        &std::env::temp_dir().join("osmund-apk-data"),
+        &info.manifest.package_name,
+    )?;
+    let mut host = OsmundApkHost::new();
+    let spec = SurfaceSpec {
+        width: 360,
+        height: 640,
+        hidpi_scale_milli: 2000,
+    };
+    let mut activity = AndroidActivitySurface::open(
+        info.manifest.package_name.clone(),
+        jail.root_string(),
+        spec,
+        root,
+        &host,
+        &host,
+        &host,
+    )?;
+    activity.transition_lifecycle(ActivityLifecycleState::Started);
+    activity.transition_lifecycle(ActivityLifecycleState::Resumed);
+    let img = activity.render_and_present(&mut host)?;
+
+    Ok(LaunchReport {
+        package_name: info.manifest.package_name,
+        version_name: info.manifest.version_name,
+        main_activity: info
+            .manifest
+            .main_activity
+            .unwrap_or_else(|| ".MainActivity".into()),
+        dex_count: loader.dex_count(),
+        native_lib_count: info.native_libs.len(),
+        elf_wx_ok,
+        storage_root: jail.root_string(),
+        render_w: img.width,
+        render_h: img.height,
+    })
+}
+
+fn build_sample_apk_bytes() -> Vec<u8> {
     let insns: [u16; 4] = [0x7012, 0x00DA, 0x0600, 0x000F];
     let dex1 = build_dex_v039("Luk/osmund/Primary;", &[], &[]);
     let dex2 = build_dex_v039(
@@ -205,14 +355,18 @@ fn run_end_to_end_self_test() -> Result<i32, String> {
     });
     let elf_so = build_minimal_elf64_so(GuestArch::Aarch64);
 
-    let apk = build_stored_zip(&[
+    build_stored_zip(&[
         ("AndroidManifest.xml", &manifest),
         ("resources.arsc", &arsc),
         ("res/layout/activity_main.xml", &layout_axml),
         ("classes.dex", &dex1),
         ("classes2.dex", &dex2),
         ("lib/arm64-v8a/libapp.so", &elf_so),
-    ]);
+    ])
+}
+
+fn run_end_to_end_self_test() -> Result<i32, String> {
+    let apk = build_sample_apk_bytes();
 
     let info = inspect_apk(&apk)?;
     if info.manifest.package_name != "uk.osmund.smoke" || info.dex_entries.len() != 2 {
