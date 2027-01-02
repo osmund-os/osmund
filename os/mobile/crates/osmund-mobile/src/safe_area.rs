@@ -10,11 +10,11 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use osmund_core::{
     push_json_string, DamageChoice, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart,
-    KeptKind, PartLimits,
+    KeptKind, OsKind, OsPaths, PartLimits,
 };
 
 use crate::device::DeviceProfile;
@@ -23,6 +23,16 @@ use crate::device::DeviceProfile;
 pub const DISPLAY_SAFE_AREAS_REL_PATH: &str = ".config/osmund/display-safe-areas.json";
 /// Runtime live copy synced for `MobileShell.qml` & `osmund-mobiled`.
 pub const DISPLAY_SAFE_AREAS_RUN_PATH: &str = "/run/osmund/display-safe-areas.json";
+
+/// Resolves the canonical per-user display safe-area config path via `osmund-core`.
+pub fn canonical_config_path(home: &str) -> PathBuf {
+    OsPaths::resolve(OsKind::Linux, home, None, None, None).display_safe_areas_json()
+}
+
+/// Resolves the canonical runtime display safe-area JSON path via `osmund-core`.
+pub fn canonical_run_path() -> PathBuf {
+    OsPaths::resolve(OsKind::Linux, "/root", None, None, None).display_safe_areas_run_json()
+}
 /// Minimum usable logical mobile viewport dimensions (dp) enforced so a misconfigured
 /// safe area can never collapse the touch UI or lock screen into an unusable sliver.
 pub const MIN_HEALTHY_WIDTH_DP: u32 = 320;

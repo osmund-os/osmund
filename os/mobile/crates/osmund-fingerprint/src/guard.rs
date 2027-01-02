@@ -25,10 +25,12 @@ pub struct Phone {
 
 impl Phone {
     pub fn real() -> Phone {
+        let paths =
+            osmund_core::OsPaths::resolve(osmund_core::OsKind::Linux, "/root", None, None, None);
         Phone {
-            files: "/var/lib/osmund/fingerprint-files".into(),
-            state: "/var/lib/osmund/fingerprint".into(),
-            run: "/run/osmund-fingerprint".into(),
+            files: paths.fingerprint_files_dir(),
+            state: paths.fingerprint_state_dir(),
+            run: paths.fingerprint_run_dir(),
             block: "/sys/class/block".into(),
             dev: "/dev".into(),
             mounts: "/proc/mounts".into(),

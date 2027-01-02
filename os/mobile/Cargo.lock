@@ -936,7 +936,7 @@ name = "osmund-fingerprint"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "osmund-doctor-core",
+ "osmund-core",
  "rustix",
 ]
 

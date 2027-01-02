@@ -27,10 +27,14 @@ pub mod wifi_qr;
 
 use std::cell::RefCell;
 
+pub use osmund_core::biometrics::{
+    biometric_capability_json, verify_biometric_user, BiometricCapability,
+    BiometricKind as CoreBiometricKind, BiometricProvider, BiometricVerifyOutcome,
+};
 use osmund_core::{
     builtin_osmund_themes, resolve_theme, AuditFinding, AuditReport, CePlusControl, ControlStatus,
-    HealthSnapshot, OsAdapter, OsKind, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
-    CE_PLUS_STANDARD, OSMUND_ADMIRALTY,
+    HealthSnapshot, OsAdapter, OsKind, OsPaths, SecurityAuditor, SystemSnapshot, ThemePalette,
+    ThemeTarget, CE_PLUS_STANDARD, OSMUND_ADMIRALTY,
 };
 
 use crate::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
@@ -158,6 +162,11 @@ impl MobileAdapter {
     pub fn active_palette(&self) -> &'static ThemePalette {
         let id = self.active_theme_id.borrow();
         resolve_theme(&id).unwrap_or(&OSMUND_ADMIRALTY)
+    }
+
+    /// Resolves canonical OSmund Mobile config, runtime, and state paths via `osmund-core`.
+    pub fn mobile_paths(&self, home: &str) -> OsPaths {
+        OsPaths::resolve(OsKind::Linux, home, None, None, None)
     }
 }
 

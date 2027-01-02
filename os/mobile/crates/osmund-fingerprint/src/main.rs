@@ -76,7 +76,7 @@ pub fn say(text: impl fmt::Display) {
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(osmund_doctor_core::crypto::sha256_hex(&data))
+    Ok(osmund_core::sha256_hex(&data))
 }
 
 fn run(args: &[&str]) -> Result<ExitCode> {
