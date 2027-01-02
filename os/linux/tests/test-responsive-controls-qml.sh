@@ -70,6 +70,14 @@ ShellRoot {
                 check(btn.implicitHeight >= 48, "ObButton height < 48 (" + btn.implicitHeight + ")");
                 if (togMa) check(togMa.height >= 48 && togMa.width >= 48, "ObToggle touch target < 48 (" + togMa.width + "x" + togMa.height + ")");
                 if (chipMa) check(chipMa.height >= 48, "ObChip touch target height < 48 (" + chipMa.height + ")");
+
+                // Phone fleaLayout tracks phoneId (osmund -> osmund, ios -> finder, android -> files)
+                Theme.phoneId = "osmund";
+                check(Theme.fleaLayout === "osmund", "phone osmund fleaLayout=" + Theme.fleaLayout);
+                Theme.phoneId = "ios";
+                check(Theme.fleaLayout === "finder", "phone ios fleaLayout=" + Theme.fleaLayout);
+                Theme.phoneId = "android";
+                check(Theme.fleaLayout === "files", "phone android fleaLayout=" + Theme.fleaLayout);
             } else {
                 check(tog.implicitWidth === 36 && tog.implicitHeight === 20, "desktop ObToggle size changed (" + tog.implicitWidth + "x" + tog.implicitHeight + ")");
                 check(sld.implicitHeight === 22, "desktop ObSlider height changed (" + sld.implicitHeight + ")");
@@ -77,6 +85,15 @@ ShellRoot {
                 check(rowSub.implicitHeight === 46, "desktop ObRow sublabel height changed (" + rowSub.implicitHeight + ")");
                 check(fld.implicitHeight === 36, "desktop ObField height changed (" + fld.implicitHeight + ")");
                 check(btn.implicitHeight === 32, "desktop ObButton height changed (" + btn.implicitHeight + ")");
+
+                // Desktop fleaLayout reads layout.flea_layout and falls back cleanly from layout.id
+                check(Theme.fleaLayout === "osmund", "desktop default fleaLayout=" + Theme.fleaLayout);
+                Theme.layout = { id: "macos", flea_layout: "finder" };
+                check(Theme.fleaLayout === "finder", "desktop macos fleaLayout=" + Theme.fleaLayout);
+                Theme.layout = { id: "windows-11" };
+                check(Theme.fleaLayout === "explorer", "desktop win11 fallback fleaLayout=" + Theme.fleaLayout);
+                Theme.layout = { id: "omarchy", flea_layout: "commander" };
+                check(Theme.fleaLayout === "commander", "desktop omarchy fleaLayout=" + Theme.fleaLayout);
             }
 
             console.log(ok ? ("PASS_" + (phone ? "PHONE" : "DESKTOP")) : "SOME_FAIL");
