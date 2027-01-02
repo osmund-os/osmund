@@ -73,7 +73,7 @@ obuntu_package_list() {
     ubuntu-drivers-common mesa-vulkan-drivers libva-drm2 va-driver-all
     bolt
     network-manager pipewire pipewire-pulse wireplumber alsa-utils alsa-ucm-conf libspa-0.2-bluetooth bluez rfkill
-    hyprland hyprlock hypridle hyprpaper hyprpicker hyprpolkitagent pkexec
+    hyprland hyprlock hypridle hyprpaper hyprpicker pkexec
     xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk xdg-user-dirs xwayland
     greetd tuigreet wlsunset pulseaudio-utils x11-xserver-utils hyprland-plugin-hyprbars
     quickshell qt6-wayland qt6-svg-plugins adwaita-icon-theme-legacy waypilot-core obuntu-doctor obuntu-flea osmund-workstation waybar mako-notifier fuzzel

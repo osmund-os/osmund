@@ -89,7 +89,6 @@ class ObuntuPhonePackageSplitTests(unittest.TestCase):
             desk_contents = subprocess.check_output(["dpkg-deb", "-c", str(debs["osmund-desktop"])], text=True)
             for rel in (
                 "./usr/local/bin/obuntu-phone",
-                "./usr/local/bin/obuntu-polkit-agent",
                 "./etc/systemd/user/obuntu-phone.service",
                 "./etc/systemd/user/obuntu-polkit-agent.service",
                 "./usr/local/lib/obuntu/companion/core.py",
@@ -97,6 +96,16 @@ class ObuntuPhonePackageSplitTests(unittest.TestCase):
             ):
                 self.assertIn(rel, phone_contents, f"{rel} missing from osmund-phone .deb")
                 self.assertNotIn(rel, ai_contents, f"{rel} still present in osmund-ai .deb")
+
+            # obuntu-polkit-agent + osmund-polkit-fallback.service live in osmund-desktop (sole polkit fallback, no hyprpolkitagent)
+            for rel in (
+                "./usr/local/bin/obuntu-polkit-agent",
+                "./etc/systemd/user/osmund-polkit-fallback.service",
+                "./usr/local/lib/obuntu/companion/polkit_agent.py",
+                "./usr/local/lib/obuntu/companion/permission.py",
+            ):
+                self.assertIn(rel, desk_contents, f"{rel} missing from osmund-desktop .deb")
+                self.assertNotIn(rel, phone_contents, f"{rel} duplicated in osmund-phone .deb")
 
             # Both original SpaceDock themes and canonical OSmund themes are packaged in osmund-desktop
             for theme_id in ("obuntu-spacedock-light", "obuntu-spacedock-dark"):
