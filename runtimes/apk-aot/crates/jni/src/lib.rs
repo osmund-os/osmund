@@ -4,9 +4,13 @@
 //!
 //! Zero `dyn`, zero unsafe, zero third-party crates.
 
+pub mod framework;
+
 use std::collections::BTreeMap;
 
 use osmund_apk_dex::{DexNativeBridge, DexValue};
+
+pub use framework::{AndroidFrameworkState, ToastDuration, ToastMessage, UiMutation};
 
 /// Static native function signature registered via `JniEnv::register_native`.
 pub type JniNativeFn = fn(&mut JniEnv, &[DexValue]) -> Result<DexValue, String>;
@@ -29,6 +33,7 @@ pub struct JniEnv {
     natives: BTreeMap<(String, String), JniNativeFn>,
     pending_exception: Option<(String, String)>,
     log_buffer: Vec<(String, String)>,
+    framework: AndroidFrameworkState,
 }
 
 impl Default for JniEnv {
@@ -45,6 +50,7 @@ impl JniEnv {
             natives: BTreeMap::new(),
             pending_exception: None,
             log_buffer: Vec::new(),
+            framework: AndroidFrameworkState::new(),
         };
         env.register_builtin_android_natives();
         env
@@ -59,6 +65,7 @@ impl JniEnv {
         self.register_native("Ljava/lang/StringBuilder;", "append", java_sb_append);
         self.register_native("Ljava/lang/StringBuilder;", "toString", java_sb_to_string);
         self.register_native("Ljava/lang/System;", "currentTimeMillis", java_system_millis);
+        framework::register_android_framework_natives(self);
     }
 
     pub fn register_native(
@@ -167,6 +174,26 @@ impl JniEnv {
 
     pub fn log_entries(&self) -> &[(String, String)] {
         &self.log_buffer
+    }
+
+    pub fn is_instance(&self, handle: u64) -> bool {
+        matches!(self.heap.get(&handle), Some(JniObject::Instance { .. }))
+    }
+
+    pub fn framework(&self) -> &AndroidFrameworkState {
+        &self.framework
+    }
+
+    pub fn framework_mut(&mut self) -> &mut AndroidFrameworkState {
+        &mut self.framework
+    }
+
+    pub fn view_text(&self, view_id: u32) -> Option<&str> {
+        let handle = self.framework.view_handle(view_id)?;
+        match self.get_field(handle, "text") {
+            Ok(DexValue::String(s)) => Some(s.as_str()),
+            _ => None,
+        }
     }
 }
 
