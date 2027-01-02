@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Offscreen tests for shared responsive `Ob*` controls under both desktop (`OSMUND_FORM=""`)
+# and phone (`OSMUND_FORM=phone`) modes:
+#   - Desktop preserves existing compact heights.
+#   - Phone guarantees >= 48 dp touch targets on every shared control (including ObRow with sublabel,
+#     ObSlider, ObField, ObButton, ObToggle hit area, and clickable ObChip hit area).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+UI="${1:-$HERE/../../../core/ui/quickshell}"
+QS="$(command -v quickshell || command -v qs || true)"
+[ -n "$QS" ] || { echo "SKIP: responsive controls QML test needs quickshell"; exit 0; }
+
+T="$(mktemp -d)"
+trap 'rm -rf "${T:?}"' EXIT
+chmod 700 "$T"
+cp -r "$UI" "$T/q"
+
+cat > "$T/q/test_responsive_controls.qml" <<'QML'
+import QtQuick
+import Quickshell
+import qs.theme
+import qs.controls
+
+ShellRoot {
+    id: root
+
+    Item {
+        width: 480
+        height: 800
+
+        ObToggle { id: tog; label: "Wi-Fi" }
+        ObSlider { id: sld; label: "Volume"; value: 0.5 }
+        ObRow { id: rowPlain; label: "Network" }
+        ObRow { id: rowSub; label: "Network"; sublabel: "Connected" }
+        ObField { id: fld; placeholder: "Search" }
+        ObButton { id: btn; text: "Apply" }
+        ObChip { id: chip; text: "Auto"; clickable: true }
+    }
+
+    function findMouseArea(item) {
+        for (let i = 0; i < item.children.length; i++) {
+            const ch = item.children[i];
+            if (ch && ch.cursorShape !== undefined && ch.pressed !== undefined) return ch;
+        }
+        return null;
+    }
+
+    Timer {
+        interval: 150
+        running: true
+        repeat: false
+        onTriggered: {
+            const phone = Theme.phone;
+            let ok = true;
+            function check(cond, msg) {
+                if (!cond) { console.log("FAIL [" + (phone ? "phone" : "desktop") + "]: " + msg); ok = false; }
+            }
+
+            const togMa = findMouseArea(tog);
+            const chipMa = findMouseArea(chip);
+            check(togMa !== null, "ObToggle missing MouseArea");
+            check(chipMa !== null, "ObChip missing MouseArea");
+
+            if (phone) {
+                check(sld.implicitHeight >= 48, "ObSlider height < 48 (" + sld.implicitHeight + ")");
+                check(rowPlain.implicitHeight >= 48, "ObRow plain height < 48 (" + rowPlain.implicitHeight + ")");
+                check(rowSub.implicitHeight >= 52, "ObRow sublabel height shrank (" + rowSub.implicitHeight + ")");
+                check(fld.implicitHeight >= 48, "ObField height < 48 (" + fld.implicitHeight + ")");
+                check(btn.implicitHeight >= 48, "ObButton height < 48 (" + btn.implicitHeight + ")");
+                if (togMa) check(togMa.height >= 48 && togMa.width >= 48, "ObToggle touch target < 48 (" + togMa.width + "x" + togMa.height + ")");
+                if (chipMa) check(chipMa.height >= 48, "ObChip touch target height < 48 (" + chipMa.height + ")");
+            } else {
+                check(tog.implicitWidth === 36 && tog.implicitHeight === 20, "desktop ObToggle size changed (" + tog.implicitWidth + "x" + tog.implicitHeight + ")");
+                check(sld.implicitHeight === 22, "desktop ObSlider height changed (" + sld.implicitHeight + ")");
+                check(rowPlain.implicitHeight === 36, "desktop ObRow plain height changed (" + rowPlain.implicitHeight + ")");
+                check(rowSub.implicitHeight === 46, "desktop ObRow sublabel height changed (" + rowSub.implicitHeight + ")");
+                check(fld.implicitHeight === 36, "desktop ObField height changed (" + fld.implicitHeight + ")");
+                check(btn.implicitHeight === 32, "desktop ObButton height changed (" + btn.implicitHeight + ")");
+            }
+
+            console.log(ok ? ("PASS_" + (phone ? "PHONE" : "DESKTOP")) : "SOME_FAIL");
+            Qt.exit(ok ? 0 : 1);
+        }
+    }
+}
+QML
+
+for mode in desktop phone; do
+    FORM=""
+    [ "$mode" = "phone" ] && FORM="phone"
+    env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" \
+        QT_QPA_PLATFORM=offscreen OSMUND_FORM="$FORM" \
+        timeout 30 "$QS" -p "$T/q/test_responsive_controls.qml" > "$T/$mode.log" 2>&1 || true
+    cat "$T/$mode.log" | grep -E "PASS_|FAIL" || true
+    if ! grep -q "PASS_$(echo "$mode" | tr a-z A-Z)" "$T/$mode.log"; then
+        echo "FAIL: responsive controls test failed in $mode mode"
+        tail -30 "$T/$mode.log"
+        exit 1
+    fi
+done
+echo "PASS: responsive shared controls suite (desktop + phone)"
