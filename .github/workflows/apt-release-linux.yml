@@ -108,6 +108,11 @@ jobs:
       - name: Build obuntu-gliff .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-gliff-deb.sh
 
+      # A preview nobody gets without asking for it: a fault in it must not hold up everything else
+      - name: Build osmund-wm and osmund-shell .debs (${{ matrix.arch }})
+        continue-on-error: true
+        run: os/linux/scripts/build-own-desktop-debs.sh
+
       - name: Upload native (${{ matrix.arch }}) .debs
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +123,8 @@ jobs:
             os/linux/build/debs/osmund-linux_*.deb
             os/linux/build/debs/obuntu-flea_*.deb
             os/linux/build/debs/obuntu-gliff_*.deb
+            os/linux/build/debs/osmund-wm_*.deb
+            os/linux/build/debs/osmund-shell_*.deb
           if-no-files-found: error
           retention-days: 7
 

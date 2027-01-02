@@ -148,6 +148,9 @@ for d in ("/usr/share/wayland-sessions",):
                 exec_ = line[5:].strip()
             elif line.strip() in ("Hidden=true", "NoDisplay=true"):
                 hidden = True
+        # Our own desktop is there, but only offered where somebody asked for it
+        if f.stem == "osmund-own" and os.path.exists("/etc/osmund/own-session"):
+            hidden = False
         if exec_ and not hidden:
             sessions.append({"id": f.stem, "name": name or f.stem, "exec": exec_.split()})
 # Only offer the Obuntu session. The plain "Hyprland" and "Hyprland (uwsm)"

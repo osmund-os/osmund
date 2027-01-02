@@ -79,11 +79,19 @@ class WlsunsetInPackageLists(unittest.TestCase):
         self.assertIsNotNone(m, "osmund-core depends string not found")
         self.assertRegex(m.group(1), r"(?<![\w-])cpio(?![\w-])")
 
-    def test_osmund_shell_is_default_in_package_lists(self):
+    def test_every_list_names_quickshell_and_none_our_own_preview(self):
+        """Nobody gets our own window manager and shell without asking, until the switch (issue #212)."""
         for rel in LISTS:
             with self.subTest(file=rel):
                 text = (ROOT / rel).read_text()
-                self.assertRegex(text, r"(?<![\w-])osmund-shell(?![\w-])", f"{rel} does not list osmund-shell")
+                self.assertRegex(text, r"(?<![\w-])quickshell(?![\w-])", f"{rel} does not list quickshell")
+        deps = (ROOT / "scripts/build-osmund-debs.sh").read_text()
+        for field in re.findall(r'"(?:pre-depends|depends|recommends)": (\(.*?\n\s*\)|f?"[^"\n]*")', deps, re.S):
+            self.assertNotRegex(field, r"(?<![\w-])osmund-(shell|wm)(?![\w-])")
+        ours = (ROOT / "docker/Dockerfile.own-desktop").read_text()
+        for word in ("Conflicts:", "Replaces:", "Provides:", "usr/bin/hyprctl", "usr/bin/qs", "usr/bin/quickshell"):
+            self.assertNotIn(word, ours)
+        self.assertIn("\nHidden=true\n", ours)
 
 
 if __name__ == "__main__":

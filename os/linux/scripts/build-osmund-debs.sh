@@ -397,6 +397,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-display",
         "usr/local/bin/osmund-display-safe-area",
         "usr/local/bin/osmund-screen-damage",
+        "usr/local/bin/osmund-own-session",
         "usr/local/bin/obuntu-form",
         "usr/local/bin/obuntu-task",
         "usr/local/bin/obuntu-dock",
@@ -508,7 +509,7 @@ exit 0
     "osmund-desktop": {
         "legacy": "obuntu-desktop",
         "depends": (
-            f"osmund-core (= {version}), osmund-shell | quickshell, qt6-wayland, qt6-svg-plugins, adwaita-icon-theme-legacy, mako-notifier, zenity, qrencode, wl-clipboard, brightnessctl, libnotify-bin, "
+            f"osmund-core (= {version}), quickshell, qt6-wayland, qt6-svg-plugins, adwaita-icon-theme-legacy, mako-notifier, zenity, qrencode, wl-clipboard, brightnessctl, libnotify-bin, "
             "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, hyprpolkitagent, pkexec, "
             "wtype, grim, slurp, jq, python3-dbus"
         ),
