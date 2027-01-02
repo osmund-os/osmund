@@ -210,7 +210,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build full 30-crate Windows workspace (zero warnings)
+      - name: Build full 31-crate Windows workspace (zero warnings)
         run: cargo build --workspace --all-targets
 
       - name: Run Windows workspace unit tests (zero warnings)

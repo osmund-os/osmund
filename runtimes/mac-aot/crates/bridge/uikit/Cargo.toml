@@ -1,0 +1,17 @@
+[package]
+name = "obuntu-bridge-uikit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform native iOS UIKit & CoreAnimation bridge built on OSmund's shared Mach-O/ObjC/Foundation/CoreGraphics/Metal/AppKit stack"
+
+[dependencies]
+obuntu-abi-darwin = { path = "../../abi/darwin" }
+obuntu-abi-foundation = { path = "../../abi/foundation" }
+obuntu-abi-objc = { path = "../../abi/objc" }
+obuntu-bridge-appkit = { path = "../appkit" }
+obuntu-bridge-cg = { path = "../cg" }
+obuntu-bridge-gpu = { path = "../gpu" }
+
+[lints]
+workspace = true

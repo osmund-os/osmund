@@ -1,0 +1,2086 @@
+//! Cross-platform native iOS **UIKit** bridge for OSmund (`runtimes/mac-aot/`).
+//!
+//! Shares 100% of `obuntu-abi-objc`, `obuntu-abi-foundation`, `obuntu-bridge-cg`,
+//! `obuntu-bridge-gpu` (Metal -> SPIR-V -> Vulkan 1.3 `CAMetalLayer`), and
+//! `obuntu-bridge-appkit` (native Linux Wayland, Windows 11 Win32, and OSmund Mobile
+//! window presentation) with zero third-party crates and zero `dyn` wrappers.
+
+#![allow(non_snake_case, non_camel_case_types)]
+
+use obuntu_abi_foundation::strings::{nsstring_from_str, nsstring_to_string};
+use obuntu_abi_objc::dispatch::{msg_fp_args, msg_rect_arg, objc_msgSend, set_app_msg_fp_and_rect};
+use obuntu_abi_objc::runtime::{
+    class_addMethod, class_createInstance, object_getClass, objc_allocateClassPair, objc_getClass,
+    objc_registerClassPair, ObjcClass,
+};
+use obuntu_abi_objc::selector::intern_sel;
+use obuntu_bridge_cg::{CGColor, CGContext, CGImage, CGPoint, CGRect, CGSize};
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::sync::{Mutex, OnceLock};
+
+type Id = *mut c_void;
+type Sel = *const c_char;
+type Imp = *const c_void;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UIEdgeInsets {
+    pub top: f64,
+    pub left: f64,
+    pub bottom: f64,
+    pub right: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Rgba {
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
+}
+
+#[derive(Debug, Clone)]
+struct UIViewState {
+    frame: CGRect,
+    bounds: CGRect,
+    alpha: f64,
+    hidden: bool,
+    clips_to_bounds: bool,
+    user_interaction_enabled: bool,
+    tag: isize,
+    content_scale_factor: f64,
+    background_color: usize,
+    layer: usize,
+    superview: usize,
+    subviews: Vec<usize>,
+    needs_display: bool,
+    needs_layout: bool,
+    // Control / label / image fields
+    text: String,
+    font: usize,
+    text_color: usize,
+    text_alignment: isize,
+    number_of_lines: isize,
+    image: usize,
+    button_titles: HashMap<usize, String>,
+    button_title_colors: HashMap<usize, usize>,
+    targets: Vec<(usize, usize, usize)>, // (target, sel_ptr, events_mask)
+    slider_value: f64,
+    switch_on: bool,
+    // Backing NSWindow for UIWindow instances
+    ns_window: usize,
+    root_vc: usize,
+}
+
+impl Default for UIViewState {
+    fn default() -> Self {
+        Self {
+            frame: CGRect::new(0.0, 0.0, 390.0, 844.0),
+            bounds: CGRect::new(0.0, 0.0, 390.0, 844.0),
+            alpha: 1.0,
+            hidden: false,
+            clips_to_bounds: false,
+            user_interaction_enabled: true,
+            tag: 0,
+            content_scale_factor: 2.0,
+            background_color: 0,
+            layer: 0,
+            superview: 0,
+            subviews: Vec::new(),
+            needs_display: true,
+            needs_layout: true,
+            text: String::new(),
+            font: 0,
+            text_color: 0,
+            text_alignment: 0,
+            number_of_lines: 1,
+            image: 0,
+            button_titles: HashMap::new(),
+            button_title_colors: HashMap::new(),
+            targets: Vec::new(),
+            slider_value: 0.0,
+            switch_on: false,
+            ns_window: 0,
+            root_vc: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct UIViewControllerState {
+    view: usize,
+    view_loaded: bool,
+    title: String,
+    navigation_controller: usize,
+    tab_bar_controller: usize,
+    children: Vec<usize>,
+    presented: usize,
+    presenting: usize,
+    // Navigation / tab stacks
+    stack: Vec<usize>,
+    selected_index: usize,
+}
+
+#[derive(Debug, Clone)]
+struct UIFontState {
+    name: String,
+    family: String,
+    point_size: f64,
+}
+
+#[derive(Debug, Clone)]
+struct UIImageState {
+    cg_image: usize,
+    width: f64,
+    height: f64,
+    scale: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UITouchState {
+    location: CGPoint,
+    prev_location: CGPoint,
+    tap_count: usize,
+    phase: isize,
+    timestamp: f64,
+    view: usize,
+    window: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UIEventState {
+    touches: Vec<usize>,
+    timestamp: f64,
+}
+
+#[derive(Default)]
+struct UIKitStore {
+    shared_app: usize,
+    app_delegate: usize,
+    main_screen: usize,
+    current_device: usize,
+    key_window: usize,
+    windows: Vec<usize>,
+    idle_timer_disabled: bool,
+    views: HashMap<usize, UIViewState>,
+    controllers: HashMap<usize, UIViewControllerState>,
+    colors: HashMap<usize, Rgba>,
+    fonts: HashMap<usize, UIFontState>,
+    images: HashMap<usize, UIImageState>,
+    touches: HashMap<usize, UITouchState>,
+    events: HashMap<usize, UIEventState>,
+    graphics_stack: Vec<usize>,
+    image_ctx_stack: Vec<(usize, u32, u32, f64)>,
+}
+
+fn store() -> &'static Mutex<UIKitStore> {
+    static STORE: OnceLock<Mutex<UIKitStore>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(UIKitStore::default()))
+}
+
+#[inline]
+fn take_app_msg_fp_and_rect() -> ([f64; 4], [f64; 4]) {
+    (msg_fp_args(), msg_rect_arg())
+}
+
+#[inline]
+fn add_m(cls: *mut ObjcClass, sel: &str, imp: Imp) {
+    class_addMethod(cls, intern_sel(sel), imp, c"@@:".as_ptr());
+}
+
+#[inline]
+fn add_cm(cls: *mut ObjcClass, sel: &str, imp: Imp) {
+    let meta = object_getClass(cls as Id) as *mut ObjcClass;
+    if !meta.is_null() {
+        class_addMethod(meta, intern_sel(sel), imp, c"@@:".as_ptr());
+    }
+}
+
+#[inline]
+fn send(obj: Id, sel: &str, a0: usize, a1: usize, a2: usize, a3: usize) -> Id {
+    if obj.is_null() {
+        return std::ptr::null_mut();
+    }
+    objc_msgSend(obj, intern_sel(sel), a0, a1, a2, a3)
+}
+
+fn cls_by_name(name: &str) -> *mut ObjcClass {
+    let c = CString::new(name).unwrap_or_default();
+    objc_getClass(c.as_ptr()) as *mut ObjcClass
+}
+
+fn new_instance(name: &str) -> Id {
+    let cls = cls_by_name(name);
+    if cls.is_null() {
+        return std::ptr::null_mut();
+    }
+    class_createInstance(cls, 0)
+}
+
+fn register_class(name: &str, super_name: &str) -> *mut ObjcClass {
+    let existing = cls_by_name(name);
+    if !existing.is_null() {
+        return existing;
+    }
+    let sup = cls_by_name(super_name);
+    let c = CString::new(name).unwrap();
+    let cls = objc_allocateClassPair(sup, c.as_ptr(), 0);
+    if !cls.is_null() {
+        objc_registerClassPair(cls);
+    }
+    cls
+}
+
+// ---------------------------------------------------------------------------
+// UIApplication, UIScreen, UIDevice
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_app_shared(_cls: Id, _sel: Sel) -> Id {
+    let mut st = store().lock().unwrap();
+    if st.shared_app == 0 {
+        let app = new_instance("UIApplication");
+        st.shared_app = app as usize;
+    }
+    st.shared_app as Id
+}
+
+extern "C-unwind" fn ui_app_delegate(_obj: Id, _sel: Sel) -> Id {
+    store().lock().unwrap().app_delegate as Id
+}
+
+extern "C-unwind" fn ui_app_set_delegate(_obj: Id, _sel: Sel, del: Id) {
+    store().lock().unwrap().app_delegate = del as usize;
+}
+
+extern "C-unwind" fn ui_app_key_window(_obj: Id, _sel: Sel) -> Id {
+    store().lock().unwrap().key_window as Id
+}
+
+extern "C-unwind" fn ui_app_windows(_obj: Id, _sel: Sel) -> Id {
+    let wins = store().lock().unwrap().windows.clone();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for w in wins {
+        send(arr, "addObject:", w, 0, 0, 0);
+    }
+    arr
+}
+
+extern "C-unwind" fn ui_app_is_idle_timer_disabled(_obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().idle_timer_disabled)
+}
+
+extern "C-unwind" fn ui_app_set_idle_timer_disabled(_obj: Id, _sel: Sel, flag: usize) {
+    store().lock().unwrap().idle_timer_disabled = flag != 0;
+}
+
+extern "C-unwind" fn ui_app_status_bar_orientation(_obj: Id, _sel: Sel) -> isize {
+    1 // UIInterfaceOrientationPortrait
+}
+
+extern "C-unwind" fn ui_screen_main(_cls: Id, _sel: Sel) -> Id {
+    let mut st = store().lock().unwrap();
+    if st.main_screen == 0 {
+        st.main_screen = new_instance("UIScreen") as usize;
+    }
+    st.main_screen as Id
+}
+
+extern "C-unwind" fn ui_screen_bounds(_obj: Id, _sel: Sel) -> CGRect {
+    CGRect::new(0.0, 0.0, 390.0, 844.0)
+}
+
+extern "C-unwind" fn ui_screen_native_bounds(_obj: Id, _sel: Sel) -> CGRect {
+    CGRect::new(0.0, 0.0, 780.0, 1688.0)
+}
+
+extern "C-unwind" fn ui_screen_scale(_obj: Id, _sel: Sel) -> f64 {
+    2.0
+}
+
+extern "C-unwind" fn ui_screen_max_fps(_obj: Id, _sel: Sel) -> isize {
+    60
+}
+
+extern "C-unwind" fn ui_device_current(_cls: Id, _sel: Sel) -> Id {
+    let mut st = store().lock().unwrap();
+    if st.current_device == 0 {
+        st.current_device = new_instance("UIDevice") as usize;
+    }
+    st.current_device as Id
+}
+
+extern "C-unwind" fn ui_device_name(_obj: Id, _sel: Sel) -> Id {
+    nsstring_from_str("OSmund")
+}
+
+extern "C-unwind" fn ui_device_model(_obj: Id, _sel: Sel) -> Id {
+    nsstring_from_str("iPhone")
+}
+
+extern "C-unwind" fn ui_device_system_name(_obj: Id, _sel: Sel) -> Id {
+    nsstring_from_str("iOS")
+}
+
+extern "C-unwind" fn ui_device_system_version(_obj: Id, _sel: Sel) -> Id {
+    nsstring_from_str("18.0")
+}
+
+extern "C-unwind" fn ui_device_idiom(_obj: Id, _sel: Sel) -> isize {
+    0 // UIUserInterfaceIdiomPhone
+}
+
+extern "C-unwind" fn ui_device_battery_level(_obj: Id, _sel: Sel) -> f32 {
+    1.0
+}
+
+// ---------------------------------------------------------------------------
+// UIColor & UIFont & UIImage
+// ---------------------------------------------------------------------------
+
+fn make_uicolor(r: f64, g: f64, b: f64, a: f64) -> Id {
+    let obj = new_instance("UIColor");
+    if !obj.is_null() {
+        store().lock().unwrap().colors.insert(obj as usize, Rgba { r, g, b, a });
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_color_rgba(_cls: Id, _sel: Sel) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    make_uicolor(fp[0], fp[1], fp[2], fp[3])
+}
+
+extern "C-unwind" fn ui_color_white_alpha(_cls: Id, _sel: Sel) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    make_uicolor(fp[0], fp[0], fp[0], fp[1])
+}
+
+extern "C-unwind" fn ui_color_white(_c: Id, _s: Sel) -> Id { make_uicolor(1.0, 1.0, 1.0, 1.0) }
+extern "C-unwind" fn ui_color_black(_c: Id, _s: Sel) -> Id { make_uicolor(0.0, 0.0, 0.0, 1.0) }
+extern "C-unwind" fn ui_color_clear(_c: Id, _s: Sel) -> Id { make_uicolor(0.0, 0.0, 0.0, 0.0) }
+extern "C-unwind" fn ui_color_red(_c: Id, _s: Sel) -> Id { make_uicolor(1.0, 0.23, 0.19, 1.0) }
+extern "C-unwind" fn ui_color_green(_c: Id, _s: Sel) -> Id { make_uicolor(0.20, 0.78, 0.35, 1.0) }
+extern "C-unwind" fn ui_color_blue(_c: Id, _s: Sel) -> Id { make_uicolor(0.0, 0.48, 1.0, 1.0) }
+extern "C-unwind" fn ui_color_gray(_c: Id, _s: Sel) -> Id { make_uicolor(0.56, 0.56, 0.58, 1.0) }
+extern "C-unwind" fn ui_color_sys_bg(_c: Id, _s: Sel) -> Id { make_uicolor(0.07, 0.08, 0.11, 1.0) }
+extern "C-unwind" fn ui_color_sec_bg(_c: Id, _s: Sel) -> Id { make_uicolor(0.11, 0.13, 0.18, 1.0) }
+extern "C-unwind" fn ui_color_label(_c: Id, _s: Sel) -> Id { make_uicolor(0.96, 0.97, 0.99, 1.0) }
+extern "C-unwind" fn ui_color_sec_label(_c: Id, _s: Sel) -> Id { make_uicolor(0.68, 0.72, 0.80, 1.0) }
+
+extern "C-unwind" fn ui_color_cgcolor(obj: Id, _sel: Sel) -> Id {
+    let rgba = store()
+        .lock()
+        .unwrap()
+        .colors
+        .get(&(obj as usize))
+        .copied()
+        .unwrap_or(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+    let c = Box::new(CGColor {
+        r: rgba.r as f32,
+        g: rgba.g as f32,
+        b: rgba.b as f32,
+        a: rgba.a as f32,
+    });
+    Box::into_raw(c) as Id
+}
+
+fn make_uifont(name: &str, family: &str, size: f64) -> Id {
+    let obj = new_instance("UIFont");
+    if !obj.is_null() {
+        store().lock().unwrap().fonts.insert(
+            obj as usize,
+            UIFontState {
+                name: name.to_string(),
+                family: family.to_string(),
+                point_size: if size > 0.0 { size } else { 17.0 },
+            },
+        );
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_font_system(_cls: Id, _sel: Sel) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    make_uifont(".SFUI-Regular", "System Font", fp[0])
+}
+
+extern "C-unwind" fn ui_font_bold_system(_cls: Id, _sel: Sel) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    make_uifont(".SFUI-Bold", "System Font", fp[0])
+}
+
+extern "C-unwind" fn ui_font_italic_system(_cls: Id, _sel: Sel) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    make_uifont(".SFUI-Italic", "System Font", fp[0])
+}
+
+extern "C-unwind" fn ui_font_with_name(_cls: Id, _sel: Sel, name: Id) -> Id {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let n = nsstring_to_string(name).unwrap_or_else(|| ".SFUI-Regular".to_string());
+    make_uifont(&n, &n, fp[0])
+}
+
+extern "C-unwind" fn ui_font_point_size(obj: Id, _sel: Sel) -> f64 {
+    store()
+        .lock()
+        .unwrap()
+        .fonts
+        .get(&(obj as usize))
+        .map(|f| f.point_size)
+        .unwrap_or(17.0)
+}
+
+extern "C-unwind" fn ui_font_name(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .fonts
+        .get(&(obj as usize))
+        .map(|f| f.name.clone())
+        .unwrap_or_else(|| ".SFUI-Regular".to_string());
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_font_family(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .fonts
+        .get(&(obj as usize))
+        .map(|f| f.family.clone())
+        .unwrap_or_else(|| "System Font".to_string());
+    nsstring_from_str(&s)
+}
+
+fn make_uiimage(cg_image: usize, width: f64, height: f64, scale: f64) -> Id {
+    let obj = new_instance("UIImage");
+    if !obj.is_null() {
+        store().lock().unwrap().images.insert(
+            obj as usize,
+            UIImageState { cg_image, width, height, scale },
+        );
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_image_with_cgimage(_cls: Id, _sel: Sel, cg_img: Id) -> Id {
+    make_uiimage(cg_img as usize, 64.0, 64.0, 2.0)
+}
+
+extern "C-unwind" fn ui_image_named(_cls: Id, _sel: Sel, name: Id) -> Id {
+    let Some(n) = nsstring_to_string(name).filter(|s| !s.is_empty()) else {
+        return std::ptr::null_mut();
+    };
+    let bundle_cls = cls_by_name("NSBundle") as Id;
+    let bundle = send(bundle_cls, "mainBundle", 0, 0, 0, 0);
+    let mut path = send(
+        bundle,
+        "pathForResource:ofType:",
+        nsstring_from_str(&n) as usize,
+        0,
+        0,
+        0,
+    );
+    if path.is_null() {
+        let stem = n.strip_suffix(".png").unwrap_or(&n);
+        path = send(
+            bundle,
+            "pathForResource:ofType:",
+            nsstring_from_str(stem) as usize,
+            nsstring_from_str("png") as usize,
+            0,
+            0,
+        );
+    }
+    let Some(p) = nsstring_to_string(path).filter(|s| !s.is_empty()) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(bytes) = std::fs::read(&p) else {
+        return std::ptr::null_mut();
+    };
+    let Some(decoded) = obuntu_bridge_cg::image_decode::decode_image(&bytes) else {
+        return std::ptr::null_mut();
+    };
+    let (w, h) = (decoded.width, decoded.height);
+    let cg = CGImage { width: w, height: h, rgba: decoded.rgba };
+    let cg_ptr = Box::into_raw(Box::new(cg)) as usize;
+    make_uiimage(cg_ptr, w as f64, h as f64, 1.0)
+}
+
+extern "C-unwind" fn ui_image_cgimage(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .images
+        .get(&(obj as usize))
+        .map(|i| i.cg_image as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_image_size(obj: Id, _sel: Sel) -> CGSize {
+    store()
+        .lock()
+        .unwrap()
+        .images
+        .get(&(obj as usize))
+        .map(|i| CGSize { width: i.width, height: i.height })
+        .unwrap_or(CGSize { width: 0.0, height: 0.0 })
+}
+
+extern "C-unwind" fn ui_image_scale(obj: Id, _sel: Sel) -> f64 {
+    store()
+        .lock()
+        .unwrap()
+        .images
+        .get(&(obj as usize))
+        .map(|i| i.scale)
+        .unwrap_or(1.0)
+}
+
+// ---------------------------------------------------------------------------
+// UIView & UIWindow
+// ---------------------------------------------------------------------------
+
+fn ensure_view_state(st: &mut UIKitStore, ptr: usize) -> &mut UIViewState {
+    st.views.entry(ptr).or_default()
+}
+
+extern "C-unwind" fn ui_view_init(obj: Id, _sel: Sel) -> Id {
+    if !obj.is_null() {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize);
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_view_init_with_frame(obj: Id, _sel: Sel) -> Id {
+    if !obj.is_null() {
+        let (_, r) = take_app_msg_fp_and_rect();
+        let frame = CGRect::new(r[0], r[1], r[2], r[3]);
+        let mut st = store().lock().unwrap();
+        let v = ensure_view_state(&mut st, obj as usize);
+        v.frame = frame;
+        v.bounds = CGRect::new(0.0, 0.0, frame.size.width, frame.size.height);
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_view_layer_class(_cls: Id, _sel: Sel) -> Id {
+    cls_by_name("CALayer") as Id
+}
+
+extern "C-unwind" fn ui_view_layer(obj: Id, _sel: Sel) -> Id {
+    let existing = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.layer)
+        .unwrap_or(0);
+    if existing != 0 {
+        return existing as Id;
+    }
+    let cls = object_getClass(obj) as Id;
+    let layer_cls = send(cls, "layerClass", 0, 0, 0, 0);
+    let layer = if !layer_cls.is_null() {
+        let inst = class_createInstance(layer_cls as *const ObjcClass, 0);
+        send(inst, "init", 0, 0, 0, 0)
+    } else {
+        new_instance("CALayer")
+    };
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).layer = layer as usize;
+    layer
+}
+
+extern "C-unwind" fn ui_view_frame(obj: Id, _sel: Sel) -> CGRect {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.frame)
+        .unwrap_or_else(|| CGRect::new(0.0, 0.0, 390.0, 844.0))
+}
+
+extern "C-unwind" fn ui_view_set_frame(obj: Id, _sel: Sel) {
+    let (_, r) = take_app_msg_fp_and_rect();
+    let frame = CGRect::new(r[0], r[1], r[2], r[3]);
+    let mut st = store().lock().unwrap();
+    let v = ensure_view_state(&mut st, obj as usize);
+    v.frame = frame;
+    v.bounds.size = frame.size;
+    v.needs_layout = true;
+}
+
+extern "C-unwind" fn ui_view_bounds(obj: Id, _sel: Sel) -> CGRect {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.bounds)
+        .unwrap_or_else(|| CGRect::new(0.0, 0.0, 390.0, 844.0))
+}
+
+extern "C-unwind" fn ui_view_set_bounds(obj: Id, _sel: Sel) {
+    let (_, r) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).bounds = CGRect::new(r[0], r[1], r[2], r[3]);
+}
+
+extern "C-unwind" fn ui_view_center(obj: Id, _sel: Sel) -> CGPoint {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| CGPoint {
+            x: v.frame.origin.x + v.frame.size.width * 0.5,
+            y: v.frame.origin.y + v.frame.size.height * 0.5,
+        })
+        .unwrap_or(CGPoint { x: 195.0, y: 422.0 })
+}
+
+extern "C-unwind" fn ui_view_safe_area_insets(_obj: Id, _sel: Sel) -> UIEdgeInsets {
+    UIEdgeInsets { top: 44.0, left: 0.0, bottom: 34.0, right: 0.0 }
+}
+
+extern "C-unwind" fn ui_view_background_color(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.background_color as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_view_set_background_color(obj: Id, _sel: Sel, color: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).background_color = color as usize;
+}
+
+extern "C-unwind" fn ui_view_alpha(obj: Id, _sel: Sel) -> f64 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.alpha).unwrap_or(1.0)
+}
+
+extern "C-unwind" fn ui_view_set_alpha(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).alpha = fp[0];
+}
+
+extern "C-unwind" fn ui_view_is_hidden(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.hidden).unwrap_or(false))
+}
+
+extern "C-unwind" fn ui_view_set_hidden(obj: Id, _sel: Sel, h: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).hidden = h != 0;
+}
+
+extern "C-unwind" fn ui_view_tag(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.tag).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_view_set_tag(obj: Id, _sel: Sel, tag: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).tag = tag;
+}
+
+extern "C-unwind" fn ui_view_clips_to_bounds(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.clips_to_bounds).unwrap_or(false))
+}
+
+extern "C-unwind" fn ui_view_set_clips_to_bounds(obj: Id, _sel: Sel, flag: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).clips_to_bounds = flag != 0;
+}
+
+extern "C-unwind" fn ui_view_user_interaction(obj: Id, _sel: Sel) -> usize {
+    usize::from(
+        store()
+            .lock()
+            .unwrap()
+            .views
+            .get(&(obj as usize))
+            .map(|v| v.user_interaction_enabled)
+            .unwrap_or(true),
+    )
+}
+
+extern "C-unwind" fn ui_view_set_user_interaction(obj: Id, _sel: Sel, flag: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).user_interaction_enabled = flag != 0;
+}
+
+extern "C-unwind" fn ui_view_content_scale(obj: Id, _sel: Sel) -> f64 {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.content_scale_factor)
+        .unwrap_or(2.0)
+}
+
+extern "C-unwind" fn ui_view_set_content_scale(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).content_scale_factor = fp[0];
+}
+
+extern "C-unwind" fn ui_view_add_subview(obj: Id, _sel: Sel, sub: Id) {
+    if obj.is_null() || sub.is_null() || obj == sub {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    let prev = st.views.get(&(sub as usize)).map(|v| v.superview).unwrap_or(0);
+    if prev != 0 {
+        if let Some(p) = st.views.get_mut(&prev) {
+            p.subviews.retain(|&x| x != sub as usize);
+        }
+    }
+    ensure_view_state(&mut st, sub as usize).superview = obj as usize;
+    let parent = ensure_view_state(&mut st, obj as usize);
+    if !parent.subviews.contains(&(sub as usize)) {
+        parent.subviews.push(sub as usize);
+    }
+}
+
+extern "C-unwind" fn ui_view_remove_from_superview(obj: Id, _sel: Sel) {
+    if obj.is_null() {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    let prev = st.views.get(&(obj as usize)).map(|v| v.superview).unwrap_or(0);
+    if prev != 0 {
+        if let Some(p) = st.views.get_mut(&prev) {
+            p.subviews.retain(|&x| x != obj as usize);
+        }
+    }
+    if let Some(v) = st.views.get_mut(&(obj as usize)) {
+        v.superview = 0;
+    }
+}
+
+extern "C-unwind" fn ui_view_superview(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.superview as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_view_subviews(obj: Id, _sel: Sel) -> Id {
+    let subs = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.subviews.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for s in subs {
+        send(arr, "addObject:", s, 0, 0, 0);
+    }
+    arr
+}
+
+extern "C-unwind" fn ui_view_set_needs_display(obj: Id, _sel: Sel) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).needs_display = true;
+}
+
+extern "C-unwind" fn ui_view_set_needs_layout(obj: Id, _sel: Sel) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).needs_layout = true;
+}
+
+extern "C-unwind" fn ui_view_layout_subviews(_obj: Id, _sel: Sel) {}
+extern "C-unwind" fn ui_view_draw_rect(_obj: Id, _sel: Sel) {}
+
+extern "C-unwind" fn ui_window_root_vc(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.root_vc as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_window_set_root_vc(obj: Id, _sel: Sel, vc: Id) {
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).root_vc = vc as usize;
+    }
+    if !vc.is_null() {
+        let root_view = send(vc, "view", 0, 0, 0, 0);
+        if !root_view.is_null() {
+            send(obj, "addSubview:", root_view as usize, 0, 0, 0);
+        }
+        send(vc, "viewWillAppear:", 0, 0, 0, 0);
+        send(vc, "viewDidAppear:", 0, 0, 0, 0);
+    }
+}
+
+extern "C-unwind" fn uikit_host_view_draw_rect(ns_view: Id, _sel: Sel) {
+    let ui_win = {
+        let st = store().lock().unwrap();
+        st.views
+            .iter()
+            .find(|(_, v)| v.ns_window != 0 && send(v.ns_window as Id, "contentView", 0, 0, 0, 0) == ns_view)
+            .map(|(&k, _)| k)
+            .unwrap_or(st.key_window)
+    };
+    if ui_win == 0 {
+        return;
+    }
+    let ns_gc_cls = cls_by_name("NSGraphicsContext") as Id;
+    let ns_gc = send(ns_gc_cls, "currentContext", 0, 0, 0, 0);
+    let cg_ctx = send(ns_gc, "CGContext", 0, 0, 0, 0);
+    if cg_ctx.is_null() {
+        return;
+    }
+    render_uiview_tree(ui_win, cg_ctx, 0.0, 0.0);
+}
+
+fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64) {
+    let snap = {
+        let st = store().lock().unwrap();
+        let Some(v) = st.views.get(&view_ptr) else { return };
+        if v.hidden || v.alpha <= 0.0 {
+            return;
+        }
+        let bg = st.colors.get(&v.background_color).copied();
+        let fg = st.colors.get(&v.text_color).copied();
+        let btn_title = v.button_titles.get(&0).cloned().unwrap_or_default();
+        (
+            v.frame,
+            v.alpha,
+            bg,
+            fg,
+            v.text.clone(),
+            btn_title,
+            v.subviews.clone(),
+        )
+    };
+    let (frame, alpha, bg, fg, text, btn_title, subviews) = snap;
+    let x = origin_x + frame.origin.x;
+    let y = origin_y + frame.origin.y;
+    let rect = CGRect::new(x, y, frame.size.width, frame.size.height);
+
+    if let Some(c) = bg {
+        if c.a > 0.0 {
+            let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+            ctx.set_rgb_fill_color(c.r as f32, c.g as f32, c.b as f32, (c.a * alpha) as f32);
+            ctx.fill_rect(rect);
+        }
+    }
+
+    // Push CGContext onto the UIKit UIGraphics stack and invoke guest `drawRect:`!
+    ui_graphics_push_context(cg_ctx);
+    set_app_msg_fp_and_rect(
+        [0.0, 0.0, frame.size.width, frame.size.height],
+        [0.0, 0.0, frame.size.width, frame.size.height],
+    );
+    send(view_ptr as Id, "drawRect:", 0, 0, 0, 0);
+    ui_graphics_pop_context();
+
+    // Render UILabel / UIButton text directly into the active NSGraphicsContext
+    let display_text = if !text.is_empty() { &text } else { &btn_title };
+    if !display_text.is_empty() {
+        let ns_str = nsstring_from_str(display_text);
+        let dict_cls = cls_by_name("NSMutableDictionary") as Id;
+        let attrs = send(dict_cls, "dictionary", 0, 0, 0, 0);
+        if let Some(c) = fg {
+            let ns_color_cls = cls_by_name("NSColor") as Id;
+            set_app_msg_fp_and_rect([c.r, c.g, c.b, c.a], [c.r, c.g, c.b, c.a]);
+            let ns_col = send(ns_color_cls, "colorWithRed:green:blue:alpha:", 0, 0, 0, 0);
+            send(
+                attrs,
+                "setObject:forKey:",
+                ns_col as usize,
+                nsstring_from_str("NSColor") as usize,
+                0,
+                0,
+            );
+        }
+        set_app_msg_fp_and_rect([x + 8.0, y + 8.0, 0.0, 0.0], [x + 8.0, y + 8.0, 0.0, 0.0]);
+        send(ns_str, "drawAtPoint:withAttributes:", attrs as usize, 0, 0, 0);
+    }
+
+    for sub in subviews {
+        render_uiview_tree(sub, cg_ctx, x, y);
+    }
+}
+
+extern "C-unwind" fn ui_window_make_key_and_visible(obj: Id, _sel: Sel) {
+    let (frame, existing_ns_win) = {
+        let mut st = store().lock().unwrap();
+        st.key_window = obj as usize;
+        if !st.windows.contains(&(obj as usize)) {
+            st.windows.push(obj as usize);
+        }
+        let v = ensure_view_state(&mut st, obj as usize);
+        v.hidden = false;
+        (v.frame, v.ns_window)
+    };
+    // Back the UIWindow with a real native NSWindow + OsmundUIKitHostView (Linux Wayland / Windows Win32 / Mobile)
+    if existing_ns_win == 0 {
+        let ns_win_cls = cls_by_name("NSWindow") as Id;
+        if !ns_win_cls.is_null() {
+            let w = frame.size.width.max(320.0);
+            let h = frame.size.height.max(480.0);
+            let alloc = send(ns_win_cls, "alloc", 0, 0, 0, 0);
+            obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect([0.0, 0.0, w, h], [0.0, 0.0, w, h]);
+            let ns_win = send(alloc, "initWithContentRect:styleMask:backing:defer:", 3, 2, 0, 0);
+            if !ns_win.is_null() {
+                let host_view = new_instance("OsmundUIKitHostView");
+                if !host_view.is_null() {
+                    obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect([0.0, 0.0, w, h], [0.0, 0.0, w, h]);
+                    let host_view = send(host_view, "initWithFrame:", 0, 0, 0, 0);
+                    send(ns_win, "setContentView:", host_view as usize, 0, 0, 0);
+                }
+                send(ns_win, "setTitle:", nsstring_from_str("OSmund iOS App") as usize, 0, 0, 0);
+                send(ns_win, "makeKeyAndOrderFront:", 0, 0, 0, 0);
+                let mut st = store().lock().unwrap();
+                ensure_view_state(&mut st, obj as usize).ns_window = ns_win as usize;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UIViewController, UINavigationController, UITabBarController
+// ---------------------------------------------------------------------------
+
+fn ensure_vc_state(st: &mut UIKitStore, ptr: usize) -> &mut UIViewControllerState {
+    st.controllers.entry(ptr).or_default()
+}
+
+extern "C-unwind" fn ui_vc_view(obj: Id, _sel: Sel) -> Id {
+    let (loaded, existing) = {
+        let st = store().lock().unwrap();
+        st.controllers
+            .get(&(obj as usize))
+            .map(|c| (c.view_loaded, c.view))
+            .unwrap_or((false, 0))
+    };
+    if loaded && existing != 0 {
+        return existing as Id;
+    }
+    send(obj, "loadView", 0, 0, 0, 0);
+    let view = {
+        let mut st = store().lock().unwrap();
+        let c = ensure_vc_state(&mut st, obj as usize);
+        if c.view == 0 {
+            let v = new_instance("UIView");
+            c.view = v as usize;
+        }
+        c.view_loaded = true;
+        c.view as Id
+    };
+    send(obj, "viewDidLoad", 0, 0, 0, 0);
+    view
+}
+
+extern "C-unwind" fn ui_vc_set_view(obj: Id, _sel: Sel, view: Id) {
+    let mut st = store().lock().unwrap();
+    let c = ensure_vc_state(&mut st, obj as usize);
+    c.view = view as usize;
+    c.view_loaded = !view.is_null();
+}
+
+extern "C-unwind" fn ui_vc_load_view(obj: Id, _sel: Sel) {
+    let mut st = store().lock().unwrap();
+    let c = ensure_vc_state(&mut st, obj as usize);
+    if c.view == 0 {
+        c.view = new_instance("UIView") as usize;
+    }
+}
+
+extern "C-unwind" fn ui_vc_noop(_obj: Id, _sel: Sel) {}
+
+extern "C-unwind" fn ui_vc_title(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.title.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_vc_set_title(obj: Id, _sel: Sel, title: Id) {
+    let s = nsstring_to_string(title).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_vc_state(&mut st, obj as usize).title = s;
+}
+
+extern "C-unwind" fn ui_vc_nav(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.navigation_controller as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_vc_tab_bar(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.tab_bar_controller as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_vc_presented(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.presented as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_vc_presenting(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.presenting as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_vc_present(obj: Id, _sel: Sel, vc: Id, _animated: usize, _completion: Id) {
+    if obj.is_null() || vc.is_null() {
+        return;
+    }
+    {
+        let mut st = store().lock().unwrap();
+        ensure_vc_state(&mut st, obj as usize).presented = vc as usize;
+        ensure_vc_state(&mut st, vc as usize).presenting = obj as usize;
+    }
+    let _ = send(vc, "view", 0, 0, 0, 0);
+    send(vc, "viewWillAppear:", 0, 0, 0, 0);
+    send(vc, "viewDidAppear:", 0, 0, 0, 0);
+}
+
+extern "C-unwind" fn ui_vc_dismiss(obj: Id, _sel: Sel, _animated: usize, _completion: Id) {
+    let mut st = store().lock().unwrap();
+    let presented = st.controllers.get(&(obj as usize)).map(|c| c.presented).unwrap_or(0);
+    if presented != 0 {
+        if let Some(p) = st.controllers.get_mut(&presented) {
+            p.presenting = 0;
+        }
+        if let Some(c) = st.controllers.get_mut(&(obj as usize)) {
+            c.presented = 0;
+        }
+    }
+}
+
+extern "C-unwind" fn ui_vc_add_child(obj: Id, _sel: Sel, child: Id) {
+    if obj.is_null() || child.is_null() {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    let c = ensure_vc_state(&mut st, obj as usize);
+    if !c.children.contains(&(child as usize)) {
+        c.children.push(child as usize);
+    }
+}
+
+extern "C-unwind" fn ui_nav_init_root(obj: Id, _sel: Sel, root: Id) -> Id {
+    if !obj.is_null() && !root.is_null() {
+        let mut st = store().lock().unwrap();
+        ensure_vc_state(&mut st, root as usize).navigation_controller = obj as usize;
+        let nav = ensure_vc_state(&mut st, obj as usize);
+        nav.stack.clear();
+        nav.stack.push(root as usize);
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_nav_push(obj: Id, _sel: Sel, vc: Id, _animated: usize) {
+    if obj.is_null() || vc.is_null() {
+        return;
+    }
+    {
+        let mut st = store().lock().unwrap();
+        ensure_vc_state(&mut st, vc as usize).navigation_controller = obj as usize;
+        ensure_vc_state(&mut st, obj as usize).stack.push(vc as usize);
+    }
+    let _ = send(vc, "view", 0, 0, 0, 0);
+    send(vc, "viewWillAppear:", 0, 0, 0, 0);
+    send(vc, "viewDidAppear:", 0, 0, 0, 0);
+}
+
+extern "C-unwind" fn ui_nav_pop(obj: Id, _sel: Sel, _animated: usize) -> Id {
+    let mut st = store().lock().unwrap();
+    let nav = ensure_vc_state(&mut st, obj as usize);
+    if nav.stack.len() > 1 {
+        nav.stack.pop().unwrap_or(0) as Id
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+extern "C-unwind" fn ui_nav_top(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .and_then(|c| c.stack.last().copied())
+        .unwrap_or(0) as Id
+}
+
+extern "C-unwind" fn ui_tab_selected_index(obj: Id, _sel: Sel) -> usize {
+    store()
+        .lock()
+        .unwrap()
+        .controllers
+        .get(&(obj as usize))
+        .map(|c| c.selected_index)
+        .unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_tab_set_selected_index(obj: Id, _sel: Sel, idx: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_vc_state(&mut st, obj as usize).selected_index = idx;
+}
+
+// ---------------------------------------------------------------------------
+// UILabel, UIButton, UIImageView, UISwitch, UISlider
+// ---------------------------------------------------------------------------
+
+extern "C-unwind" fn ui_label_text(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.text.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_label_set_text(obj: Id, _sel: Sel, txt: Id) {
+    let s = nsstring_to_string(txt).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).text = s;
+}
+
+extern "C-unwind" fn ui_label_font(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.font as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_label_set_font(obj: Id, _sel: Sel, font: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).font = font as usize;
+}
+
+extern "C-unwind" fn ui_label_text_color(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.text_color as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_label_set_text_color(obj: Id, _sel: Sel, color: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).text_color = color as usize;
+}
+
+extern "C-unwind" fn ui_label_set_alignment(obj: Id, _sel: Sel, align: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).text_alignment = align;
+}
+
+extern "C-unwind" fn ui_label_set_lines(obj: Id, _sel: Sel, n: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).number_of_lines = n;
+}
+
+extern "C-unwind" fn ui_button_with_type(_cls: Id, _sel: Sel, _kind: isize) -> Id {
+    new_instance("UIButton")
+}
+
+extern "C-unwind" fn ui_button_set_title(obj: Id, _sel: Sel, title: Id, state: usize) {
+    let s = nsstring_to_string(title).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).button_titles.insert(state, s);
+}
+
+extern "C-unwind" fn ui_button_title_for_state(obj: Id, _sel: Sel, state: usize) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .and_then(|v| v.button_titles.get(&state).or_else(|| v.button_titles.get(&0)).cloned())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_button_set_title_color(obj: Id, _sel: Sel, color: Id, state: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize)
+        .button_title_colors
+        .insert(state, color as usize);
+}
+
+extern "C-unwind" fn ui_control_add_target(obj: Id, _sel: Sel, target: Id, action: Sel, events: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize)
+        .targets
+        .push((target as usize, action as usize, events));
+}
+
+extern "C-unwind" fn ui_control_send_actions(obj: Id, _sel: Sel, events: usize) {
+    let targets = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.targets.clone())
+        .unwrap_or_default();
+    for (target, sel_ptr, mask) in targets {
+        if target != 0 && sel_ptr != 0 && (mask & events) != 0 {
+            objc_msgSend(target as Id, sel_ptr as Sel, obj as usize, 0, 0, 0);
+        }
+    }
+}
+
+extern "C-unwind" fn ui_imageview_image(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.image as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_imageview_set_image(obj: Id, _sel: Sel, img: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).image = img as usize;
+}
+
+extern "C-unwind" fn ui_switch_is_on(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.switch_on).unwrap_or(false))
+}
+
+extern "C-unwind" fn ui_switch_set_on(obj: Id, _sel: Sel, on: usize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).switch_on = on != 0;
+}
+
+extern "C-unwind" fn ui_slider_value(obj: Id, _sel: Sel) -> f32 {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.slider_value as f32)
+        .unwrap_or(0.0)
+}
+
+extern "C-unwind" fn ui_slider_set_value(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).slider_value = fp[0];
+}
+
+// ---------------------------------------------------------------------------
+// UITouch & UIEvent
+// ---------------------------------------------------------------------------
+
+/// Create a `UITouch` object for multi-touch dispatch from Wayland/Win32/Mobile input.
+pub fn create_touch(x: f64, y: f64, phase: isize, tap_count: usize, view: Id, window: Id) -> Id {
+    init_uikit_classes();
+    let obj = new_instance("UITouch");
+    if !obj.is_null() {
+        store().lock().unwrap().touches.insert(
+            obj as usize,
+            UITouchState {
+                location: CGPoint { x, y },
+                prev_location: CGPoint { x, y },
+                tap_count,
+                phase,
+                timestamp: 0.0,
+                view: view as usize,
+                window: window as usize,
+            },
+        );
+    }
+    obj
+}
+
+/// Create a `UIEvent` wrapping one or more `UITouch` objects.
+pub fn create_touch_event(touches: &[Id], timestamp: f64) -> Id {
+    init_uikit_classes();
+    let obj = new_instance("UIEvent");
+    if !obj.is_null() {
+        store().lock().unwrap().events.insert(
+            obj as usize,
+            UIEventState {
+                touches: touches.iter().map(|&t| t as usize).collect(),
+                timestamp,
+            },
+        );
+    }
+    obj
+}
+
+extern "C-unwind" fn ui_touch_location(obj: Id, _sel: Sel, _view: Id) -> CGPoint {
+    store()
+        .lock()
+        .unwrap()
+        .touches
+        .get(&(obj as usize))
+        .map(|t| t.location)
+        .unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+}
+
+extern "C-unwind" fn ui_touch_prev_location(obj: Id, _sel: Sel, _view: Id) -> CGPoint {
+    store()
+        .lock()
+        .unwrap()
+        .touches
+        .get(&(obj as usize))
+        .map(|t| t.prev_location)
+        .unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+}
+
+extern "C-unwind" fn ui_touch_tap_count(obj: Id, _sel: Sel) -> usize {
+    store().lock().unwrap().touches.get(&(obj as usize)).map(|t| t.tap_count).unwrap_or(1)
+}
+
+extern "C-unwind" fn ui_touch_phase(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().touches.get(&(obj as usize)).map(|t| t.phase).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_touch_view(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .touches
+        .get(&(obj as usize))
+        .map(|t| t.view as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_touch_window(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .touches
+        .get(&(obj as usize))
+        .map(|t| t.window as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_touch_timestamp(obj: Id, _sel: Sel) -> f64 {
+    store().lock().unwrap().touches.get(&(obj as usize)).map(|t| t.timestamp).unwrap_or(0.0)
+}
+
+extern "C-unwind" fn ui_event_all_touches(obj: Id, _sel: Sel) -> Id {
+    let touches = store()
+        .lock()
+        .unwrap()
+        .events
+        .get(&(obj as usize))
+        .map(|e| e.touches.clone())
+        .unwrap_or_default();
+    let set_cls = cls_by_name("NSMutableSet") as Id;
+    let set = send(set_cls, "set", 0, 0, 0, 0);
+    for t in touches {
+        send(set, "addObject:", t, 0, 0, 0);
+    }
+    set
+}
+
+extern "C-unwind" fn ui_event_timestamp(obj: Id, _sel: Sel) -> f64 {
+    store().lock().unwrap().events.get(&(obj as usize)).map(|e| e.timestamp).unwrap_or(0.0)
+}
+
+// ---------------------------------------------------------------------------
+// C Functions: UIApplicationMain & UIGraphics Context Stack
+// ---------------------------------------------------------------------------
+
+/// Native iOS `UIApplicationMain(argc, argv, principalClassName, delegateClassName)`.
+/// Instantiates the `UIApplication` singleton and `UIApplicationDelegate`, delivers
+/// `application:didFinishLaunchingWithOptions:`, drives the native AppKit/Wayland/Win32
+/// event loop, and delivers `applicationWillTerminate:` cleanly on exit.
+pub extern "C-unwind" fn ui_application_main(
+    _argc: c_int,
+    _argv: *const *const c_char,
+    principal_class_name: Id,
+    delegate_class_name: Id,
+) -> c_int {
+    init_uikit_classes();
+
+    let app_cls_name = nsstring_to_string(principal_class_name)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "UIApplication".to_string());
+    let app = {
+        let mut st = store().lock().unwrap();
+        if st.shared_app == 0 {
+            let inst = new_instance(&app_cls_name);
+            st.shared_app = if inst.is_null() {
+                new_instance("UIApplication") as usize
+            } else {
+                inst as usize
+            };
+        }
+        st.shared_app as Id
+    };
+
+    let del = if let Some(del_name) = nsstring_to_string(delegate_class_name).filter(|s| !s.is_empty()) {
+        let d = new_instance(&del_name);
+        if !d.is_null() {
+            let d = send(d, "init", 0, 0, 0, 0);
+            store().lock().unwrap().app_delegate = d as usize;
+            d
+        } else {
+            std::ptr::null_mut()
+        }
+    } else {
+        std::ptr::null_mut()
+    };
+
+    if !del.is_null() {
+        send(del, "application:didFinishLaunchingWithOptions:", app as usize, 0, 0, 0);
+        send(del, "applicationDidBecomeActive:", app as usize, 0, 0, 0);
+    }
+
+    // Drive native event loop via shared AppKit runner when a window was presented
+    let has_window = !store().lock().unwrap().windows.is_empty();
+    if has_window {
+        let ns_app_cls = cls_by_name("NSApplication") as Id;
+        if !ns_app_cls.is_null() {
+            let ns_app = send(ns_app_cls, "sharedApplication", 0, 0, 0, 0);
+            send(ns_app, "run", 0, 0, 0, 0);
+        }
+    }
+
+    if !del.is_null() {
+        send(del, "applicationWillResignActive:", app as usize, 0, 0, 0);
+        send(del, "applicationWillTerminate:", app as usize, 0, 0, 0);
+    }
+    0
+}
+
+pub extern "C" fn ui_graphics_get_current_context() -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .graphics_stack
+        .last()
+        .copied()
+        .unwrap_or(0) as Id
+}
+
+pub extern "C" fn ui_graphics_push_context(ctx: Id) {
+    if !ctx.is_null() {
+        store().lock().unwrap().graphics_stack.push(ctx as usize);
+    }
+}
+
+pub extern "C" fn ui_graphics_pop_context() {
+    store().lock().unwrap().graphics_stack.pop();
+}
+
+pub extern "C" fn ui_graphics_begin_image_context_with_options(size: CGSize, _opaque: bool, scale: f64) {
+    let eff_scale = if scale > 0.0 { scale } else { 2.0 };
+    let w = ((size.width * eff_scale).round() as u32).max(1);
+    let h = ((size.height * eff_scale).round() as u32).max(1);
+    let ctx = Box::new(CGContext::new(w, h));
+    let ptr = Box::into_raw(ctx) as usize;
+    let mut st = store().lock().unwrap();
+    st.graphics_stack.push(ptr);
+    st.image_ctx_stack.push((ptr, w, h, eff_scale));
+}
+
+pub extern "C" fn ui_graphics_begin_image_context(size: CGSize) {
+    ui_graphics_begin_image_context_with_options(size, false, 1.0);
+}
+
+pub extern "C" fn ui_graphics_get_image_from_current_image_context() -> Id {
+    let info = store().lock().unwrap().image_ctx_stack.last().copied();
+    let Some((ptr, w, h, scale)) = info else {
+        return std::ptr::null_mut();
+    };
+    let cg_img = unsafe { (*(ptr as *const CGContext)).to_image() };
+    let cg_ptr = Box::into_raw(Box::new(cg_img)) as usize;
+    make_uiimage(cg_ptr, (w as f64) / scale, (h as f64) / scale, scale)
+}
+
+pub extern "C" fn ui_graphics_end_image_context() {
+    let popped = {
+        let mut st = store().lock().unwrap();
+        let entry = st.image_ctx_stack.pop();
+        if let Some((ptr, _, _, _)) = entry {
+            if st.graphics_stack.last().copied() == Some(ptr) {
+                st.graphics_stack.pop();
+            }
+        }
+        entry
+    };
+    if let Some((ptr, _, _, _)) = popped {
+        unsafe { drop(Box::from_raw(ptr as *mut CGContext)) };
+    }
+}
+
+pub extern "C" fn ns_string_from_cgrect(r: CGRect) -> Id {
+    nsstring_from_str(&format!(
+        "{{{{{}, {}}}, {{{}, {}}}}}",
+        r.origin.x, r.origin.y, r.size.width, r.size.height
+    ))
+}
+
+pub extern "C" fn ns_string_from_cgsize(s: CGSize) -> Id {
+    nsstring_from_str(&format!("{{{}, {}}}", s.width, s.height))
+}
+
+pub extern "C" fn ns_string_from_cgpoint(p: CGPoint) -> Id {
+    nsstring_from_str(&format!("{{{}, {}}}", p.x, p.y))
+}
+
+pub extern "C" fn ns_string_from_edge_insets(e: UIEdgeInsets) -> Id {
+    nsstring_from_str(&format!("{{{}, {}, {}, {}}}", e.top, e.left, e.bottom, e.right))
+}
+
+// ---------------------------------------------------------------------------
+// Notification Constants & Class Registration
+// ---------------------------------------------------------------------------
+
+static UI_NOTIF_DID_FINISH_LAUNCHING: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_DID_BECOME_ACTIVE: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_WILL_RESIGN_ACTIVE: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_DID_ENTER_BG: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_WILL_ENTER_FG: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_WILL_TERMINATE: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_SCENE_WILL_CONNECT: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_KB_WILL_SHOW: OnceLock<usize> = OnceLock::new();
+static UI_NOTIF_KB_WILL_HIDE: OnceLock<usize> = OnceLock::new();
+
+fn notif_addr(slot: &'static OnceLock<usize>, name: &str) -> usize {
+    let val = *slot.get_or_init(|| nsstring_from_str(name) as usize);
+    // Return pointer to a stable static pointer cell (matches Darwin `NSString * const` global ABI)
+    let _ = val;
+    slot.get().unwrap() as *const usize as usize
+}
+
+/// All registered UIKit Objective-C class names.
+pub const UIKIT_CLASS_NAMES: &[&str] = &[
+    "UIResponder",
+    "UIApplication",
+    "UIScene",
+    "UIWindowScene",
+    "UIScreen",
+    "UIDevice",
+    "UIView",
+    "UIWindow",
+    "UIViewController",
+    "UINavigationController",
+    "UITabBarController",
+    "UILabel",
+    "UIControl",
+    "UIButton",
+    "UIImage",
+    "UIImageView",
+    "UIScrollView",
+    "UITableView",
+    "UITextField",
+    "UISwitch",
+    "UISlider",
+    "UIStackView",
+    "UIColor",
+    "UIFont",
+    "UIBezierPath",
+    "UITouch",
+    "UIEvent",
+    "UIGestureRecognizer",
+    "UITapGestureRecognizer",
+    "UIPanGestureRecognizer",
+    "UIPinchGestureRecognizer",
+];
+
+/// Register all UIKit Objective-C classes and methods (idempotent).
+pub fn init_uikit_classes() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| {
+        obuntu_abi_foundation::init_foundation_classes();
+        obuntu_bridge_appkit::init_appkit_classes();
+        let _ = obuntu_bridge_gpu::objc_metal::init_metal_objc_classes();
+
+        let _responder = register_class("UIResponder", "NSObject");
+        let host_view_cls = register_class("OsmundUIKitHostView", "NSView");
+        add_m(host_view_cls, "drawRect:", uikit_host_view_draw_rect as Imp);
+
+        let app = register_class("UIApplication", "UIResponder");
+        add_cm(app, "sharedApplication", ui_app_shared as Imp);
+        add_m(app, "delegate", ui_app_delegate as Imp);
+        add_m(app, "setDelegate:", ui_app_set_delegate as Imp);
+        add_m(app, "keyWindow", ui_app_key_window as Imp);
+        add_m(app, "windows", ui_app_windows as Imp);
+        add_m(app, "isIdleTimerDisabled", ui_app_is_idle_timer_disabled as Imp);
+        add_m(app, "setIdleTimerDisabled:", ui_app_set_idle_timer_disabled as Imp);
+        add_m(app, "statusBarOrientation", ui_app_status_bar_orientation as Imp);
+
+        let _scene = register_class("UIScene", "UIResponder");
+        let _win_scene = register_class("UIWindowScene", "UIScene");
+
+        let screen = register_class("UIScreen", "NSObject");
+        add_cm(screen, "mainScreen", ui_screen_main as Imp);
+        add_m(screen, "bounds", ui_screen_bounds as Imp);
+        add_m(screen, "nativeBounds", ui_screen_native_bounds as Imp);
+        add_m(screen, "scale", ui_screen_scale as Imp);
+        add_m(screen, "nativeScale", ui_screen_scale as Imp);
+        add_m(screen, "maximumFramesPerSecond", ui_screen_max_fps as Imp);
+
+        let dev = register_class("UIDevice", "NSObject");
+        add_cm(dev, "currentDevice", ui_device_current as Imp);
+        add_m(dev, "name", ui_device_name as Imp);
+        add_m(dev, "model", ui_device_model as Imp);
+        add_m(dev, "systemName", ui_device_system_name as Imp);
+        add_m(dev, "systemVersion", ui_device_system_version as Imp);
+        add_m(dev, "userInterfaceIdiom", ui_device_idiom as Imp);
+        add_m(dev, "batteryLevel", ui_device_battery_level as Imp);
+
+        let view = register_class("UIView", "UIResponder");
+        add_cm(view, "layerClass", ui_view_layer_class as Imp);
+        add_m(view, "init", ui_view_init as Imp);
+        add_m(view, "initWithFrame:", ui_view_init_with_frame as Imp);
+        add_m(view, "layer", ui_view_layer as Imp);
+        add_m(view, "frame", ui_view_frame as Imp);
+        add_m(view, "setFrame:", ui_view_set_frame as Imp);
+        add_m(view, "bounds", ui_view_bounds as Imp);
+        add_m(view, "setBounds:", ui_view_set_bounds as Imp);
+        add_m(view, "center", ui_view_center as Imp);
+        add_m(view, "safeAreaInsets", ui_view_safe_area_insets as Imp);
+        add_m(view, "backgroundColor", ui_view_background_color as Imp);
+        add_m(view, "setBackgroundColor:", ui_view_set_background_color as Imp);
+        add_m(view, "alpha", ui_view_alpha as Imp);
+        add_m(view, "setAlpha:", ui_view_set_alpha as Imp);
+        add_m(view, "isHidden", ui_view_is_hidden as Imp);
+        add_m(view, "setHidden:", ui_view_set_hidden as Imp);
+        add_m(view, "tag", ui_view_tag as Imp);
+        add_m(view, "setTag:", ui_view_set_tag as Imp);
+        add_m(view, "clipsToBounds", ui_view_clips_to_bounds as Imp);
+        add_m(view, "setClipsToBounds:", ui_view_set_clips_to_bounds as Imp);
+        add_m(view, "isUserInteractionEnabled", ui_view_user_interaction as Imp);
+        add_m(view, "setUserInteractionEnabled:", ui_view_set_user_interaction as Imp);
+        add_m(view, "contentScaleFactor", ui_view_content_scale as Imp);
+        add_m(view, "setContentScaleFactor:", ui_view_set_content_scale as Imp);
+        add_m(view, "addSubview:", ui_view_add_subview as Imp);
+        add_m(view, "removeFromSuperview", ui_view_remove_from_superview as Imp);
+        add_m(view, "superview", ui_view_superview as Imp);
+        add_m(view, "subviews", ui_view_subviews as Imp);
+        add_m(view, "setNeedsDisplay", ui_view_set_needs_display as Imp);
+        add_m(view, "setNeedsLayout", ui_view_set_needs_layout as Imp);
+        add_m(view, "layoutSubviews", ui_view_layout_subviews as Imp);
+        add_m(view, "drawRect:", ui_view_draw_rect as Imp);
+
+        let win = register_class("UIWindow", "UIView");
+        add_m(win, "initWithWindowScene:", ui_view_init as Imp);
+        add_m(win, "rootViewController", ui_window_root_vc as Imp);
+        add_m(win, "setRootViewController:", ui_window_set_root_vc as Imp);
+        add_m(win, "makeKeyAndVisible", ui_window_make_key_and_visible as Imp);
+
+        let vc = register_class("UIViewController", "UIResponder");
+        add_m(vc, "view", ui_vc_view as Imp);
+        add_m(vc, "setView:", ui_vc_set_view as Imp);
+        add_m(vc, "loadView", ui_vc_load_view as Imp);
+        add_m(vc, "viewDidLoad", ui_vc_noop as Imp);
+        add_m(vc, "viewWillAppear:", ui_vc_noop as Imp);
+        add_m(vc, "viewDidAppear:", ui_vc_noop as Imp);
+        add_m(vc, "viewWillDisappear:", ui_vc_noop as Imp);
+        add_m(vc, "viewDidDisappear:", ui_vc_noop as Imp);
+        add_m(vc, "title", ui_vc_title as Imp);
+        add_m(vc, "setTitle:", ui_vc_set_title as Imp);
+        add_m(vc, "navigationController", ui_vc_nav as Imp);
+        add_m(vc, "tabBarController", ui_vc_tab_bar as Imp);
+        add_m(vc, "presentedViewController", ui_vc_presented as Imp);
+        add_m(vc, "presentingViewController", ui_vc_presenting as Imp);
+        add_m(vc, "presentViewController:animated:completion:", ui_vc_present as Imp);
+        add_m(vc, "dismissViewControllerAnimated:completion:", ui_vc_dismiss as Imp);
+        add_m(vc, "addChildViewController:", ui_vc_add_child as Imp);
+
+        let nav = register_class("UINavigationController", "UIViewController");
+        add_m(nav, "initWithRootViewController:", ui_nav_init_root as Imp);
+        add_m(nav, "pushViewController:animated:", ui_nav_push as Imp);
+        add_m(nav, "popViewControllerAnimated:", ui_nav_pop as Imp);
+        add_m(nav, "topViewController", ui_nav_top as Imp);
+
+        let tab = register_class("UITabBarController", "UIViewController");
+        add_m(tab, "selectedIndex", ui_tab_selected_index as Imp);
+        add_m(tab, "setSelectedIndex:", ui_tab_set_selected_index as Imp);
+
+        let label = register_class("UILabel", "UIView");
+        add_m(label, "text", ui_label_text as Imp);
+        add_m(label, "setText:", ui_label_set_text as Imp);
+        add_m(label, "font", ui_label_font as Imp);
+        add_m(label, "setFont:", ui_label_set_font as Imp);
+        add_m(label, "textColor", ui_label_text_color as Imp);
+        add_m(label, "setTextColor:", ui_label_set_text_color as Imp);
+        add_m(label, "setTextAlignment:", ui_label_set_alignment as Imp);
+        add_m(label, "setNumberOfLines:", ui_label_set_lines as Imp);
+
+        let control = register_class("UIControl", "UIView");
+        add_m(control, "addTarget:action:forControlEvents:", ui_control_add_target as Imp);
+        add_m(control, "sendActionsForControlEvents:", ui_control_send_actions as Imp);
+
+        let btn = register_class("UIButton", "UIControl");
+        add_cm(btn, "buttonWithType:", ui_button_with_type as Imp);
+        add_m(btn, "setTitle:forState:", ui_button_set_title as Imp);
+        add_m(btn, "titleForState:", ui_button_title_for_state as Imp);
+        add_m(btn, "setTitleColor:forState:", ui_button_set_title_color as Imp);
+
+        let img = register_class("UIImage", "NSObject");
+        add_cm(img, "imageWithCGImage:", ui_image_with_cgimage as Imp);
+        add_cm(img, "imageNamed:", ui_image_named as Imp);
+        add_m(img, "CGImage", ui_image_cgimage as Imp);
+        add_m(img, "size", ui_image_size as Imp);
+        add_m(img, "scale", ui_image_scale as Imp);
+
+        let imgv = register_class("UIImageView", "UIView");
+        add_m(imgv, "image", ui_imageview_image as Imp);
+        add_m(imgv, "setImage:", ui_imageview_set_image as Imp);
+
+        let _scroll = register_class("UIScrollView", "UIView");
+        let _table = register_class("UITableView", "UIScrollView");
+        let _tf = register_class("UITextField", "UIControl");
+        let _stack = register_class("UIStackView", "UIView");
+
+        let sw = register_class("UISwitch", "UIControl");
+        add_m(sw, "isOn", ui_switch_is_on as Imp);
+        add_m(sw, "setOn:", ui_switch_set_on as Imp);
+
+        let slider = register_class("UISlider", "UIControl");
+        add_m(slider, "value", ui_slider_value as Imp);
+        add_m(slider, "setValue:", ui_slider_set_value as Imp);
+
+        let color = register_class("UIColor", "NSObject");
+        add_cm(color, "colorWithRed:green:blue:alpha:", ui_color_rgba as Imp);
+        add_cm(color, "colorWithWhite:alpha:", ui_color_white_alpha as Imp);
+        add_cm(color, "whiteColor", ui_color_white as Imp);
+        add_cm(color, "blackColor", ui_color_black as Imp);
+        add_cm(color, "clearColor", ui_color_clear as Imp);
+        add_cm(color, "redColor", ui_color_red as Imp);
+        add_cm(color, "greenColor", ui_color_green as Imp);
+        add_cm(color, "blueColor", ui_color_blue as Imp);
+        add_cm(color, "grayColor", ui_color_gray as Imp);
+        add_cm(color, "systemBackgroundColor", ui_color_sys_bg as Imp);
+        add_cm(color, "secondarySystemBackgroundColor", ui_color_sec_bg as Imp);
+        add_cm(color, "labelColor", ui_color_label as Imp);
+        add_cm(color, "secondaryLabelColor", ui_color_sec_label as Imp);
+        add_cm(color, "systemBlueColor", ui_color_blue as Imp);
+        add_cm(color, "systemRedColor", ui_color_red as Imp);
+        add_cm(color, "systemGreenColor", ui_color_green as Imp);
+        add_m(color, "CGColor", ui_color_cgcolor as Imp);
+
+        let font = register_class("UIFont", "NSObject");
+        add_cm(font, "systemFontOfSize:", ui_font_system as Imp);
+        add_cm(font, "boldSystemFontOfSize:", ui_font_bold_system as Imp);
+        add_cm(font, "italicSystemFontOfSize:", ui_font_italic_system as Imp);
+        add_cm(font, "fontWithName:size:", ui_font_with_name as Imp);
+        add_m(font, "pointSize", ui_font_point_size as Imp);
+        add_m(font, "fontName", ui_font_name as Imp);
+        add_m(font, "familyName", ui_font_family as Imp);
+
+        let _bp = register_class("UIBezierPath", "NSObject");
+
+        let touch = register_class("UITouch", "NSObject");
+        add_m(touch, "locationInView:", ui_touch_location as Imp);
+        add_m(touch, "previousLocationInView:", ui_touch_prev_location as Imp);
+        add_m(touch, "tapCount", ui_touch_tap_count as Imp);
+        add_m(touch, "phase", ui_touch_phase as Imp);
+        add_m(touch, "view", ui_touch_view as Imp);
+        add_m(touch, "window", ui_touch_window as Imp);
+        add_m(touch, "timestamp", ui_touch_timestamp as Imp);
+
+        let ev = register_class("UIEvent", "NSObject");
+        add_m(ev, "allTouches", ui_event_all_touches as Imp);
+        add_m(ev, "timestamp", ui_event_timestamp as Imp);
+
+        let _gr = register_class("UIGestureRecognizer", "NSObject");
+        let _tap = register_class("UITapGestureRecognizer", "UIGestureRecognizer");
+        let _pan = register_class("UIPanGestureRecognizer", "UIGestureRecognizer");
+        let _pinch = register_class("UIPinchGestureRecognizer", "UIGestureRecognizer");
+    });
+}
+
+/// Register all UIKit C symbols, notification constants, and `_OBJC_CLASS_$_UI*` symbols
+/// into the unified OSmund Apple ABI table.
+pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
+    init_uikit_classes();
+
+    let fns: &[(&'static str, usize)] = &[
+        ("_UIApplicationMain", ui_application_main as *const () as usize),
+        ("_UIGraphicsGetCurrentContext", ui_graphics_get_current_context as *const () as usize),
+        ("_UIGraphicsPushContext", ui_graphics_push_context as *const () as usize),
+        ("_UIGraphicsPopContext", ui_graphics_pop_context as *const () as usize),
+        ("_UIGraphicsBeginImageContext", ui_graphics_begin_image_context as *const () as usize),
+        (
+            "_UIGraphicsBeginImageContextWithOptions",
+            ui_graphics_begin_image_context_with_options as *const () as usize,
+        ),
+        (
+            "_UIGraphicsGetImageFromCurrentImageContext",
+            ui_graphics_get_image_from_current_image_context as *const () as usize,
+        ),
+        ("_UIGraphicsEndImageContext", ui_graphics_end_image_context as *const () as usize),
+        ("_NSStringFromCGRect", ns_string_from_cgrect as *const () as usize),
+        ("_NSStringFromCGSize", ns_string_from_cgsize as *const () as usize),
+        ("_NSStringFromCGPoint", ns_string_from_cgpoint as *const () as usize),
+        ("_NSStringFromUIEdgeInsets", ns_string_from_edge_insets as *const () as usize),
+        (
+            "_UIApplicationDidFinishLaunchingNotification",
+            notif_addr(&UI_NOTIF_DID_FINISH_LAUNCHING, "UIApplicationDidFinishLaunchingNotification"),
+        ),
+        (
+            "_UIApplicationDidBecomeActiveNotification",
+            notif_addr(&UI_NOTIF_DID_BECOME_ACTIVE, "UIApplicationDidBecomeActiveNotification"),
+        ),
+        (
+            "_UIApplicationWillResignActiveNotification",
+            notif_addr(&UI_NOTIF_WILL_RESIGN_ACTIVE, "UIApplicationWillResignActiveNotification"),
+        ),
+        (
+            "_UIApplicationDidEnterBackgroundNotification",
+            notif_addr(&UI_NOTIF_DID_ENTER_BG, "UIApplicationDidEnterBackgroundNotification"),
+        ),
+        (
+            "_UIApplicationWillEnterForegroundNotification",
+            notif_addr(&UI_NOTIF_WILL_ENTER_FG, "UIApplicationWillEnterForegroundNotification"),
+        ),
+        (
+            "_UIApplicationWillTerminateNotification",
+            notif_addr(&UI_NOTIF_WILL_TERMINATE, "UIApplicationWillTerminateNotification"),
+        ),
+        (
+            "_UISceneWillConnectNotification",
+            notif_addr(&UI_NOTIF_SCENE_WILL_CONNECT, "UISceneWillConnectNotification"),
+        ),
+        (
+            "_UIKeyboardWillShowNotification",
+            notif_addr(&UI_NOTIF_KB_WILL_SHOW, "UIKeyboardWillShowNotification"),
+        ),
+        (
+            "_UIKeyboardWillHideNotification",
+            notif_addr(&UI_NOTIF_KB_WILL_HIDE, "UIKeyboardWillHideNotification"),
+        ),
+    ];
+    for &(k, v) in fns {
+        syms.insert(k, v);
+    }
+
+    const CLASS_SYMS: &[(&str, &str, &str)] = &[
+        ("UIResponder", "_OBJC_CLASS_$_UIResponder", "_OBJC_METACLASS_$_UIResponder"),
+        ("UIApplication", "_OBJC_CLASS_$_UIApplication", "_OBJC_METACLASS_$_UIApplication"),
+        ("UIScene", "_OBJC_CLASS_$_UIScene", "_OBJC_METACLASS_$_UIScene"),
+        ("UIWindowScene", "_OBJC_CLASS_$_UIWindowScene", "_OBJC_METACLASS_$_UIWindowScene"),
+        ("UIScreen", "_OBJC_CLASS_$_UIScreen", "_OBJC_METACLASS_$_UIScreen"),
+        ("UIDevice", "_OBJC_CLASS_$_UIDevice", "_OBJC_METACLASS_$_UIDevice"),
+        ("UIView", "_OBJC_CLASS_$_UIView", "_OBJC_METACLASS_$_UIView"),
+        ("UIWindow", "_OBJC_CLASS_$_UIWindow", "_OBJC_METACLASS_$_UIWindow"),
+        ("UIViewController", "_OBJC_CLASS_$_UIViewController", "_OBJC_METACLASS_$_UIViewController"),
+        ("UINavigationController", "_OBJC_CLASS_$_UINavigationController", "_OBJC_METACLASS_$_UINavigationController"),
+        ("UITabBarController", "_OBJC_CLASS_$_UITabBarController", "_OBJC_METACLASS_$_UITabBarController"),
+        ("UILabel", "_OBJC_CLASS_$_UILabel", "_OBJC_METACLASS_$_UILabel"),
+        ("UIControl", "_OBJC_CLASS_$_UIControl", "_OBJC_METACLASS_$_UIControl"),
+        ("UIButton", "_OBJC_CLASS_$_UIButton", "_OBJC_METACLASS_$_UIButton"),
+        ("UIImage", "_OBJC_CLASS_$_UIImage", "_OBJC_METACLASS_$_UIImage"),
+        ("UIImageView", "_OBJC_CLASS_$_UIImageView", "_OBJC_METACLASS_$_UIImageView"),
+        ("UIScrollView", "_OBJC_CLASS_$_UIScrollView", "_OBJC_METACLASS_$_UIScrollView"),
+        ("UITableView", "_OBJC_CLASS_$_UITableView", "_OBJC_METACLASS_$_UITableView"),
+        ("UITextField", "_OBJC_CLASS_$_UITextField", "_OBJC_METACLASS_$_UITextField"),
+        ("UISwitch", "_OBJC_CLASS_$_UISwitch", "_OBJC_METACLASS_$_UISwitch"),
+        ("UISlider", "_OBJC_CLASS_$_UISlider", "_OBJC_METACLASS_$_UISlider"),
+        ("UIStackView", "_OBJC_CLASS_$_UIStackView", "_OBJC_METACLASS_$_UIStackView"),
+        ("UIColor", "_OBJC_CLASS_$_UIColor", "_OBJC_METACLASS_$_UIColor"),
+        ("UIFont", "_OBJC_CLASS_$_UIFont", "_OBJC_METACLASS_$_UIFont"),
+        ("UIBezierPath", "_OBJC_CLASS_$_UIBezierPath", "_OBJC_METACLASS_$_UIBezierPath"),
+        ("UITouch", "_OBJC_CLASS_$_UITouch", "_OBJC_METACLASS_$_UITouch"),
+        ("UIEvent", "_OBJC_CLASS_$_UIEvent", "_OBJC_METACLASS_$_UIEvent"),
+        ("UIGestureRecognizer", "_OBJC_CLASS_$_UIGestureRecognizer", "_OBJC_METACLASS_$_UIGestureRecognizer"),
+        ("UITapGestureRecognizer", "_OBJC_CLASS_$_UITapGestureRecognizer", "_OBJC_METACLASS_$_UITapGestureRecognizer"),
+        ("UIPanGestureRecognizer", "_OBJC_CLASS_$_UIPanGestureRecognizer", "_OBJC_METACLASS_$_UIPanGestureRecognizer"),
+        ("UIPinchGestureRecognizer", "_OBJC_CLASS_$_UIPinchGestureRecognizer", "_OBJC_METACLASS_$_UIPinchGestureRecognizer"),
+    ];
+    for &(name, cls_sym, meta_sym) in CLASS_SYMS {
+        let cls = cls_by_name(name);
+        if !cls.is_null() {
+            syms.insert(cls_sym, cls as usize);
+            let meta = object_getClass(cls as Id);
+            if !meta.is_null() {
+                syms.insert(meta_sym, meta as usize);
+            }
+        }
+    }
+}
+
+/// Helper to read a C string safely (exported for diagnostics).
+pub unsafe fn cstr_to_string(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn uikit_registers_all_classes_and_symbols() {
+        let mut syms = HashMap::new();
+        register_symbols(&mut syms);
+        assert!(syms.contains_key("_UIApplicationMain"));
+        assert!(syms.contains_key("_UIGraphicsGetCurrentContext"));
+        assert!(syms.contains_key("_UIGraphicsBeginImageContextWithOptions"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UIApplication"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UIWindow"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UIViewController"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UINavigationController"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UILabel"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UIButton"));
+        assert!(syms.contains_key("_OBJC_CLASS_$_UITouch"));
+    }
+
+    #[test]
+    fn uiview_hierarchy_and_uiviewcontroller_lifecycle() {
+        init_uikit_classes();
+        let vc = new_instance("UIViewController");
+        send(vc, "setTitle:", nsstring_from_str("Home") as usize, 0, 0, 0);
+        assert_eq!(nsstring_to_string(send(vc, "title", 0, 0, 0, 0)).as_deref(), Some("Home"));
+
+        let root_view = send(vc, "view", 0, 0, 0, 0);
+        assert!(!root_view.is_null());
+
+        let label = new_instance("UILabel");
+        send(label, "setText:", nsstring_from_str("Hello iOS on OSmund") as usize, 0, 0, 0);
+        assert_eq!(
+            nsstring_to_string(send(label, "text", 0, 0, 0, 0)).as_deref(),
+            Some("Hello iOS on OSmund")
+        );
+        send(root_view, "addSubview:", label as usize, 0, 0, 0);
+        assert_eq!(send(label, "superview", 0, 0, 0, 0), root_view);
+
+        // Navigation stack push/pop
+        let detail = new_instance("UIViewController");
+        let nav = send(new_instance("UINavigationController"), "initWithRootViewController:", vc as usize, 0, 0, 0);
+        assert_eq!(send(nav, "topViewController", 0, 0, 0, 0), vc);
+        send(nav, "pushViewController:animated:", detail as usize, 1, 0, 0);
+        assert_eq!(send(nav, "topViewController", 0, 0, 0, 0), detail);
+        assert_eq!(send(detail, "navigationController", 0, 0, 0, 0), nav);
+        let popped = send(nav, "popViewControllerAnimated:", 1, 0, 0, 0);
+        assert_eq!(popped, detail);
+        assert_eq!(send(nav, "topViewController", 0, 0, 0, 0), vc);
+    }
+
+    #[test]
+    fn uibutton_target_action_and_touch_event() {
+        static TAPS: AtomicUsize = AtomicUsize::new(0);
+        extern "C-unwind" fn on_tap(_self: Id, _sel: Sel, _sender: Id) {
+            TAPS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let target_cls = register_class("OsmundTestTapTarget", "NSObject");
+        add_m(target_cls, "handleTap:", on_tap as Imp);
+        let target = new_instance("OsmundTestTapTarget");
+
+        let btn = send(cls_by_name("UIButton") as Id, "buttonWithType:", 1, 0, 0, 0);
+        send(btn, "setTitle:forState:", nsstring_from_str("Tap Me") as usize, 0, 0, 0);
+        assert_eq!(
+            nsstring_to_string(send(btn, "titleForState:", 0, 0, 0, 0)).as_deref(),
+            Some("Tap Me")
+        );
+        send(
+            btn,
+            "addTarget:action:forControlEvents:",
+            target as usize,
+            intern_sel("handleTap:") as usize,
+            1 << 6, // UIControlEventTouchUpInside
+            0,
+        );
+        send(btn, "sendActionsForControlEvents:", 1 << 6, 0, 0, 0);
+        assert_eq!(TAPS.load(Ordering::SeqCst), 1);
+
+        let touch = create_touch(120.5, 240.25, 0, 1, btn, std::ptr::null_mut());
+        let event = create_touch_event(&[touch], 42.5);
+        assert_eq!(send(touch, "tapCount", 0, 0, 0, 0) as usize, 1);
+        assert_eq!(send(touch, "view", 0, 0, 0, 0), btn);
+        assert!(!send(event, "allTouches", 0, 0, 0, 0).is_null());
+    }
+
+    #[test]
+    fn uigraphics_image_context_renders_cgimage() {
+        init_uikit_classes();
+        ui_graphics_begin_image_context_with_options(CGSize { width: 32.0, height: 32.0 }, true, 2.0);
+        let ctx = ui_graphics_get_current_context();
+        assert!(!ctx.is_null());
+        let img = ui_graphics_get_image_from_current_image_context();
+        assert!(!img.is_null());
+        assert!(!send(img, "CGImage", 0, 0, 0, 0).is_null());
+        ui_graphics_end_image_context();
+        assert!(ui_graphics_get_current_context().is_null());
+    }
+
+    #[test]
+    fn ui_application_main_runs_delegate_lifecycle() {
+        static LAUNCHED: AtomicUsize = AtomicUsize::new(0);
+        static TERMINATED: AtomicUsize = AtomicUsize::new(0);
+
+        extern "C-unwind" fn did_launch(_self: Id, _sel: Sel, _app: Id, _opts: Id) -> usize {
+            LAUNCHED.fetch_add(1, Ordering::SeqCst);
+            1
+        }
+        extern "C-unwind" fn will_term(_self: Id, _sel: Sel, _app: Id) {
+            TERMINATED.fetch_add(1, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let del_cls = register_class("OsmundTestIosAppDelegate", "NSObject");
+        add_m(del_cls, "application:didFinishLaunchingWithOptions:", did_launch as Imp);
+        add_m(del_cls, "applicationWillTerminate:", will_term as Imp);
+
+        let rc = ui_application_main(
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            nsstring_from_str("OsmundTestIosAppDelegate"),
+        );
+        assert_eq!(rc, 0);
+        assert_eq!(LAUNCHED.load(Ordering::SeqCst), 1);
+        assert_eq!(TERMINATED.load(Ordering::SeqCst), 1);
+    }
+}
