@@ -47,7 +47,7 @@ DEFAULTS = {
     "cleanup_timeout": 3.0,     # seconds; slower cleanup is skipped and the raw words are typed
     "classify_timeout": 1.5,
     "wake_model": "",           # Whisper model for hands-free wake listening (CPU); default base.en
-    "wake_words": ["obuntu", "computer"],
+    "wake_words": ["osmund", "obuntu", "computer"],
     "grace_seconds": 1.2,       # "Type instead" window before an unsure command runs
     "followup_seconds": 8.0,    # after a voice command, keep listening this long for the next one (0 = off)
     "voice_pause": 0.45,        # pause (s) that ends a spoken phrase in a voice session

@@ -90,7 +90,7 @@ RECIPES: dict[str, dict[str, Any]] = {
     "clipboard_history": {"group": "system", "cmd": ["obuntu-clipboard", "pick"], "desc": "open clipboard history"},
     "screenshot_region": {"group": "system", "cmd": ["obuntu-capture", "region"], "hide_hud": True, "desc": "capture screenshot region"},
     "screenshot_monitor": {"group": "system", "cmd": ["obuntu-capture", "monitor"], "hide_hud": True, "sync": True, "desc": "capture monitor screenshot"},
-    "ai_hub": {"group": "system", "cmd": ["obuntu-ai", "panel"], "desc": "open Obuntu AI Hub"},
+    "ai_hub": {"group": "system", "cmd": ["obuntu-ai", "panel"], "desc": "open OSmund AI Hub"},
     "wifi_settings": {"group": "system", "cmd": ["obuntu-setup", "network"], "desc": "open Wi-Fi & VPN settings"},
     "audio_settings": {"group": "system", "cmd": ["obuntu-setup", "audio"], "desc": "open audio settings"},
     "bluetooth_settings": {"group": "system", "cmd": ["obuntu-setup", "bluetooth"], "desc": "open Bluetooth settings"},
