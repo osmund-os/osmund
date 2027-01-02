@@ -156,11 +156,8 @@ for suite in qml-smoke-home-grid.sh test-desktop-lock-qml.sh test-responsive-con
   echo "--- $suite (quickshell) ---"
   OSMUND_QS_BIN=/usr/bin/quickshell bash "/src/os/linux/tests/$suite"
   echo "--- $suite (osmund-shell) ---"
-  if OSMUND_QS_BIN=/usr/bin/osmund-shell bash "/src/os/linux/tests/$suite"; then
-    echo "ok: $suite passed on both quickshell and osmund-shell"
-  else
-    echo "note: $suite on osmund-shell reported a gap (see output above)"
-  fi
+  OSMUND_QS_BIN=/usr/bin/osmund-shell bash "/src/os/linux/tests/$suite"
+  echo "ok: $suite passed on both quickshell and osmund-shell"
 done
 IN
 
