@@ -5,6 +5,8 @@ mod flea_dialog_watcher;
 #[cfg(windows)]
 mod greeter;
 #[cfg(windows)]
+mod qs_pipe_bridge;
+#[cfg(windows)]
 mod security_center;
 #[cfg(windows)]
 mod setup_app;
