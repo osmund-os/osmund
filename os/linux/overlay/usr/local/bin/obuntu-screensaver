@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # Obuntu idle screensaver (a Quickshell layer: Screensaver.qml).
 #   obuntu-screensaver on | off | toggle   allow / stop hypridle starting it when idle
+#   obuntu-screensaver list                list available screensaver styles
+#   obuntu-screensaver style [name]        show or pick style (admiralty|dover-chalk|clock|minimal|starfield)
 #   obuntu-screensaver start               start it now (does nothing while turned off)
 #   obuntu-screensaver preview             start it now even when turned off
 #   obuntu-screensaver stop                close it
-#   obuntu-screensaver status              "on" / "off" (+ "running" when visible)
+#   obuntu-screensaver status [--json]     "on" / "off" (+ "running" when visible) or JSON
 # hypridle runs `start` a little before the screen lock and `stop` on activity.
 set -euo pipefail
 source /usr/local/lib/osmund/sh/common.sh
 
 CONF="${OBUNTU_USER_CONFIG}/screensaver.json"
+DEFAULT_STYLE="admiralty"
+STYLES=(admiralty dover-chalk clock minimal starfield)
+
+is_valid_style() {
+  local s="${1:-}" cand
+  for cand in "${STYLES[@]}"; do
+    [[ "$s" == "$cand" ]] && return 0
+  done
+  return 1
+}
 
 enabled() {
   # Off unless the user turns it on.
@@ -17,9 +29,41 @@ enabled() {
   python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("enabled", False) else 1)' "$CONF" 2>/dev/null
 }
 
-set_enabled() {
+current_style() {
+  local s=""
+  if [[ -f "$CONF" ]]; then
+    s="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get("style","") if isinstance(d,dict) else ""; print(v if isinstance(v,str) else "")' "$CONF" 2>/dev/null || true)"
+  fi
+  if is_valid_style "$s"; then
+    printf '%s\n' "$s"
+  else
+    printf '%s\n' "$DEFAULT_STYLE"
+  fi
+}
+
+write_conf() {
+  local en="$1" st="$2"
   mkdir -p "$(dirname "$CONF")"
-  printf '{"enabled": %s}\n' "$1" > "${CONF}.tmp" && mv -f "${CONF}.tmp" "$CONF"
+  python3 - "$en" "$st" "${CONF}.tmp" <<'PY'
+import json, sys
+en = sys.argv[1] == "true"
+st = sys.argv[2]
+out = sys.argv[3]
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"enabled": en, "style": st}, f)
+    f.write("\n")
+PY
+  mv -f "${CONF}.tmp" "$CONF"
+}
+
+set_enabled() {
+  write_conf "$1" "$(current_style)"
+}
+
+set_style() {
+  local st="$1" en="false"
+  enabled && en="true"
+  write_conf "$en" "$st"
 }
 
 qs_cfg() {
@@ -43,6 +87,23 @@ case "${1:-status}" in
   toggle)
     if enabled; then exec "$0" off; else exec "$0" on; fi
     ;;
+  list)
+    printf '%s\n' "${STYLES[@]}"
+    ;;
+  style)
+    if [[ -z "${2:-}" ]]; then
+      current_style
+      exit 0
+    fi
+    if ! is_valid_style "$2"; then
+      echo "Unknown screensaver style: $2 (valid: ${STYLES[*]})" >&2
+      exit 2
+    fi
+    set_style "$2"
+    ipc setStyle "$2" >/dev/null || true
+    echo "$2"
+    obuntu_notify "Screensaver" "Style set to ${2}." low
+    ;;
   start|idle)
     enabled || exit 0
     # Not while the screen is locked, or when Keep-Awake says someone is watching
@@ -57,15 +118,38 @@ case "${1:-status}" in
     ipc stop >/dev/null || true
     ;;
   status)
-    state=off; enabled && state=on
-    [[ "$(ipc isActive || true)" == "true" ]] && state="$state running"
-    echo "$state"
+    en_bool="false"; state="off"
+    if enabled; then en_bool="true"; state="on"; fi
+    run_bool="false"
+    [[ "$(ipc isActive || true)" == "true" ]] && run_bool="true"
+    st="$(current_style)"
+    case "${2:-}" in
+      "")
+        out="$state"
+        [[ "$run_bool" == "true" ]] && out="$out running"
+        echo "$out (style: $st)"
+        ;;
+      --json)
+        python3 - "$en_bool" "$run_bool" "$st" <<'PY'
+import json, sys
+print(json.dumps({
+    "enabled": sys.argv[1] == "true",
+    "running": sys.argv[2] == "true",
+    "style": sys.argv[3],
+}))
+PY
+        ;;
+      *)
+        echo "Usage: obuntu-screensaver status [--json]" >&2
+        exit 2
+        ;;
+    esac
     ;;
   -h|--help|help)
-    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
     ;;
   *)
-    echo "Usage: obuntu-screensaver on|off|toggle|start|preview|stop|status" >&2
+    echo "Usage: obuntu-screensaver on|off|toggle|list|style [name]|start|preview|stop|status [--json]" >&2
     exit 2
     ;;
 esac

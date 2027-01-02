@@ -17,15 +17,21 @@ CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/obuntu"
 MODE_FILE="${CFG_DIR}/cursor-mode"
 SIZE_FILE="${CFG_DIR}/cursor-size"
 SHELL_JSON="${CFG_DIR}/current/shell.json"
-USER_ICONS="${HOME}/.local/share/icons"
+USER_ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
 
 get_mode() { cat "$MODE_FILE" 2>/dev/null || echo "auto"; }
 get_size() { cat "$SIZE_FILE" 2>/dev/null || echo "24"; }
 
 get_appearance() {
   if [[ -n "${1:-}" ]]; then echo "$1"; return; fi
-  if [[ -f "$SHELL_JSON" ]] && command -v jq >/dev/null 2>&1; then
-    jq -r '.appearance // "dark"' "$SHELL_JSON" 2>/dev/null || echo "dark"
+  local shell_json=""
+  if [[ -f "${OSMUND_USER_CONFIG}/current/shell.json" ]]; then
+    shell_json="${OSMUND_USER_CONFIG}/current/shell.json"
+  elif [[ -f "$SHELL_JSON" ]]; then
+    shell_json="$SHELL_JSON"
+  fi
+  if [[ -n "$shell_json" ]] && command -v jq >/dev/null 2>&1; then
+    jq -r '.appearance // "dark"' "$shell_json" 2>/dev/null || echo "dark"
   else
     echo "dark"
   fi
@@ -160,8 +166,9 @@ apply_cursor() {
     theme="Obuntu-Cursor-Drop"
   fi
 
-  mkdir -p "${HOME}/.icons/default" "${CFG_DIR}/current"
+  mkdir -p "${HOME}/.icons/default" "${USER_ICONS}/default" "${CFG_DIR}/current"
   printf '[Icon Theme]\nInherits=%s\n' "$theme" > "${HOME}/.icons/default/index.theme"
+  printf '[Icon Theme]\nInherits=%s\n' "$theme" > "${USER_ICONS}/default/index.theme"
   printf 'env = XCURSOR_THEME,%s\nenv = XCURSOR_SIZE,%s\nenv = HYPRCURSOR_THEME,%s\nenv = HYPRCURSOR_SIZE,%s\n' \
     "$theme" "$size" "$theme" "$size" > "${CFG_DIR}/current/cursor.conf"
 
@@ -169,7 +176,13 @@ apply_cursor() {
   update_gtk_ini "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini" "$theme" "$size"
 
   if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    command -v hyprctl >/dev/null 2>&1 && hyprctl setcursor "$theme" "$size" >/dev/null 2>&1 || true
+    if [[ "${HYPRLAND_INSTANCE_SIGNATURE:-}" == osmund_wm_* ]] && command -v osmund-wm >/dev/null 2>&1; then
+      osmund-wm ctl setcursor "$theme" "$size" >/dev/null 2>&1 || true
+    elif command -v hyprctl >/dev/null 2>&1; then
+      hyprctl setcursor "$theme" "$size" >/dev/null 2>&1 || true
+    elif command -v osmund-wm >/dev/null 2>&1; then
+      osmund-wm ctl setcursor "$theme" "$size" >/dev/null 2>&1 || true
+    fi
     if command -v gsettings >/dev/null 2>&1; then
       gsettings set org.gnome.desktop.interface cursor-theme "$theme" 2>/dev/null || true
       gsettings set org.gnome.desktop.interface cursor-size "$size" 2>/dev/null || true
@@ -299,7 +312,7 @@ case "${1:-status}" in
   status)
     echo "Cursor Mode:   $(get_mode)"
     echo "Active Theme:  $(resolve_theme) ($(get_size)px)"
-    echo "Installed now: $(ls -1d /usr/share/icons/Obuntu-Cursor* "${USER_ICONS}"/Obuntu-Cursor* 2>/dev/null | xargs -r -n1 basename | sort -u | paste -sd', ' -)"
+    echo "Installed now: $({ ls -1d /usr/share/icons/Obuntu-Cursor* "${USER_ICONS}"/Obuntu-Cursor* 2>/dev/null || true; } | xargs -r -n1 basename | sort -u | paste -sd', ' -)"
     echo "On-demand:     auto, drop, drop-light, bibata-auto, white, black, cobalt"
     ;;
   menu)
