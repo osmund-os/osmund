@@ -84,6 +84,17 @@ struct UIViewState {
     arranged_subviews: Vec<usize>,
     // UIGestureRecognizer attachments
     gesture_recognizers: Vec<usize>,
+    // UITableView & UITableViewCell
+    table_data_source: usize,
+    table_delegate: usize,
+    table_row_height: f64,
+    table_registered_classes: HashMap<String, usize>,
+    table_cells: Vec<(isize, isize, usize)>, // (section, row, cell_ptr)
+    cell_reuse_id: String,
+    cell_text_label: usize,
+    cell_detail_label: usize,
+    cell_image_view: usize,
+    cell_accessory_type: isize,
     // Backing NSWindow for UIWindow instances
     ns_window: usize,
     root_vc: usize,
@@ -129,10 +140,36 @@ impl Default for UIViewState {
             stack_distribution: 0,
             arranged_subviews: Vec::new(),
             gesture_recognizers: Vec::new(),
+            table_data_source: 0,
+            table_delegate: 0,
+            table_row_height: 44.0,
+            table_registered_classes: HashMap::new(),
+            table_cells: Vec::new(),
+            cell_reuse_id: String::new(),
+            cell_text_label: 0,
+            cell_detail_label: 0,
+            cell_image_view: 0,
+            cell_accessory_type: 0,
             ns_window: 0,
             root_vc: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+struct UIAlertState {
+    title: String,
+    message: String,
+    preferred_style: isize,
+    actions: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UIAlertActionState {
+    title: String,
+    style: isize,
+    handler: usize,
+    enabled: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -208,8 +245,14 @@ struct UIKitStore {
     touches: HashMap<usize, UITouchState>,
     events: HashMap<usize, UIEventState>,
     gestures: HashMap<usize, UIGestureState>,
-    graphics_stack: Vec<usize>,
-    image_ctx_stack: Vec<(usize, u32, u32, f64)>,
+    alerts: HashMap<usize, UIAlertState>,
+    alert_actions: HashMap<usize, UIAlertActionState>,
+}
+
+thread_local! {
+    static GRAPHICS_STACK: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static IMAGE_CTX_STACK: std::cell::RefCell<Vec<(usize, u32, u32, f64)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn store() -> &'static Mutex<UIKitStore> {
@@ -973,6 +1016,11 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             .map(|f| (f.family.clone(), f.point_size))
             .unwrap_or_else(|| ("Sans".to_string(), 17.0));
         let btn_title = v.button_titles.get(&0).cloned().unwrap_or_default();
+        let cg_image = st
+            .images
+            .get(&v.image)
+            .map(|img| img.cg_image)
+            .unwrap_or(0);
         (
             v.frame,
             v.alpha,
@@ -984,6 +1032,7 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             v.placeholder.clone(),
             v.border_style,
             btn_title,
+            cg_image,
             v.switch_on,
             v.slider_value,
             v.slider_min,
@@ -1003,6 +1052,7 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
         placeholder,
         border_style,
         btn_title,
+        cg_image,
         switch_on,
         slider_value,
         slider_min,
@@ -1021,6 +1071,13 @@ fn render_uiview_tree(view_ptr: usize, cg_ctx: Id, origin_x: f64, origin_y: f64)
             ctx.set_rgb_fill_color(c.r as f32, c.g as f32, c.b as f32, (c.a * alpha) as f32);
             ctx.fill_rect(rect);
         }
+    }
+
+    // Native CoreGraphics UIImageView blitting
+    if cg_image != 0 {
+        let ctx = unsafe { &mut *(cg_ctx as *mut CGContext) };
+        let img = unsafe { &*(cg_image as *const CGImage) };
+        ctx.draw_image(rect, img);
     }
 
     // Native CoreGraphics rendering for UISwitch, UISlider, and UITextField
@@ -1932,9 +1989,428 @@ pub fn dispatch_touch_point(window: Id, x: f64, y: f64, phase: isize) -> Id {
                 objc_msgSend(target as Id, sel_ptr as Sel, gr, 0, 0, 0);
             }
         }
+
+        // If the tapped view is a UITableViewCell (or subview of one), notify UITableView.delegate
+        let table_selection = {
+            let st = store().lock().unwrap();
+            let mut cur_ptr = hit_ptr;
+            let mut cell_ptr = 0usize;
+            let mut table_ptr = 0usize;
+            let mut depth = 0;
+            while cur_ptr != 0 && depth < 32 {
+                if cell_ptr == 0 && is_kind_of(cur_ptr as Id, "UITableViewCell") {
+                    cell_ptr = cur_ptr;
+                }
+                if is_kind_of(cur_ptr as Id, "UITableView") {
+                    table_ptr = cur_ptr;
+                    break;
+                }
+                cur_ptr = st.views.get(&cur_ptr).map(|v| v.superview).unwrap_or(0);
+                depth += 1;
+            }
+            if table_ptr != 0 && cell_ptr != 0 {
+                st.views.get(&table_ptr).and_then(|tv| {
+                    if tv.table_delegate == 0 {
+                        return None;
+                    }
+                    tv.table_cells
+                        .iter()
+                        .find(|&&(_, _, c)| c == cell_ptr)
+                        .map(|&(sec, row, _)| (table_ptr, tv.table_delegate, sec, row))
+                })
+            } else {
+                None
+            }
+        };
+        if let Some((table_ptr, delegate_ptr, sec, row)) = table_selection {
+            let ip = create_index_path(row, sec);
+            send(
+                delegate_ptr as Id,
+                "tableView:didSelectRowAtIndexPath:",
+                table_ptr,
+                ip as usize,
+                0,
+                0,
+            );
+        }
     }
 
     hit_view
+}
+
+// ---------------------------------------------------------------------------
+// NSIndexPath (UIKit category), UITableView, UITableViewCell, UIAlertController
+// ---------------------------------------------------------------------------
+
+fn create_index_path(row: isize, section: isize) -> Id {
+    let cls = cls_by_name("NSIndexPath") as Id;
+    if cls.is_null() {
+        return std::ptr::null_mut();
+    }
+    send(cls, "indexPathForRow:inSection:", row as usize, section as usize, 0, 0)
+}
+
+extern "C-unwind" fn ui_cell_init_with_style(obj: Id, _sel: Sel, _style: isize, reuse_id: Id) -> Id {
+    let id_str = nsstring_to_string(reuse_id).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).cell_reuse_id = id_str;
+    obj
+}
+
+extern "C-unwind" fn ui_cell_reuse_id(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.cell_reuse_id.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_cell_content_view(obj: Id, _sel: Sel) -> Id {
+    obj
+}
+
+extern "C-unwind" fn ui_cell_text_label(obj: Id, _sel: Sel) -> Id {
+    let existing = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.cell_text_label)
+        .unwrap_or(0);
+    if existing != 0 {
+        return existing as Id;
+    }
+    let lbl = new_instance("UILabel");
+    let w = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.frame.size.width)
+        .unwrap_or(320.0);
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).cell_text_label = lbl as usize;
+        let ls = ensure_view_state(&mut st, lbl as usize);
+        ls.frame = CGRect::new(16.0, 4.0, (w - 32.0).max(40.0), 24.0);
+        ls.bounds = CGRect::new(0.0, 0.0, (w - 32.0).max(40.0), 24.0);
+    }
+    send(obj, "addSubview:", lbl as usize, 0, 0, 0);
+    lbl
+}
+
+extern "C-unwind" fn ui_cell_detail_label(obj: Id, _sel: Sel) -> Id {
+    let existing = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.cell_detail_label)
+        .unwrap_or(0);
+    if existing != 0 {
+        return existing as Id;
+    }
+    let lbl = new_instance("UILabel");
+    let w = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.frame.size.width)
+        .unwrap_or(320.0);
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).cell_detail_label = lbl as usize;
+        let ls = ensure_view_state(&mut st, lbl as usize);
+        ls.frame = CGRect::new(16.0, 24.0, (w - 32.0).max(40.0), 18.0);
+        ls.bounds = CGRect::new(0.0, 0.0, (w - 32.0).max(40.0), 18.0);
+    }
+    send(obj, "addSubview:", lbl as usize, 0, 0, 0);
+    lbl
+}
+
+extern "C-unwind" fn ui_cell_image_view(obj: Id, _sel: Sel) -> Id {
+    let existing = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.cell_image_view)
+        .unwrap_or(0);
+    if existing != 0 {
+        return existing as Id;
+    }
+    let iv = new_instance("UIImageView");
+    {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, obj as usize).cell_image_view = iv as usize;
+        let ivs = ensure_view_state(&mut st, iv as usize);
+        ivs.frame = CGRect::new(8.0, 6.0, 32.0, 32.0);
+        ivs.bounds = CGRect::new(0.0, 0.0, 32.0, 32.0);
+    }
+    send(obj, "addSubview:", iv as usize, 0, 0, 0);
+    iv
+}
+
+extern "C-unwind" fn ui_cell_accessory_type(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.cell_accessory_type).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_cell_set_accessory_type(obj: Id, _sel: Sel, acc: isize) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).cell_accessory_type = acc;
+}
+
+extern "C-unwind" fn ui_table_data_source(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.table_data_source as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_table_set_data_source(obj: Id, _sel: Sel, ds: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).table_data_source = ds as usize;
+}
+
+extern "C-unwind" fn ui_table_delegate(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .map(|v| v.table_delegate as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_table_set_delegate(obj: Id, _sel: Sel, del: Id) {
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).table_delegate = del as usize;
+}
+
+extern "C-unwind" fn ui_table_row_height(obj: Id, _sel: Sel) -> f64 {
+    store().lock().unwrap().views.get(&(obj as usize)).map(|v| v.table_row_height).unwrap_or(44.0)
+}
+
+extern "C-unwind" fn ui_table_set_row_height(obj: Id, _sel: Sel) {
+    let (fp, _) = take_app_msg_fp_and_rect();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize).table_row_height = fp[0].max(1.0);
+}
+
+extern "C-unwind" fn ui_table_register_class(obj: Id, _sel: Sel, cell_cls: Id, reuse_id: Id) {
+    let id_str = nsstring_to_string(reuse_id).unwrap_or_default();
+    let mut st = store().lock().unwrap();
+    ensure_view_state(&mut st, obj as usize)
+        .table_registered_classes
+        .insert(id_str, cell_cls as usize);
+}
+
+extern "C-unwind" fn ui_table_dequeue_cell(obj: Id, _sel: Sel, reuse_id: Id) -> Id {
+    let id_str = nsstring_to_string(reuse_id).unwrap_or_default();
+    let registered_cls = store()
+        .lock()
+        .unwrap()
+        .views
+        .get(&(obj as usize))
+        .and_then(|v| v.table_registered_classes.get(&id_str).copied())
+        .unwrap_or(0);
+    let cell = if registered_cls != 0 {
+        class_createInstance(registered_cls as *mut ObjcClass, 0)
+    } else {
+        new_instance("UITableViewCell")
+    };
+    if !cell.is_null() {
+        let mut st = store().lock().unwrap();
+        ensure_view_state(&mut st, cell as usize).cell_reuse_id = id_str;
+    }
+    cell
+}
+
+extern "C-unwind" fn ui_table_dequeue_cell_for_ip(obj: Id, sel: Sel, reuse_id: Id, _ip: Id) -> Id {
+    ui_table_dequeue_cell(obj, sel, reuse_id)
+}
+
+extern "C-unwind" fn ui_table_reload_data(obj: Id, _sel: Sel) {
+    let (ds, width, row_h, old_cells) = {
+        let mut st = store().lock().unwrap();
+        let tv = ensure_view_state(&mut st, obj as usize);
+        let old = std::mem::take(&mut tv.table_cells);
+        (tv.table_data_source, tv.frame.size.width, tv.table_row_height.max(1.0), old)
+    };
+    for (_, _, old_cell) in old_cells {
+        send(old_cell as Id, "removeFromSuperview", 0, 0, 0, 0);
+    }
+    if ds == 0 {
+        return;
+    }
+    let sections = {
+        let r = send(ds as Id, "numberOfSectionsInTableView:", obj as usize, 0, 0, 0) as isize;
+        if r > 0 { r } else { 1 }
+    };
+    let mut cur_y = 0.0;
+    let mut new_cells: Vec<(isize, isize, usize)> = Vec::new();
+    for sec in 0..sections {
+        let rows = send(
+            ds as Id,
+            "tableView:numberOfRowsInSection:",
+            obj as usize,
+            sec as usize,
+            0,
+            0,
+        ) as isize;
+        for row in 0..rows.max(0) {
+            let ip = create_index_path(row, sec);
+            let cell = send(
+                ds as Id,
+                "tableView:cellForRowAtIndexPath:",
+                obj as usize,
+                ip as usize,
+                0,
+                0,
+            );
+            if !cell.is_null() {
+                {
+                    let mut st = store().lock().unwrap();
+                    let cs = ensure_view_state(&mut st, cell as usize);
+                    cs.frame = CGRect::new(0.0, cur_y, width, row_h);
+                    cs.bounds = CGRect::new(0.0, 0.0, width, row_h);
+                }
+                send(obj, "addSubview:", cell as usize, 0, 0, 0);
+                new_cells.push((sec, row, cell as usize));
+            }
+            cur_y += row_h;
+        }
+    }
+    let mut st = store().lock().unwrap();
+    let tv = ensure_view_state(&mut st, obj as usize);
+    tv.table_cells = new_cells;
+    tv.content_size = CGSize { width, height: cur_y };
+}
+
+extern "C-unwind" fn ui_alert_action_create(_cls: Id, _sel: Sel, title: Id, style: isize, handler: Id) -> Id {
+    let act = new_instance("UIAlertAction");
+    if !act.is_null() {
+        let title_str = nsstring_to_string(title).unwrap_or_default();
+        store().lock().unwrap().alert_actions.insert(
+            act as usize,
+            UIAlertActionState {
+                title: title_str,
+                style,
+                handler: handler as usize,
+                enabled: true,
+            },
+        );
+    }
+    act
+}
+
+extern "C-unwind" fn ui_alert_action_title(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .alert_actions
+        .get(&(obj as usize))
+        .map(|a| a.title.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_alert_action_style(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().alert_actions.get(&(obj as usize)).map(|a| a.style).unwrap_or(0)
+}
+
+extern "C-unwind" fn ui_alert_action_handler(obj: Id, _sel: Sel) -> Id {
+    store()
+        .lock()
+        .unwrap()
+        .alert_actions
+        .get(&(obj as usize))
+        .map(|a| a.handler as Id)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C-unwind" fn ui_alert_action_is_enabled(obj: Id, _sel: Sel) -> usize {
+    usize::from(store().lock().unwrap().alert_actions.get(&(obj as usize)).map(|a| a.enabled).unwrap_or(true))
+}
+
+extern "C-unwind" fn ui_alert_action_set_enabled(obj: Id, _sel: Sel, enabled: usize) {
+    let mut st = store().lock().unwrap();
+    st.alert_actions.entry(obj as usize).or_default().enabled = enabled != 0;
+}
+
+extern "C-unwind" fn ui_alert_create(_cls: Id, _sel: Sel, title: Id, message: Id, style: isize) -> Id {
+    let ctrl = new_instance("UIAlertController");
+    if !ctrl.is_null() {
+        let title_str = nsstring_to_string(title).unwrap_or_default();
+        let msg_str = nsstring_to_string(message).unwrap_or_default();
+        store().lock().unwrap().alerts.insert(
+            ctrl as usize,
+            UIAlertState {
+                title: title_str,
+                message: msg_str,
+                preferred_style: style,
+                actions: Vec::new(),
+            },
+        );
+    }
+    ctrl
+}
+
+extern "C-unwind" fn ui_alert_title(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .alerts
+        .get(&(obj as usize))
+        .map(|a| a.title.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_alert_message(obj: Id, _sel: Sel) -> Id {
+    let s = store()
+        .lock()
+        .unwrap()
+        .alerts
+        .get(&(obj as usize))
+        .map(|a| a.message.clone())
+        .unwrap_or_default();
+    nsstring_from_str(&s)
+}
+
+extern "C-unwind" fn ui_alert_style(obj: Id, _sel: Sel) -> isize {
+    store().lock().unwrap().alerts.get(&(obj as usize)).map(|a| a.preferred_style).unwrap_or(1)
+}
+
+extern "C-unwind" fn ui_alert_add_action(obj: Id, _sel: Sel, action: Id) {
+    if obj.is_null() || action.is_null() {
+        return;
+    }
+    let mut st = store().lock().unwrap();
+    st.alerts.entry(obj as usize).or_default().actions.push(action as usize);
+}
+
+extern "C-unwind" fn ui_alert_actions(obj: Id, _sel: Sel) -> Id {
+    let acts = store()
+        .lock()
+        .unwrap()
+        .alerts
+        .get(&(obj as usize))
+        .map(|a| a.actions.clone())
+        .unwrap_or_default();
+    let arr_cls = cls_by_name("NSMutableArray") as Id;
+    let arr = send(arr_cls, "array", 0, 0, 0, 0);
+    for a in acts {
+        send(arr, "addObject:", a, 0, 0, 0);
+    }
+    arr
 }
 
 // ---------------------------------------------------------------------------
@@ -2118,23 +2594,19 @@ pub extern "C-unwind" fn ui_application_main(
 }
 
 pub extern "C" fn ui_graphics_get_current_context() -> Id {
-    store()
-        .lock()
-        .unwrap()
-        .graphics_stack
-        .last()
-        .copied()
-        .unwrap_or(0) as Id
+    GRAPHICS_STACK.with(|s| s.borrow().last().copied().unwrap_or(0)) as Id
 }
 
 pub extern "C" fn ui_graphics_push_context(ctx: Id) {
     if !ctx.is_null() {
-        store().lock().unwrap().graphics_stack.push(ctx as usize);
+        GRAPHICS_STACK.with(|s| s.borrow_mut().push(ctx as usize));
     }
 }
 
 pub extern "C" fn ui_graphics_pop_context() {
-    store().lock().unwrap().graphics_stack.pop();
+    GRAPHICS_STACK.with(|s| {
+        s.borrow_mut().pop();
+    });
 }
 
 pub extern "C" fn ui_graphics_begin_image_context_with_options(size: CGSize, _opaque: bool, scale: f64) {
@@ -2143,9 +2615,8 @@ pub extern "C" fn ui_graphics_begin_image_context_with_options(size: CGSize, _op
     let h = ((size.height * eff_scale).round() as u32).max(1);
     let ctx = Box::new(CGContext::new(w, h));
     let ptr = Box::into_raw(ctx) as usize;
-    let mut st = store().lock().unwrap();
-    st.graphics_stack.push(ptr);
-    st.image_ctx_stack.push((ptr, w, h, eff_scale));
+    GRAPHICS_STACK.with(|s| s.borrow_mut().push(ptr));
+    IMAGE_CTX_STACK.with(|s| s.borrow_mut().push((ptr, w, h, eff_scale)));
 }
 
 pub extern "C" fn ui_graphics_begin_image_context(size: CGSize) {
@@ -2153,7 +2624,7 @@ pub extern "C" fn ui_graphics_begin_image_context(size: CGSize) {
 }
 
 pub extern "C" fn ui_graphics_get_image_from_current_image_context() -> Id {
-    let info = store().lock().unwrap().image_ctx_stack.last().copied();
+    let info = IMAGE_CTX_STACK.with(|s| s.borrow().last().copied());
     let Some((ptr, w, h, scale)) = info else {
         return std::ptr::null_mut();
     };
@@ -2163,17 +2634,14 @@ pub extern "C" fn ui_graphics_get_image_from_current_image_context() -> Id {
 }
 
 pub extern "C" fn ui_graphics_end_image_context() {
-    let popped = {
-        let mut st = store().lock().unwrap();
-        let entry = st.image_ctx_stack.pop();
-        if let Some((ptr, _, _, _)) = entry {
-            if st.graphics_stack.last().copied() == Some(ptr) {
-                st.graphics_stack.pop();
-            }
-        }
-        entry
-    };
+    let popped = IMAGE_CTX_STACK.with(|s| s.borrow_mut().pop());
     if let Some((ptr, _, _, _)) = popped {
+        GRAPHICS_STACK.with(|s| {
+            let mut st = s.borrow_mut();
+            if st.last().copied() == Some(ptr) {
+                st.pop();
+            }
+        });
         unsafe { drop(Box::from_raw(ptr as *mut CGContext)) };
     }
 }
@@ -2238,10 +2706,13 @@ pub const UIKIT_CLASS_NAMES: &[&str] = &[
     "UIImageView",
     "UIScrollView",
     "UITableView",
+    "UITableViewCell",
     "UITextField",
     "UISwitch",
     "UISlider",
     "UIStackView",
+    "UIAlertController",
+    "UIAlertAction",
     "UIColor",
     "UIFont",
     "UIBezierPath",
@@ -2412,7 +2883,43 @@ pub fn init_uikit_classes() {
         add_m(scroll, "isScrollEnabled", ui_scroll_is_enabled as Imp);
         add_m(scroll, "setScrollEnabled:", ui_scroll_set_enabled as Imp);
 
-        let _table = register_class("UITableView", "UIScrollView");
+        let table = register_class("UITableView", "UIScrollView");
+        add_m(table, "dataSource", ui_table_data_source as Imp);
+        add_m(table, "setDataSource:", ui_table_set_data_source as Imp);
+        add_m(table, "delegate", ui_table_delegate as Imp);
+        add_m(table, "setDelegate:", ui_table_set_delegate as Imp);
+        add_m(table, "rowHeight", ui_table_row_height as Imp);
+        add_m(table, "setRowHeight:", ui_table_set_row_height as Imp);
+        add_m(table, "registerClass:forCellReuseIdentifier:", ui_table_register_class as Imp);
+        add_m(table, "dequeueReusableCellWithIdentifier:", ui_table_dequeue_cell as Imp);
+        add_m(table, "dequeueReusableCellWithIdentifier:forIndexPath:", ui_table_dequeue_cell_for_ip as Imp);
+        add_m(table, "reloadData", ui_table_reload_data as Imp);
+
+        let cell = register_class("UITableViewCell", "UIView");
+        add_m(cell, "initWithStyle:reuseIdentifier:", ui_cell_init_with_style as Imp);
+        add_m(cell, "reuseIdentifier", ui_cell_reuse_id as Imp);
+        add_m(cell, "contentView", ui_cell_content_view as Imp);
+        add_m(cell, "textLabel", ui_cell_text_label as Imp);
+        add_m(cell, "detailTextLabel", ui_cell_detail_label as Imp);
+        add_m(cell, "imageView", ui_cell_image_view as Imp);
+        add_m(cell, "accessoryType", ui_cell_accessory_type as Imp);
+        add_m(cell, "setAccessoryType:", ui_cell_set_accessory_type as Imp);
+
+        let alert_act = register_class("UIAlertAction", "NSObject");
+        add_cm(alert_act, "actionWithTitle:style:handler:", ui_alert_action_create as Imp);
+        add_m(alert_act, "title", ui_alert_action_title as Imp);
+        add_m(alert_act, "style", ui_alert_action_style as Imp);
+        add_m(alert_act, "handler", ui_alert_action_handler as Imp);
+        add_m(alert_act, "isEnabled", ui_alert_action_is_enabled as Imp);
+        add_m(alert_act, "setEnabled:", ui_alert_action_set_enabled as Imp);
+
+        let alert = register_class("UIAlertController", "UIViewController");
+        add_cm(alert, "alertControllerWithTitle:message:preferredStyle:", ui_alert_create as Imp);
+        add_m(alert, "title", ui_alert_title as Imp);
+        add_m(alert, "message", ui_alert_message as Imp);
+        add_m(alert, "preferredStyle", ui_alert_style as Imp);
+        add_m(alert, "addAction:", ui_alert_add_action as Imp);
+        add_m(alert, "actions", ui_alert_actions as Imp);
 
         let tf = register_class("UITextField", "UIControl");
         add_m(tf, "text", ui_label_text as Imp);
@@ -2881,5 +3388,100 @@ mod tests {
         assert!(px[sw_idx + 3] > 200, "expected UISwitch to render visible pixels");
         let tf_idx = (225 * 390 + 30) * 4; // inside UITextField (20..320, 210..250)
         assert!(px[tf_idx + 3] > 200, "expected UITextField to render visible pixels");
+    }
+
+    #[test]
+    fn uikit_imageview_blits_cgimage_pixels() {
+        init_uikit_classes();
+        ui_graphics_begin_image_context_with_options(CGSize { width: 24.0, height: 24.0 }, true, 1.0);
+        let img_ctx = ui_graphics_get_current_context();
+        {
+            let c = unsafe { &mut *(img_ctx as *mut CGContext) };
+            c.set_rgb_fill_color(0.1, 0.9, 0.3, 1.0);
+            c.fill_rect(CGRect::new(0.0, 0.0, 24.0, 24.0));
+        }
+        let ui_img = ui_graphics_get_image_from_current_image_context();
+        ui_graphics_end_image_context();
+
+        let iv = new_instance("UIImageView");
+        set_app_msg_fp_and_rect([10.0, 12.0, 24.0, 24.0], [10.0, 12.0, 24.0, 24.0]);
+        send(iv, "initWithFrame:", 0, 0, 0, 0);
+        send(iv, "setImage:", ui_img as usize, 0, 0, 0);
+
+        let mut out_ctx = CGContext::new(64, 64);
+        render_uiview_tree(iv as usize, &mut out_ctx as *mut CGContext as Id, 0.0, 0.0);
+        let px = out_ctx.pixels();
+        let inside = (20 * 64 + 20) * 4;
+        let outside = (2 * 64 + 2) * 4;
+        assert!(px[inside + 3] > 200, "expected UIImageView to blit CGImage pixels");
+        assert!(px[inside + 1] > 180, "expected green channel from blitted CGImage");
+        assert_eq!(px[outside + 3], 0, "expected area outside UIImageView to remain empty");
+    }
+
+    #[test]
+    fn uikit_tableview_datasource_reload_select_and_alert_controller() {
+        static SELECTED_ROW: AtomicUsize = AtomicUsize::new(999);
+
+        extern "C-unwind" fn ds_rows(_self: Id, _sel: Sel, _tv: Id, _sec: isize) -> isize {
+            3
+        }
+        extern "C-unwind" fn ds_cell(_self: Id, _sel: Sel, tv: Id, ip: Id) -> Id {
+            let cell = send(tv, "dequeueReusableCellWithIdentifier:", nsstring_from_str("row") as usize, 0, 0, 0);
+            let row = send(ip, "row", 0, 0, 0, 0) as isize;
+            let lbl = send(cell, "textLabel", 0, 0, 0, 0);
+            send(lbl, "setText:", nsstring_from_str(&format!("Row {row}")) as usize, 0, 0, 0);
+            cell
+        }
+        extern "C-unwind" fn del_select(_self: Id, _sel: Sel, _tv: Id, ip: Id) {
+            let row = send(ip, "row", 0, 0, 0, 0) as usize;
+            SELECTED_ROW.store(row, Ordering::SeqCst);
+        }
+
+        init_uikit_classes();
+        let ds_cls = register_class("OsmundTestTableDS", "NSObject");
+        add_m(ds_cls, "tableView:numberOfRowsInSection:", ds_rows as Imp);
+        add_m(ds_cls, "tableView:cellForRowAtIndexPath:", ds_cell as Imp);
+        add_m(ds_cls, "tableView:didSelectRowAtIndexPath:", del_select as Imp);
+        let ds = new_instance("OsmundTestTableDS");
+
+        let win = new_instance("UIWindow");
+        set_app_msg_fp_and_rect([0.0, 0.0, 320.0, 300.0], [0.0, 0.0, 320.0, 300.0]);
+        send(win, "initWithFrame:", 0, 0, 0, 0);
+
+        let tv = new_instance("UITableView");
+        set_app_msg_fp_and_rect([0.0, 0.0, 320.0, 300.0], [0.0, 0.0, 320.0, 300.0]);
+        send(tv, "initWithFrame:", 0, 0, 0, 0);
+        send(tv, "setDataSource:", ds as usize, 0, 0, 0);
+        send(tv, "setDelegate:", ds as usize, 0, 0, 0);
+        send(win, "addSubview:", tv as usize, 0, 0, 0);
+        send(tv, "reloadData", 0, 0, 0, 0);
+
+        // 3 rows * 44px = 132px contentSize; row 1 sits at y=44..88
+        let content_h = store().lock().unwrap().views.get(&(tv as usize)).unwrap().content_size.height;
+        assert!((content_h - 132.0).abs() < 0.01);
+        let _ = dispatch_touch_point(win, 80.0, 60.0, 3);
+        assert_eq!(SELECTED_ROW.load(Ordering::SeqCst), 1);
+
+        // UIAlertController + UIAlertAction
+        let alert = send(
+            cls_by_name("UIAlertController") as Id,
+            "alertControllerWithTitle:message:preferredStyle:",
+            nsstring_from_str("Confirm") as usize,
+            nsstring_from_str("Proceed?") as usize,
+            1,
+            0,
+        );
+        let ok_act = send(
+            cls_by_name("UIAlertAction") as Id,
+            "actionWithTitle:style:handler:",
+            nsstring_from_str("OK") as usize,
+            0,
+            0,
+            0,
+        );
+        send(alert, "addAction:", ok_act as usize, 0, 0, 0);
+        assert_eq!(nsstring_to_string(send(alert, "title", 0, 0, 0, 0)).as_deref(), Some("Confirm"));
+        assert_eq!(nsstring_to_string(send(alert, "message", 0, 0, 0, 0)).as_deref(), Some("Proceed?"));
+        assert_eq!(nsstring_to_string(send(ok_act, "title", 0, 0, 0, 0)).as_deref(), Some("OK"));
     }
 }
