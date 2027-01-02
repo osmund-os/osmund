@@ -488,7 +488,7 @@ fn main() {
             use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
             use osmund_core::audit_pqc_posture;
             let adapter = WindowsOsAdapter::for_live_system();
-            let sub = args.get(2).map(|s| s.as_str()).unwrap_or("status");
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
             let posture = match sub {
                 "apply" | "enable" | "enforce" => adapter.apply_pqc_policy().unwrap_or_else(|e| {
                     eprintln!("pqc apply error: {e}");
