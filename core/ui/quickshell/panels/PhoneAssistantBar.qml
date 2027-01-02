@@ -36,12 +36,14 @@ Rectangle {
         font.pixelSize: Theme.textSm
         font.weight: Font.DemiBold
     }
-    // As tall as the bar, so a hurried thumb hits them
+    // As tall as the bar, so a hurried thumb hits them. "Take over" and "Stop" act on press; "Carry on" acts on
+    // release, or lifting the finger off it is seen as a touch and hands the phone straight back
     component Press: Item {
         id: press
         property string key: ""
         property string text: ""
         property color fill: Theme.c.border
+        property bool release: false
         signal pressed()
         height: bar.height
         objectName: press.key
@@ -50,8 +52,13 @@ Rectangle {
         Accessible.onPressAction: press.pressed()
         Rectangle { anchors.fill: parent; anchors.margins: 4; radius: height / 2; color: ma.pressed ? Qt.darker(press.fill, 1.2) : press.fill }
         Text { anchors.centerIn: parent; text: press.text; color: Theme.onColor(press.fill); font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Bold }
-        MouseArea { id: ma; anchors.fill: parent; onPressed: press.pressed() }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            onPressed: if (!press.release) press.pressed()
+            onClicked: if (press.release) press.pressed()
+        }
     }
-    Press { id: take; key: "assistant-take"; x: stop.x - width - 4; width: bar.takeW; text: bar.yours ? "Carry on" : "Take over"; fill: bar.yours ? Theme.c.green : Theme.c.cyan; onPressed: if (bar.yours && bar.settled) bar.assist.carryOn(); else bar.assist.takeOver() }
+    Press { id: take; key: "assistant-take"; x: stop.x - width - 4; width: bar.takeW; text: bar.yours ? "Carry on" : "Take over"; fill: bar.yours ? Theme.c.green : Theme.c.cyan; release: bar.yours; onPressed: if (bar.yours && bar.settled) bar.assist.carryOn(); else bar.assist.takeOver() }
     Press { id: stop; key: "assistant-bar-stop"; x: bar.width - width - 6; width: bar.stopW; text: "Stop"; fill: Theme.c.red; onPressed: bar.assist.stop() }
 }
