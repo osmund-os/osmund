@@ -18,7 +18,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | The keyboard is on the phone, swipe typing off by default. Colour emoji needs the shell to read CBDT fonts |
 | Notifications: cards, pull-down and lock screen | Built and tested in a nested session: `feat/mobile-notifications`. Still to be tried on the phone. A chat app out of sight is frozen and can't notify yet. How it works: NOTIFICATIONS.md |
-| Bluetooth page: pair, connect, call sound | Being built: `feat/mobile-bluetooth` |
+| Bluetooth page: pair, connect, call sound | Built, not yet on the phone: `feat/mobile-bluetooth`. The kernel needs low-energy and RFCOMM switched on for newer keyboards and watches, and for calls. Calls could go to a headset by wire; that is off, with steps to try it in BLUETOOTH.md |
 | Battery life: real sleep, freezing, fewer wake-ups | Being built: `feat/mobile-battery-life`. Real sleep is worked out on paper first |
 | Graphics chip | Passed every step on the phone on 1 January 2027: no wrong pixel, 92 pictures a second at 572 MHz ([GPU.md](GPU.md)). Sway, Firefox and web apps draw with it (`/etc/osmund/mobile/use-gpu`); other apps stay on the processor: `feat/mobile-gpu` |
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |

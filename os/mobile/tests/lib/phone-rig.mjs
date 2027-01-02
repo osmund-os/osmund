@@ -115,7 +115,7 @@ class Finger {
 
 export class Phone {
   /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text), probe (more to ask the
-   *  session), files (by name in its folder; @DIR@ is that folder), env, high (of the screen, when it is not a whole phone), entry (another page than the session) */
+   *  session), files (by name in its folder; @DIR@ is that folder), change (is given the folder, to add to its pages), env, high (of the screen, when it is not a whole phone), entry (another page than the session) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
     // Everything below gets this folder as its home and runtime folder, and nothing of the desktop's environment
@@ -134,10 +134,12 @@ export class Phone {
     }
     p.main = path.join(qs, opts.entry || "phone-session.qml");
     fs.writeFileSync(p.main, fs.readFileSync(p.main, "utf8").replace("    id: root\n", "    id: root\n" + (opts.entry ? "" : PROBE) + (opts.probe || "")));
+    if (opts.change) opts.change(dir);
     const stub = (d, name, text) => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, name), text, { mode: 0o755 }); };
     for (const name of ["swaymsg", "systemctl", "sudo", "pkill", "fprintd-list", "fprintd-verify", "nmcli", "tailscale", "pactl", "wpctl", "firefox", "notify-send"]) stub(dir + "/bin", name, "#!/bin/sh\nexit 1\n");
     // The telephone writes down what it was asked, and does nothing
     stub(p.lib, "telephony", `#!/bin/sh\n[ "$1" = watch ] && exec sleep 600\nread -r q; echo "$q" >> ${dir}/asked; echo '{"ok":true,"contacts":[],"threads":[],"groups":[],"country":"GB"}'\n`);
+    stub(p.lib, "bluetooth", "#!/bin/sh\nexec sleep 600\n");
     stub(p.lib, "clock", "#!/bin/sh\nexec sleep 600\n");
     stub(p.lib, "notify", "#!/bin/sh\n[ \"$1\" = watch ] && exec sleep 600\necho '{\"ok\":false,\"error\":\"\"}'\n");
     fs.mkdirSync(dir + "/.config/osmund", { recursive: true });
@@ -245,6 +247,6 @@ export class Phone {
     for (const c of this.up.reverse()) c.kill("SIGKILL");
     // What the shell had started goes too: it is known by its folder
     for (const q of fs.readdirSync("/proc").filter(q => /^\d+$/.test(q) && Number(q) !== process.pid)) try { if (fs.readFileSync(`/proc/${q}/environ`, "utf8").split("\0").includes("XDG_RUNTIME_DIR=" + this.dir)) process.kill(Number(q), "SIGKILL"); } catch {}
-    if (!process.env.KEEP) fs.rmSync(this.dir, { recursive: true, force: true });
+    if (!process.env.KEEP) fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

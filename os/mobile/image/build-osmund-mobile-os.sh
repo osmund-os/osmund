@@ -28,6 +28,7 @@ CLOCK_BIN=""
 NOTIFY_BIN=""
 BATTERY_BIN=""
 TEXT_BIN=""
+BLUETOOTH_BIN=""
 KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
@@ -56,6 +57,7 @@ Options:
   --notify-bin <path>       Path to pre-built target-arch osmund-notify binary (notifications)
   --battery-bin <path>      Path to pre-built target-arch osmund-battery binary (what used the battery, a slower processor in the dark)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
+  --bluetooth-bin <path>    Path to pre-built target-arch osmund-bluetooth binary (pairing, headphones)
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
@@ -82,6 +84,7 @@ while [[ $# -gt 0 ]]; do
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
     --notify-bin) NOTIFY_BIN="${2:?}"; shift 2 ;;
+    --bluetooth-bin) BLUETOOTH_BIN="${2:?}"; shift 2 ;;
     --battery-bin) BATTERY_BIN="${2:?}"; shift 2 ;;
     --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
@@ -261,6 +264,9 @@ fi
 # Notifications. /usr/lib/osmund/notify starts it.
 if [[ -n "${NOTIFY_BIN}" ]]; then
   install -m 0755 "${NOTIFY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-notify"
+fi
+if [[ -n "${BLUETOOTH_BIN}" ]]; then
+  install -m 0755 "${BLUETOOTH_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-bluetooth"
 fi
 if [[ -n "${TEXT_BIN}" ]]; then
   install -m 0755 "${TEXT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-text"

@@ -16,7 +16,7 @@ ShellRoot {
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
     property bool proxNear: false
-    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator | notes | calendar | photos | weather
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | bluetooth | about | calculator | notes | calendar | photos | weather
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -256,7 +256,15 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.notes = noter; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); Everyday.awake = root.lookedAt; }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.notes = noter; root.alarms = bells; root.assist = helper; root.getter = getting; root.blueRadio = bluez; root.blue = bluez.now; root.hearBells(); Everyday.awake = root.lookedAt; }
+
+    // Bluetooth. Only while its page is open and looked at can the phone be found, and pair
+    PhoneBluez { id: bluez; open: root.bluePage; onNowChanged: root.blue = bluez.now }
+    property var blue: ({ present: false, on: false, name: "", searching: false, devices: [], near: [], ask: null, note: { id: 0, text: "" }, playing: false, keyboard: false, outputs: [], set: { answers: true, keys_too: false } })
+    property var blueRadio: null
+    property bool blueFromSettings: false
+    readonly property bool bluePage: root.panel === "bluetooth" && !root.locked && !root.dark && !root.callShown && !root.ringShown
+    readonly property string blueLine: !root.blue.present ? "Not found" : !root.blue.on ? "Off" : root.blue.devices.filter(d => d.connected).map(d => d.name).join(", ") || "On, nothing connected"
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -406,7 +414,7 @@ ShellRoot {
         }
         function page(name: string): string {
             if (root.locked) return "Unlock the phone first";
-            if (["about", "clock", "tailscale", "assistant"].indexOf(name) >= 0) { root.panel = name; return "ok"; }
+            if (["about", "clock", "tailscale", "assistant", "bluetooth"].indexOf(name) >= 0) { root.panel = name; return "ok"; }
             root.panel = "settings";
             settingsPanel.page = name;
             if (name === "wifi") { settingsPanel.refreshWifi(); settingsPanel.scanNetworks(true); }
@@ -504,7 +512,7 @@ ShellRoot {
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
     // can't be helped, so they always have the whole screen. Home's tiles go round a patch (HomeGrid.holes)
-    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "calculator" || root.panel === "assistant"
+    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "calculator" || root.panel === "assistant" || (root.panel === "bluetooth" && bluePanel.asking)
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
     readonly property bool pageTyping: Theme.keysUp > 0
@@ -544,7 +552,9 @@ ShellRoot {
     property string keysEnter: ""
     property bool keysLines: false
     property bool keysSecret: false
-    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.shownPanel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
+    // A real keyboard is connected: ours stays away, unless Back is held or it was asked to stay
+    readonly property bool realKeys: root.blue.keyboard === true && root.blue.set.keys_too !== true
+    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway && !root.realKeys) || root.keysCalled) && root.shownPanel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
     // Our own pages have the keyboard for their boxes. When the last one closes, apps get it back: the page's keyboard
     // can't be relied on to say so, as it isn't told when the page around it goes
@@ -625,6 +635,7 @@ ShellRoot {
         else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.everydayShown && everyday.item && everyday.item.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
+        else if (root.panel === "bluetooth") { if (!bluePanel.goBack()) root.panel = root.blueFromSettings ? "settings" : ""; }
         else if (root.shownPanel === "ai" && aiPanel.goBack()) return;
         else if (root.shownPanel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
@@ -1079,8 +1090,11 @@ ShellRoot {
             only: ["network", "bluetooth", "sun", "torch", "half", "look", "settings", DisplaySafeArea.low ? "notifications" : "quiet", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
-                root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
+                root.blueFromSettings = false;
+                root.openApp(["dialer", "messages", "camera", "about", "bluetooth"].indexOf(name) >= 0 ? name : "settings");
             }
+            bt: root.blue
+            onBluetoothRequested: on => bluez.power(on)
             onLockRequested: root.locked = true
             // With nothing marked it opens the page. Only the side buttons take half the screen then: who presses them can't see
             onHalfRequested: if (DisplaySafeArea.marked) damage.flip(); else { root.panel = ""; damage.start(); }
@@ -1097,6 +1111,8 @@ ShellRoot {
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
             onOpenAssistantRequested: root.panel = "assistant"
+            bluetoothSub: root.blueLine
+            onOpenBluetoothRequested: { root.blueFromSettings = root.panel === "settings"; root.panel = "bluetooth"; }
             onDamageRequested: { root.panel = ""; damage.start(); }
         }
         PhoneDialer {
@@ -1138,6 +1154,7 @@ ShellRoot {
         }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
+        PhoneBluetooth { id: bluePanel; visible: root.panel === "bluetooth"; anchors.fill: parent; anchors.bottomMargin: 0; radio: root.blueRadio; now: root.blue }
         PhoneAi {
             id: aiPanel
             visible: root.panel === "ai"

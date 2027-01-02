@@ -28,6 +28,8 @@ now() {
     *ringing-in*) echo ringing ;;
     ?*) echo call ;;
     *) if grep -q '"rings":\[{' "${XDG_RUNTIME_DIR:-/run/osmund-phone}/clock.json" 2>/dev/null; then echo alarm
+      # Headphones don't go through the phone's own sound card
+      elif grep -q '"playing":true' "${XDG_RUNTIME_DIR:-/run/osmund-phone}/bluetooth.json" 2>/dev/null; then echo media
       elif cat /proc/asound/card*/pcm*p/sub0/status 2>/dev/null | grep -q RUNNING; then echo media; else echo ringer; fi ;;
   esac
 }
