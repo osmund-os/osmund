@@ -1,0 +1,27 @@
+[package]
+name = "osmund-backup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Backups of the person's own things on OSmund's phone: encrypted with a passphrase, checked after writing, and put back without harming what is there."
+
+[dependencies]
+# RustCrypto's: Argon2id makes the key from the passphrase, XChaCha20-Poly1305 in its STREAM form does the rest
+argon2 = "0.5"
+chacha20poly1305 = { version = "0.10", features = ["stream"] }
+zeroize = "1"
+sha2 = "0.10"
+# Alarms, in the clock's own words
+osmund-clock = { path = "../osmund-clock" }
+# Safe calls to the kernel. No C.
+rustix = { version = "1.1", features = ["fs", "process", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

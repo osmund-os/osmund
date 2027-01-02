@@ -19,6 +19,8 @@ Rectangle {
     signal damageRequested()
 
     property var openApps: []
+    readonly property alias updates: updatesPage
+    readonly property alias backup: backupPage
     readonly property var rows: rootRows.model     // for the menu's search, so there is one list
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
@@ -135,7 +137,7 @@ Rectangle {
     }
     property int screenOffAfter: 120
     property bool silent: false
-    onPageChanged: { scroller.contentY = 0; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
+    onPageChanged: { scroller.contentY = 0; settings.choosing = ""; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
     Process {
         id: volumeProc
         command: ["/usr/lib/osmund/volume", "get"]
@@ -147,8 +149,14 @@ Rectangle {
         printErrors: false
         onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
     }
+    // ---- A file for Updates or Backup, chosen in the Files page
+    property string choosing: ""
+    property string updateWaits: ""    // the name of a version that could be installed
+    function choose(what) { chooser.choosing = { title: what === "update" ? "Choose an update" : "Choose a backup", kinds: [], many: false }; settings.choosing = what; chooser.show("start", "", 0); }
     function goBack() {
         if (picker.box) { picker.end(); return; }
+        if (settings.choosing !== "") { if (!chooser.goBack()) settings.choosing = ""; return; }
+        if (settings.page === "backup" && backupPage.goBack()) { scroller.contentY = 0; return; }
         joinField.clear();
         settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
         settings.qrPngPath = "";
@@ -366,6 +374,8 @@ Rectangle {
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
                         : settings.page === "termkeys" ? "Terminal keys"
+                        : settings.page === "updates" ? "Updates"
+                        : settings.page === "backup" ? "Backup"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -408,9 +418,11 @@ Rectangle {
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
+                                { id: "updates", icon: "download", title: "Updates", sub: settings.updateWaits !== "" ? "Version " + settings.updateWaits + " is there" : "What's new, and when it is installed" },
+                                { id: "backup", icon: "drive", title: "Backup", sub: "Copies of your own things, and putting them back" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
-                                { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
+                                { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS" }
                             ]
                             delegate: Item {
                                 id: rowItem
@@ -452,6 +464,11 @@ Rectangle {
 
             // ---- MAPS & EMAIL ----
             PhoneLinks { visible: settings.page === "links"; width: parent.width }
+
+            PhoneUpdates { id: updatesPage; visible: settings.visible && settings.page === "updates"; width: parent.width; onFileRequested: settings.choose("update") }
+            PhoneBackup { id: backupPage; visible: settings.visible && settings.page === "backup"; width: parent.width; marks: picker; onFileRequested: settings.choose("backup") }
+            // Room to scroll the last box above the keyboard
+            Item { visible: backupPage.typing; width: parent.width; height: typist.height }
 
             // ---- WI-FI & HOTSPOT PAGE (QR SCAN + QR SHARE) ----
             Column {
@@ -848,17 +865,18 @@ Rectangle {
 
     TouchKeyboard {
         id: typist
-        visible: settings.page === "join"
+        visible: settings.page === "join" || backupPage.typing
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        into: joinField
+        readonly property var box: backupPage.typing ? backupPage.box : joinField
+        into: typist.box
         kind: "password"
         enter: "go"
-        onKeyPressed: t => joinField.insert(t)
-        onBackspacePressed: joinField.erase()
-        onEnterPressed: settings.joinNetwork()
+        onKeyPressed: t => typist.box.insert(t)
+        onBackspacePressed: typist.box.erase()
+        onEnterPressed: { if (backupPage.typing) backupPage.enter(); else settings.joinNetwork(); }
     }
     PhoneSelect { id: picker; keysH: typist.visible ? typist.height + 12 : 0 }
     PhoneSheet {
@@ -868,5 +886,18 @@ Rectangle {
         items: settings.buttonActions.filter(a => a.id !== "volume" || settings.picking.startsWith("volume"))
         onChosen: id => settings.setButton(settings.picking, id)
         onCloseRequested: settings.picking = ""
+    }
+    PhoneFiles {
+        id: chooser
+        visible: settings.choosing !== "" && settings.visible
+        anchors.fill: parent
+        service: "setchooser"
+        onChosen: paths => {
+            const what = settings.choosing;
+            settings.choosing = "";
+            if (paths.length === 0) return;
+            if (what === "update") updatesPage.take(paths[0]); else backupPage.take(paths[0]);
+        }
+        onCloseRequested: settings.choosing = ""
     }
 }

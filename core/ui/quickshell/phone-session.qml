@@ -306,6 +306,10 @@ ShellRoot {
         function goBack(): string { if (root.locked) return "Unlock the phone first"; root.goBack(); return "ok"; }
     }
 
+    property string shellMark: Quickshell.env("OSMUND_SHELL_MARK") || ""
+    Timer { interval: 60000; running: root.shellMark !== ""; onTriggered: root.shellMark = "" }
+    IpcHandler { target: "keeper"; function seen(): void { root.shellMark = ""; } }
+
     readonly property int missed: root.comms ? root.comms.missed : 0
     readonly property int unread: root.comms ? root.comms.unread : 0
     readonly property string talkTime: root.comms ? root.comms.talkTime : ""
@@ -487,6 +491,25 @@ ShellRoot {
         else if (!root.appInFront && home.cancel()) return;
         else root.apps(["back"]);
     }
+
+    // A version that waits for a yes is said once, when somebody is there to hear it
+    property var updateThere: null
+    property real updateSaid: 0
+    FileView {
+        path: "/run/osmund/updates.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { const u = JSON.parse(text()); root.updateThere = u.waiting && !u.waiting.file && u.how !== "off" ? u.waiting : null; settingsPanel.updateWaits = u.waiting ? u.waiting.name : ""; } catch (e) {} }
+    }
+    Timer {
+        interval: 4000
+        running: root.updateThere !== null && root.updateThere.number !== root.updateSaid && !root.locked && root.panel === ""
+        onTriggered: { root.updateSaid = root.updateThere.number; root.say("OSmund " + root.updateThere.name + " is there. See Settings, Updates"); root.hudOpens = "settings"; }
+    }
+    // Is it time for a backup? The program knows, and mostly says no
+    Process { id: backupRound; command: [Quickshell.env("OSMUND_BACKUP_HELPER") || "/usr/lib/osmund/backup", "round"] }
+    Timer { interval: 1800000; running: true; repeat: true; onTriggered: backupRound.running = true }
 
     // Files sent to this phone from the owner's other devices land in Downloads
     Process {
@@ -981,7 +1004,7 @@ ShellRoot {
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
             onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
             onOpenProject: (computer, project) => root.openProject(computer, project) }
-        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
+        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = ""; onUpdatesRequested: { root.panel = "settings"; settingsPanel.openRow("updates"); } }
     }
 
     // Pages start below a dead line; the room above it says which page this is
@@ -1048,6 +1071,16 @@ ShellRoot {
             nextAlarm: root.nextAlarm
             callsProblem: link.callsProblem
             onEmergency: number => link.dial(number, "")
+        }
+        // For the program that puts this shell in the place of another (osmund-update shell): it looks for these in a
+        // picture of the screen, and only then ends the other one, so the phone is never without a lock screen
+        Row {
+            z: 10
+            visible: root.shellMark.length === 24
+            Repeater {
+                model: root.shellMark.length === 24 ? [0, 6, 12, 18] : []
+                delegate: Rectangle { required property int modelData; width: 4; height: 4; color: "#" + root.shellMark.slice(modelData, modelData + 6) }
+            }
         }
         // How many, never who or what
         Text {

@@ -1,0 +1,16 @@
+# Written by osmund-update, which keeps this and the program it starts out of every update (docs/UPDATES.md)
+[Unit]
+Description=Keep an update once the phone works with it, or take it back
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=osmund-update-guard.service
+ConditionPathExists=/usr/lib/osmund-system/keeper
+ConditionPathExists=/var/lib/osmund/updates/state.json
+
+[Service]
+ExecStart=/usr/lib/osmund-system/keeper settle
+Nice=10
+
+[Install]
+WantedBy=sysinit.target

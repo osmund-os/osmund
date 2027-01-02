@@ -1,0 +1,11 @@
+[Unit]
+Description=Once an hour: is there an update, and is it a good time
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=1h
+RandomizedDelaySec=10min
+Unit=osmund-update-round.service
+
+[Install]
+WantedBy=timers.target

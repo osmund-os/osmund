@@ -90,10 +90,12 @@ class Finger {
 
 export class Phone {
   /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text), probe (more to ask the
-   *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session) */
+   *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session),
+   *  keeper (osmund-update, which then starts the shell and can change it) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
     fs.chmodSync(dir, 0o700);
+    if (fs.realpathSync(dir).startsWith("/run/user")) throw new Error("not where the desktop's own session lives");
     p.shell = shell;
     p.up = [];
     for (const how of ["SIGTERM", "SIGINT"]) process.once(how, () => { p.stop(); process.exit(1); });
@@ -129,7 +131,13 @@ export class Phone {
     for (let n = 0; !(found(/^wayland-\d+$/) && found(/^sway-ipc/)); n++) { if (n > 100) throw new Error("no compositor: " + p.log("sway.log")); await sleep(50); }
     p.env.WAYLAND_DISPLAY = found(/^wayland-\d+$/);
     p.ipcFile = path.join(dir, found(/^sway-ipc/));
-    p.run(shell, ["--enable-processes", "-p", p.main], "shell.log");
+    if (opts.keeper) {
+      // What the phone has under its root, as far as the keeper looks
+      fs.mkdirSync(dir + "/root/usr/share/osmund/mobile", { recursive: true });
+      fs.symlinkSync(qs, dir + "/root/usr/share/osmund/mobile/quickshell");
+      Object.assign(p.env, { SWAYSOCK: p.ipcFile, OSMUND_UPDATE_ROOT: dir + "/root", OSMUND_SHELL: shell });
+      p.keeper = p.run(opts.keeper, ["shell"], "shell.log");
+    } else p.run(shell, ["--enable-processes", "-p", p.main], "shell.log");
     await p.until(() => (opts.ready || /home|locked/).test(p.call("at")), "the session starts", 40000);
     await sleep(700);                                                // the first frames
     p.finger = await Finger.on(path.join(dir, p.env.WAYLAND_DISPLAY));

@@ -2791,6 +2791,14 @@
           "label": "Lock, sleep, restart, shut down",
           "submenu": "system"
         }
+      ],
+      "phone_items": [
+        {
+          "id": "ph_backup",
+          "label": "Backup",
+          "phone": "page:backup",
+          "keywords": "back up copy save restore put back memory stick"
+        }
       ]
     },
     "update": {
@@ -2802,7 +2810,7 @@
           "icon": "󰚰",
           "label": "Update everything now",
           "action": "obuntu-update --interactive",
-          "phone": "open:about",
+          "phone": "page:updates",
           "phone_label": "Update this phone"
         },
         {

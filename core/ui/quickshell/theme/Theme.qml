@@ -526,7 +526,8 @@ Singleton {
         camera: "#3c3e44", clock: "#0c0c0d", settings: "#64666e",
         terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8",
         display: "#3a5bd9", sounds: "#e8305a", buttons: "#64666e",
-        privacy: "#1f5fd6", developer: "#111113", about: "#64666e"
+        privacy: "#1f5fd6", developer: "#111113", about: "#64666e",
+        updates: "#1fb441", backup: "#0a72e8"
     })
     function phoneTint(app) { return t.phoneTints[app] || "#4a5bd0"; }
 

@@ -39,6 +39,8 @@ pub const HELP: &str = "Calls, texts and contacts for OSmund's phone.
   telephony contacts                     telephony contact-delete <id>
   telephony contacts-files               telephony contacts-import <file.vcf>
   telephony contacts-export [file] [3.0|4.0]
+  telephony copy [contacts] [calls] [texts]       for a backup: each as a line of JSON, all from one moment
+  telephony put-back [contacts] [calls] [texts]   adds what isn't here yet from such lines on stdin
   telephony country [GB]                 where numbers without a country code belong
   telephony ask                          one request as JSON on stdin: {\"cmd\": \"sms-send\", ...}. The shell
                                          uses this, so numbers and text stay out of the process list";

@@ -13,6 +13,8 @@ members = [
     "crates/osmund-text",
     "crates/osmund-files",
     "crates/osmund-speech",
+    "crates/osmund-update",
+    "crates/osmund-backup",
 ]
 # osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,
 # or use --workspace, to build them; plain builds stay free of C.
@@ -27,3 +29,17 @@ repository = "https://github.com/osmund-os/osmund"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Ciphers and hashes without optimising are so slow that the tests of backups would take minutes
+[profile.dev.package]
+chacha20 = { opt-level = 3 }
+chacha20poly1305 = { opt-level = 3 }
+poly1305 = { opt-level = 3 }
+aead = { opt-level = 3 }
+osmund-backup = { opt-level = 2 }
+zeroize = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
