@@ -3308,6 +3308,12 @@ pub fn run_supervisor() -> Result<(), String> {
                 }
                 Err(e) => eprintln!("[shell] shortcuts are off: {e}"),
             }
+            match obuntu_win_core::blood_ipc::generate_and_save_ipc_token() {
+                Ok(token) => {
+                    wm_cmd.arg("--ipc-token").arg(token);
+                }
+                Err(e) => eprintln!("[shell] wm ipc token unavailable: {e}"),
+            }
         }
         let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,
