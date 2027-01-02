@@ -7,17 +7,69 @@
 
 use crate::ipc::{WindowInfo, WmCommand, WmResponse, WmStateSnapshot, WorkspaceInfo};
 use crate::layout::LayoutMode;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Port the supervisor starts `osmund-wm-win.exe` on.
 pub const BLOOD_WM_PORT: u16 = 49200;
 
+/// Per-user secret file authenticating loopback TCP control commands on [`BLOOD_WM_PORT`].
+pub fn ipc_token_path() -> Option<PathBuf> {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let t = local.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t).join("OSmund").join("current").join("wm-ipc.token"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let t = home.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t).join(".local").join("state").join("osmund").join("wm-ipc.token"));
+        }
+    }
+    None
+}
+
+/// Generates a fresh 256-bit (64-hex-char) per-session token backed by the OS CSPRNG
+/// (`RandomState` uses `BCryptGenRandom` on Windows and `getrandom` on Linux) and writes it
+/// into [`ipc_token_path`] inside the user's private profile directory.
+pub fn generate_and_save_ipc_token() -> Result<String, String> {
+    let mut token = String::with_capacity(64);
+    for i in 0u64..4 {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u64(i);
+        h.write_u32(std::process::id());
+        token.push_str(&format!("{:016x}", h.finish()));
+    }
+    let path = ipc_token_path().ok_or_else(|| "LOCALAPPDATA/HOME not set".to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create token dir: {e}"))?;
+    }
+    std::fs::write(&path, format!("{token}\n")).map_err(|e| format!("write ipc token: {e}"))?;
+    Ok(token)
+}
+
+/// Reads the current per-user IPC token, if configured by the supervisor.
+pub fn read_ipc_token() -> Option<String> {
+    let path = ipc_token_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+}
+
+/// Formats an optional `hwnd` selector for `osmund-wm-win` (`" address:0x..."` or `""`).
+fn target_suffix(hwnd: Option<u64>) -> String {
+    match hwnd {
+        Some(h) if h != 0 => format!(" address:0x{h:x}"),
+        _ => String::new(),
+    }
+}
+
 /// Translates a command, or `None` when `osmund-wm-win` has no equivalent.
-///
-/// Its dispatchers act on the focused window, so commands naming another window are not mapped:
-/// acting on the wrong window would be worse than doing nothing.
 pub fn to_blood_command(cmd: &WmCommand) -> Option<String> {
     let dir = |d: &str| d.chars().next().map(|c| c.to_ascii_lowercase());
     Some(match cmd {
@@ -25,16 +77,43 @@ pub fn to_blood_command(cmd: &WmCommand) -> Option<String> {
         WmCommand::FocusPreviousWorkspace => "dispatch workspace previous".into(),
         WmCommand::SwitchWorkspaceRelative { delta: 1 } => "dispatch workspace e+1".into(),
         WmCommand::SwitchWorkspaceRelative { delta: -1 } => "dispatch workspace e-1".into(),
+        WmCommand::FocusWindow { hwnd } if *hwnd != 0 => {
+            format!("dispatch focuswindow address:0x{hwnd:x}")
+        }
+        WmCommand::BringToTop { hwnd } => {
+            format!("dispatch focuswindow{}", target_suffix(*hwnd))
+        }
+        WmCommand::MinimizeWindow { hwnd } => {
+            format!("dispatch minimizewindow{}", target_suffix(*hwnd))
+        }
+        WmCommand::RestoreLastMinimized => "dispatch restoreminimized".into(),
+        WmCommand::RestoreAllMinimized => "dispatch restoreallminimized".into(),
         WmCommand::SetLayout { mode } => format!("keyword general:layout {}", blood_layout(*mode)),
         WmCommand::ToggleFloating => "dispatch togglefloating".into(),
-        WmCommand::TogglePin { hwnd: None } => "dispatch pin".into(),
-        WmCommand::SnapWindow { hwnd: None, zone } => format!("dispatch aerosnap {}", one_word(zone)?),
+        WmCommand::TogglePin { hwnd } | WmCommand::FloatPin { hwnd } => {
+            format!("dispatch pin{}", target_suffix(*hwnd))
+        }
+        WmCommand::SnapWindow { hwnd, zone } => {
+            format!("dispatch aerosnap {}{}", one_word(zone)?, target_suffix(*hwnd))
+        }
         WmCommand::ToggleFullscreen => "dispatch fullscreen".into(),
         WmCommand::CloseActive => "dispatch killactive".into(),
+        WmCommand::CloseWindow { hwnd } if *hwnd != 0 => {
+            format!("dispatch closewindow address:0x{hwnd:x}")
+        }
         WmCommand::MoveFocus { direction } => format!("dispatch movefocus {}", dir(direction)?),
         WmCommand::SwapWindow { direction } => format!("dispatch swapwindow {}", dir(direction)?),
+        WmCommand::MoveWindowToMonitor { hwnd, direction } => {
+            format!("dispatch movetomonitor {}{}", one_word(direction)?, target_suffix(*hwnd))
+        }
         WmCommand::ResizeActive { dx, dy } => format!("dispatch resizeactive {dx} {dy}"),
         WmCommand::ToggleSplit => "dispatch togglesplit".into(),
+        WmCommand::ToggleGaps => "dispatch togglegaps".into(),
+        WmCommand::ToggleAspectCenter => "dispatch centerlone".into(),
+        WmCommand::ToggleShowDesktop => "dispatch showdesktop".into(),
+        WmCommand::AeroShake { hwnd } => {
+            format!("dispatch aeroshake{}", target_suffix(*hwnd))
+        }
         WmCommand::ReloadConfig => "reload".into(),
         // While a new shortcut is recorded, the keys have to reach Settings.
         WmCommand::SetKeyCapture { enabled, timeout_secs } => {
@@ -60,15 +139,20 @@ fn one_word(s: &str) -> Option<&str> {
 
 /// Sends one command and returns the reply, or `None` if the manager is not running.
 pub fn request(command: &str) -> Option<String> {
-    request_on(BLOOD_WM_PORT, command)
+    let tok = read_ipc_token();
+    request_on_with_token(BLOOD_WM_PORT, tok.as_deref(), command)
 }
 
-fn request_on(port: u16, command: &str) -> Option<String> {
+fn request_on_with_token(port: u16, token: Option<&str>, command: &str) -> Option<String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(150)).ok()?;
     s.set_read_timeout(Some(Duration::from_millis(1000))).ok()?;
     s.set_write_timeout(Some(Duration::from_millis(500))).ok()?;
-    s.write_all(command.as_bytes()).ok()?;
+    if let Some(t) = token.filter(|t| !t.is_empty()) {
+        s.write_all(format!("token:{t} {command}").as_bytes()).ok()?;
+    } else {
+        s.write_all(command.as_bytes()).ok()?;
+    }
     let mut out = Vec::new();
     s.read_to_end(&mut out).ok()?;
     String::from_utf8(out).ok()
@@ -145,8 +229,15 @@ fn parse_state(clients: &str, active_ws: &str, layout: &str) -> Option<WmStateSn
             let (width, height) = pair(c, "size");
             let text = |k: &str| c[k].as_str().unwrap_or_default().to_string();
             Some(WindowInfo {
-                // The manager prints the handle in decimal after its `0x` prefix.
-                hwnd: c["address"].as_str()?.trim_start_matches("0x").parse().ok()?,
+                // `osmund-wm-win` emits real lowercase hex after `0x` (e.g. `0x60026`).
+                hwnd: {
+                    let raw = c["address"].as_str()?;
+                    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+                        u64::from_str_radix(hex, 16).ok()?
+                    } else {
+                        raw.parse().ok()?
+                    }
+                },
                 title: text("title"),
                 process_name: String::new(),
                 class_name: text("class"),
@@ -233,27 +324,48 @@ mod tests {
         assert_eq!(m(WmCommand::ReloadConfig).as_deref(), Some("reload"));
         assert_eq!(m(WmCommand::SetKeyCapture { enabled: true, timeout_secs: 10 }).as_deref(), Some("keypause 10"));
         assert_eq!(m(WmCommand::SetKeyCapture { enabled: false, timeout_secs: 10 }).as_deref(), Some("keypause 0"));
-        // Another window, or an argument carrying a second command, is refused.
-        assert_eq!(m(WmCommand::SnapWindow { hwnd: Some(7), zone: "left".into() }), None);
-        assert_eq!(m(WmCommand::CloseWindow { hwnd: 7 }), None);
+        // Per-window targeting & parity dispatchers map cleanly to osmund-wm-win.
+        assert_eq!(m(WmCommand::SnapWindow { hwnd: Some(0x60026), zone: "left".into() }).as_deref(), Some("dispatch aerosnap left address:0x60026"));
+        assert_eq!(m(WmCommand::FocusWindow { hwnd: 0x60026 }).as_deref(), Some("dispatch focuswindow address:0x60026"));
+        assert_eq!(m(WmCommand::CloseWindow { hwnd: 0x60026 }).as_deref(), Some("dispatch closewindow address:0x60026"));
+        assert_eq!(m(WmCommand::MinimizeWindow { hwnd: Some(0x60026) }).as_deref(), Some("dispatch minimizewindow address:0x60026"));
+        assert_eq!(m(WmCommand::TogglePin { hwnd: Some(0x60026) }).as_deref(), Some("dispatch pin address:0x60026"));
+        assert_eq!(m(WmCommand::RestoreLastMinimized).as_deref(), Some("dispatch restoreminimized"));
+        assert_eq!(m(WmCommand::RestoreAllMinimized).as_deref(), Some("dispatch restoreallminimized"));
+        assert_eq!(m(WmCommand::ToggleShowDesktop).as_deref(), Some("dispatch showdesktop"));
+        assert_eq!(m(WmCommand::ToggleGaps).as_deref(), Some("dispatch togglegaps"));
+        assert_eq!(m(WmCommand::ToggleAspectCenter).as_deref(), Some("dispatch centerlone"));
+        assert_eq!(m(WmCommand::AeroShake { hwnd: Some(0x60026) }).as_deref(), Some("dispatch aeroshake address:0x60026"));
+        assert_eq!(m(WmCommand::MoveWindowToMonitor { hwnd: Some(0x60026), direction: "next".into() }).as_deref(), Some("dispatch movetomonitor next address:0x60026"));
+        // Arguments carrying a second command, or unsupported lifecycle commands, are still refused.
         assert_eq!(m(WmCommand::SnapWindow { hwnd: None, zone: "left ; dispatch exit".into() }), None);
         assert_eq!(m(WmCommand::Exit), None);
     }
 
     #[test]
-    fn talks_to_a_real_socket_and_reports_when_nothing_listens() {
+    fn talks_to_a_real_socket_with_and_without_ipc_token() {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         let t = std::thread::spawn(move || {
-            let (mut s, _) = l.accept().unwrap();
-            let mut b = [0u8; 64];
-            let n = s.read(&mut b).unwrap();
-            s.write_all(b"ok").unwrap();
-            String::from_utf8_lossy(&b[..n]).into_owned()
+            let mut b = [0u8; 128];
+            let first = {
+                let (mut s, _) = l.accept().unwrap();
+                let n = s.read(&mut b).unwrap();
+                s.write_all(b"ok").unwrap();
+                String::from_utf8_lossy(&b[..n]).into_owned()
+            };
+            let second = {
+                let (mut s2, _) = l.accept().unwrap();
+                let n2 = s2.read(&mut b).unwrap();
+                s2.write_all(b"ok").unwrap();
+                String::from_utf8_lossy(&b[..n2]).into_owned()
+            };
+            (first, second)
         });
-        assert_eq!(request_on(port, "reload").as_deref(), Some("ok"));
-        assert_eq!(t.join().unwrap(), "reload");
-        assert_eq!(request_on(port, "reload"), None);
+        assert_eq!(request_on_with_token(port, None, "reload").as_deref(), Some("ok"));
+        assert_eq!(request_on_with_token(port, Some("deadbeef"), "reload").as_deref(), Some("ok"));
+        assert_eq!(t.join().unwrap(), ("reload".into(), "token:deadbeef reload".into()));
+        assert_eq!(request_on_with_token(port, None, "reload"), None);
     }
 
     #[test]
@@ -268,12 +380,13 @@ mod tests {
 
     #[test]
     fn state_is_read_from_the_managers_replies() {
-        let clients = r#"[{"address":"0x1311768","id":1,"hidden":false,"at":[10,-20],"size":[640,480],"workspace":{"id":2,"name":"2"},"floating":true,"class":"App","title":"Hi","pid":42,"pinned":false,"fullscreen":0,"focused":true}]"#;
+        let clients = r#"[{"address":"0x60026","id":1,"hidden":false,"at":[10,-20],"size":[640,480],"workspace":{"id":2,"name":"2"},"floating":true,"class":"App","title":"Hi","pid":42,"pinned":false,"fullscreen":0,"focused":true},{"address":"0x1a2b3c","id":2,"hidden":false,"at":[0,0],"size":[400,300],"workspace":{"id":2,"name":"2"},"floating":false,"class":"App2","title":"Hex","pid":43,"pinned":false,"fullscreen":0,"focused":false}]"#;
         let st = parse_state(clients, r#"{"id":2,"name":"2"}"#, "morphglass").unwrap();
-        assert_eq!((st.active_workspace, st.focused_hwnd, st.managed_count), (2, 1311768, 1));
+        assert_eq!((st.active_workspace, st.focused_hwnd, st.managed_count), (2, 0x60026, 2));
+        assert_eq!(st.windows[1].hwnd, 0x1a2b3c);
         assert_eq!(st.layout, LayoutMode::Floating);
         assert_eq!((st.windows[0].x, st.windows[0].y, st.windows[0].width), (10, -20, 640));
-        assert_eq!(st.workspaces.iter().find(|w| w.active).map(|w| (w.id, w.window_count)), Some((2, 1)));
+        assert_eq!(st.workspaces.iter().find(|w| w.active).map(|w| (w.id, w.window_count)), Some((2, 2)));
         assert!(parse_state("nonsense", "{}", "dwindle").is_none());
     }
 
