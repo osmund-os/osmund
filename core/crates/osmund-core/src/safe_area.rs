@@ -111,12 +111,56 @@ impl DeadZoneRect {
     }
 }
 
+/// Optional camera/sensor notch cutout at the top edge of a display (e.g. laptop or phone notch).
+/// When present, the top bar splits cleanly into left and right regions flanking the notch while
+/// still honouring any damaged-screen `insets`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct NotchCutout {
+    pub x: i32,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl NotchCutout {
+    #[inline(always)]
+    pub const fn new(x: i32, width: u16, height: u16) -> Self {
+        Self { x, width, height }
+    }
+
+    /// Creates a horizontally centred notch cutout on a screen of width `screen_w`.
+    #[inline(always)]
+    pub const fn centered(screen_w: u32, width: u16, height: u16) -> Self {
+        let w = width as u32;
+        let x = if screen_w > w {
+            ((screen_w - w) / 2) as i32
+        } else {
+            0
+        };
+        Self { x, width, height }
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+}
+
+/// Top-bar geometry split around a camera/sensor notch (and clamped to damaged-screen safe area).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct NotchSplitBar {
+    pub has_notch: bool,
+    pub left: ScreenRect,
+    pub right: ScreenRect,
+    pub notch: ScreenRect,
+}
+
 /// Per-monitor safe-area configuration stored under `monitors.<name>` in `display-safe-areas.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorSafeArea {
     pub insets: EdgeInsets,
     pub blackout_mask: bool,
     pub dead_zones: Vec<DeadZoneRect>,
+    pub notch: Option<NotchCutout>,
 }
 
 impl Default for MonitorSafeArea {
@@ -125,6 +169,7 @@ impl Default for MonitorSafeArea {
             insets: EdgeInsets::default(),
             blackout_mask: true,
             dead_zones: Vec::new(),
+            notch: None,
         }
     }
 }
@@ -136,6 +181,7 @@ impl MonitorSafeArea {
             insets,
             blackout_mask: true,
             dead_zones: Vec::new(),
+            notch: None,
         }
     }
 
@@ -153,11 +199,59 @@ impl MonitorSafeArea {
         }
     }
 
-    /// Escape hatch: clears all insets and dead-zone masks immediately.
+    /// Computes a notch-split top bar inside the usable safe area of `screen`.
+    /// When no notch intersects the usable top bar, returns `has_notch: false` with `left`
+    /// spanning the full usable width and `right` empty.
+    #[inline]
+    pub fn notch_split_bar(&self, screen: ScreenRect, bar_height_px: u16) -> NotchSplitBar {
+        let usable = self.usable_rect(screen);
+        let usable_right = usable.x.saturating_add(usable.w as i32);
+        let base_h = u32::from(bar_height_px).min(usable.h);
+
+        let Some(n) = self.notch.filter(|n| !n.is_empty()) else {
+            return NotchSplitBar {
+                has_notch: false,
+                left: ScreenRect::new(usable.x, usable.y, usable.w, base_h),
+                right: ScreenRect::new(usable_right, usable.y, 0, base_h),
+                notch: ScreenRect::new(0, 0, 0, 0),
+            };
+        };
+
+        let n_left = screen.x.saturating_add(n.x).max(usable.x);
+        let n_right = screen
+            .x
+            .saturating_add(n.x)
+            .saturating_add(i32::from(n.width))
+            .min(usable_right);
+        let bar_h = u32::from(bar_height_px.max(n.height)).min(usable.h);
+
+        if n_right <= n_left {
+            return NotchSplitBar {
+                has_notch: false,
+                left: ScreenRect::new(usable.x, usable.y, usable.w, base_h),
+                right: ScreenRect::new(usable_right, usable.y, 0, base_h),
+                notch: ScreenRect::new(0, 0, 0, 0),
+            };
+        }
+
+        let left_w = n_left.saturating_sub(usable.x) as u32;
+        let right_w = usable_right.saturating_sub(n_right) as u32;
+        let notch_w = n_right.saturating_sub(n_left) as u32;
+
+        NotchSplitBar {
+            has_notch: true,
+            left: ScreenRect::new(usable.x, usable.y, left_w, bar_h),
+            right: ScreenRect::new(n_right, usable.y, right_w, bar_h),
+            notch: ScreenRect::new(n_left, usable.y, notch_w, bar_h),
+        }
+    }
+
+    /// Escape hatch: clears all insets, dead-zone masks, and notch cutouts immediately.
     #[inline]
     pub fn reset(&mut self) {
         self.insets = EdgeInsets::default();
         self.dead_zones.clear();
+        self.notch = None;
     }
 }
 
@@ -203,7 +297,7 @@ impl DisplaySafeAreaConfig {
         if !is_valid_display_name(name) {
             return Err(format!("invalid display name: {name}"));
         }
-        if area.insets.is_zero() && area.dead_zones.is_empty() {
+        if area.insets.is_zero() && area.dead_zones.is_empty() && area.notch.is_none() {
             self.monitors.remove(name);
         } else {
             self.monitors.insert(name.to_string(), area);
@@ -259,6 +353,13 @@ impl DisplaySafeAreaConfig {
                     );
                 }
                 out.push(']');
+            }
+            if let Some(n) = area.notch.filter(|n| !n.is_empty()) {
+                let _ = write!(
+                    out,
+                    ",\"notch\":{{\"x\":{},\"width\":{},\"height\":{}}}",
+                    n.x, n.width, n.height
+                );
             }
             out.push('}');
         }
@@ -333,6 +434,7 @@ impl DisplaySafeAreaConfig {
                 },
                 blackout_mask: extract_bool(obj, "blackout_mask").unwrap_or(true),
                 dead_zones: extract_dead_zones(obj),
+                notch: extract_notch(obj),
             };
             if is_valid_display_name(mon_name) {
                 cfg.monitors.insert(mon_name.to_string(), area);
@@ -412,6 +514,19 @@ fn extract_dead_zones(obj: &str) -> Vec<DeadZoneRect> {
     out
 }
 
+fn extract_notch(obj: &str) -> Option<NotchCutout> {
+    let pos = obj.find("\"notch\"")?;
+    let start = obj[pos..].find('{')?;
+    let rest = &obj[pos + start..];
+    let end = rest.find('}')?;
+    let body = &rest[..=end];
+    let x = extract_i32(body, "x")?;
+    let width = extract_u16(body, "width")?;
+    let height = extract_u16(body, "height")?;
+    let n = NotchCutout::new(x, width, height);
+    (!n.is_empty()).then_some(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +568,25 @@ mod tests {
             cfg.usable_rect("eDP-1", ScreenRect::new(0, 0, 1536, 960)),
             ScreenRect::new(0, 0, 1536, 960)
         );
+    }
+
+    #[test]
+    fn notch_split_bar_flanks_notch_and_respects_damaged_screen_insets() {
+        let mut cfg = DisplaySafeAreaConfig::default();
+        let mut area = MonitorSafeArea::from_insets(EdgeInsets::new(0, 0, 120, 0));
+        area.notch = Some(NotchCutout::centered(1920, 220, 34));
+        cfg.set_monitor("eDP-1", area).unwrap();
+
+        let parsed = DisplaySafeAreaConfig::from_json(&cfg.to_json()).unwrap();
+        assert_eq!(parsed, cfg);
+
+        let split = parsed
+            .for_monitor("eDP-1")
+            .notch_split_bar(ScreenRect::new(0, 0, 1920, 1080), 28);
+        assert!(split.has_notch);
+        // Notch spans [850..1070]; left bar starts after damaged 120px strip -> [120..850] (w=730)
+        assert_eq!(split.notch, ScreenRect::new(850, 0, 220, 34));
+        assert_eq!(split.left, ScreenRect::new(120, 0, 730, 34));
+        assert_eq!(split.right, ScreenRect::new(1070, 0, 850, 34));
     }
 }

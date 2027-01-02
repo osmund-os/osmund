@@ -310,8 +310,15 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
     ce = json.loads((CORE_ROOT / "security" / "ce-plus" / "controls-v3.3.1.json").read_text(encoding="utf-8"))
     if ce.get("standard") != "Cyber Essentials Plus v3.3.1":
         errors.append("controls-v3.3.1.json standard mismatch")
-    if len(ce.get("controls", [])) != 5:
-        errors.append("controls-v3.3.1.json must define 5 controls")
+    ce_controls = ce.get("controls", [])
+    expected_ce_ids = ("ce-firewall", "ce-encryption", "ce-updates", "ce-telemetry", "ce-isolation", "ce-pqc")
+    actual_ce_ids = tuple(c.get("id") for c in ce_controls)
+    if actual_ce_ids != expected_ce_ids:
+        errors.append(f"controls-v3.3.1.json controls mismatch: expected {expected_ce_ids}, got {actual_ce_ids}")
+    for ctrl in ce_controls:
+        for plat in ("linux", "windows", "mobile", "headless"):
+            if not isinstance(ctrl.get(plat), str) or not ctrl[plat].strip():
+                errors.append(f"controls-v3.3.1.json control '{ctrl.get('id')}' missing '{plat}' mapping")
 
     cli = json.loads((CORE_ROOT / "cli-spec" / "commands.json").read_text(encoding="utf-8"))
     if cli.get("cli") != "osmund":

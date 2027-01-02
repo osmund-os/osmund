@@ -94,6 +94,17 @@ ShellRoot {
                 check(Theme.fleaLayout === "explorer", "desktop win11 fallback fleaLayout=" + Theme.fleaLayout);
                 Theme.layout = { id: "omarchy", flea_layout: "commander" };
                 check(Theme.fleaLayout === "commander", "desktop omarchy fleaLayout=" + Theme.fleaLayout);
+
+                // DisplaySafeArea notch-split top bar with damaged-screen left inset
+                DisplaySafeArea.monitors = {
+                    "eDP-1": { left: 120, right: 0, top: 0, bottom: 0, blackout_mask: true, notch: { x: 850, width: 220, height: 34 } }
+                };
+                DisplaySafeArea.revision += 1;
+                const sp = DisplaySafeArea.notchSplitFor("eDP-1", 1920, 1080, 28);
+                check(sp.has_notch === true, "notchSplitFor should detect notch");
+                check(sp.bar_height === 34, "notchSplitFor bar_height=" + sp.bar_height);
+                check(sp.left.x === 120 && sp.left.width === 730, "notchSplitFor left=" + sp.left.x + "+" + sp.left.width);
+                check(sp.right.x === 1070 && sp.right.width === 850, "notchSplitFor right=" + sp.right.x + "+" + sp.right.width);
             }
 
             console.log(ok ? ("PASS_" + (phone ? "PHONE" : "DESKTOP")) : "SOME_FAIL");
