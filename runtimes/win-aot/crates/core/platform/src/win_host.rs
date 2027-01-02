@@ -641,6 +641,14 @@ pub mod win_window {
         scale_px_for_dpi(px_at_96, host_display_metrics().dpi)
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TouchPhase {
+        Down,
+        Move,
+        Up,
+        Cancel,
+    }
+
     #[derive(Debug, Clone)]
     pub enum NativeWindowEvent {
         Configure { width: u32, height: u32 },
@@ -650,6 +658,7 @@ pub mod win_window {
         PointerAxis { axis: u32, value_120: i32 },
         Key { keycode: u32, pressed: bool },
         KeyModifiers { depressed: u32, latched: u32, locked: u32 },
+        Touch { id: i32, x: i32, y: i32, phase: TouchPhase },
     }
 
     pub struct NativeWaylandWindow {

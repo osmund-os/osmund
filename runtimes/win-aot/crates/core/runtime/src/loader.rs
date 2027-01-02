@@ -5,7 +5,9 @@
 use crate::peb_teb::{self, LdrDataTableEntry, UnicodeString};
 use crate::seh;
 use crate::WinRuntime;
-use obuntu_win_aot_compiler::{arm64_aot::Arm64WinContext, x86_aot::X86GuestContext, WxThunkPool};
+#[cfg(not(target_arch = "aarch64"))]
+use obuntu_win_aot_compiler::arm64_aot::Arm64WinContext;
+use obuntu_win_aot_compiler::{x86_aot::X86GuestContext, WxThunkPool};
 use obuntu_win_pe::{
     ImportSymbol, PeArch, PeFile, REL_BASED_DIR64, REL_BASED_HIGH, REL_BASED_HIGHLOW, REL_BASED_LOW,
 };
@@ -888,13 +890,25 @@ pub fn execute_loaded_module(module: &LoadedModule) -> Result<i32, String> {
             Ok(ctx.regs[0] as i32)
         }
         PeArch::Arm64 => {
-            let entry_ptr = module
-                .aot_entry_ptr
-                .ok_or_else(|| "missing ARM64 AOT entry point".to_string())?;
-            let mut ctx = Arm64WinContext::default();
-            let f: extern "C" fn(*mut Arm64WinContext) = unsafe { std::mem::transmute(entry_ptr) };
-            f(&mut ctx);
-            Ok(ctx.x[0] as i32)
+            #[cfg(target_arch = "aarch64")]
+            {
+                // Direct zero-translation native ARM64 execution on OSmund Mobile ARM64 hosts!
+                if module.entry_va == 0 {
+                    return Err("ARM64 PE image has zero EntryPoint".into());
+                }
+                let entry: extern "C" fn() -> i32 = unsafe { std::mem::transmute(module.entry_va) };
+                Ok(entry())
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                let entry_ptr = module
+                    .aot_entry_ptr
+                    .ok_or_else(|| "missing ARM64 AOT entry point".to_string())?;
+                let mut ctx = Arm64WinContext::default();
+                let f: extern "C" fn(*mut Arm64WinContext) = unsafe { std::mem::transmute(entry_ptr) };
+                f(&mut ctx);
+                Ok(ctx.x[0] as i32)
+            }
         }
         other => Err(format!("unsupported architecture {other:?}")),
     }
