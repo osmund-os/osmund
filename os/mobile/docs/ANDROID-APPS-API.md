@@ -182,5 +182,8 @@ started again.
 
 | Request | Reply |
 | :--- | :--- |
-| `{"cmd": "status"}` | `{"ok": true, "android": {"state": "off", "message": "", "version": "16", "image": "...", "size": 2100000000}, "apps": 3}` |
+| `{"cmd": "status"}` | `{"ok": true, "android": {"state": "frozen", "message": "", "version": "16", "warm_ready": true, "warm_boot_ms": 12000, "last_freeze_us": 420, "last_thaw_us": 180}, "apps": 3}` |
+| `{"cmd": "android-warm"}` | `{"ok": true, "state": "frozen", "warm_boot_ms": 12000, "last_freeze_us": 420}`. Boots Android in the background and freezes it at 0% CPU until an app opens |
+| `{"cmd": "android-freeze"}` | `{"ok": true, "state": "frozen", "last_freeze_us": 420}`. Freezes the running Android container in RAM |
+| `{"cmd": "android-thaw"}` | `{"ok": true, "state": "on", "last_thaw_us": 180}`. Thaws a frozen Android container immediately |
 | `{"cmd": "android-stop"}` | `{"ok": true}`. Closes every Android app |

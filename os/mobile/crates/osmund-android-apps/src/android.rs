@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,20 @@ pub trait Android: Send + Sync {
     /// Is there an Android system on this phone at all?
     fn there(&self) -> bool;
     fn up(&self) -> bool;
+    /// Whether Android is booted and held frozen in RAM (0% CPU, ready for instant thaw).
+    fn frozen(&self) -> bool {
+        false
+    }
     /// Starts it, and waits until it is ready.
     fn start(&self) -> Result<()>;
+    /// Freezes the running Android container in RAM.
+    fn freeze(&self) -> Result<()> {
+        Ok(())
+    }
+    /// Thaws a frozen Android container so it resumes immediately.
+    fn thaw(&self) -> Result<()> {
+        Ok(())
+    }
     fn stop(&self) -> Result<()>;
     /// Installs packages that belong together. `told` hears how many bytes are across.
     fn install(&self, files: &[PathBuf], told: &mut dyn FnMut(u64)) -> Result<()>;
@@ -47,6 +60,8 @@ pub struct Boxed {
     /// What the first program in it is, with its arguments. It depends on the image.
     pub first: Vec<String>,
     pub running: Mutex<Option<Child>>,
+    /// True once `sys.boot_completed=1` has been observed for the current container instance.
+    pub booted: AtomicBool,
     pub base: u32,
     pub allowed: Allowed,
 }
@@ -70,6 +85,17 @@ fn failed(e: impl std::fmt::Display) -> Problem {
 }
 
 impl Boxed {
+    fn alive(&self) -> bool {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let up = running
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        if !up {
+            self.booted.store(false, Ordering::Release);
+        }
+        up
+    }
+
     fn inside(&self, user: u32, args: &[&str]) -> Command {
         let mut c = Command::new(&self.tool);
         c.args(["enter", NAME, &user.to_string(), "--"])
@@ -194,19 +220,51 @@ impl Android for Boxed {
     }
 
     fn up(&self) -> bool {
-        let ended = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-            .is_none_or(|c| !matches!(c.try_wait(), Ok(None)));
-        !ended
-            && self
-                .ask(SHELL, &["/system/bin/getprop", "sys.boot_completed"])
-                .is_ok_and(|s| s.trim() == "1")
+        if !self.alive() || self.frozen() {
+            return false;
+        }
+        if self.booted.load(Ordering::Acquire) {
+            return true;
+        }
+        let ready = self
+            .ask(SHELL, &["/system/bin/getprop", "sys.boot_completed"])
+            .is_ok_and(|s| s.trim() == "1");
+        if ready {
+            self.booted.store(true, Ordering::Release);
+        }
+        ready
+    }
+
+    fn frozen(&self) -> bool {
+        self.alive()
+            && self.booted.load(Ordering::Acquire)
+            && osmund_android_sandbox::cgroup::Group::named(NAME).is_ok_and(|g| g.is_frozen())
+    }
+
+    fn freeze(&self) -> Result<()> {
+        if !self.alive() {
+            return problem("android-not-ready", "Android is not running.");
+        }
+        osmund_android_sandbox::cgroup::Group::named(NAME)
+            .map_err(failed)?
+            .freeze(true)
+            .map_err(failed)
+    }
+
+    fn thaw(&self) -> Result<()> {
+        if !self.alive() {
+            return problem("android-not-ready", "Android is not running.");
+        }
+        osmund_android_sandbox::cgroup::Group::named(NAME)
+            .map_err(failed)?
+            .freeze(false)
+            .map_err(failed)
     }
 
     fn start(&self) -> Result<()> {
+        if self.frozen() {
+            return self.thaw();
+        }
         if self.up() {
             return Ok(());
         }
@@ -216,6 +274,7 @@ impl Android for Boxed {
                 .as_mut()
                 .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
             {
+                self.booted.store(false, Ordering::Release);
                 let mut c = Command::new(&self.tool);
                 c.args(["run", NAME, "--memory", "5000", "--image"])
                     .arg(&self.image)
@@ -230,14 +289,7 @@ impl Android for Boxed {
         }
         let end = Instant::now() + LONGEST_START;
         while !self.up() {
-            if Instant::now() > end
-                || self
-                    .running
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_mut()
-                    .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
-            {
+            if Instant::now() > end || !self.alive() {
                 return problem("android-not-ready", "Android did not start.");
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -254,6 +306,7 @@ impl Android for Boxed {
     }
 
     fn stop(&self) -> Result<()> {
+        self.booted.store(false, Ordering::Release);
         let _ = Command::new(&self.tool).args(["stop", NAME]).status();
         if let Some(mut c) = self
             .running
@@ -426,12 +479,7 @@ impl Android for Boxed {
     }
 
     fn look_after(&self) {
-        if self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-        {
+        if self.up() {
             let _ = self.cover();
         }
     }

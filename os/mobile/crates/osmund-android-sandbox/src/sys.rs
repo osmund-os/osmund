@@ -425,6 +425,29 @@ pub fn add_binder(control: &std::fs::File, name: &str) -> Result<()> {
     }
 }
 
+/// Freezes or thaws a process's binder transactions on a binder device (`BINDER_FREEZE`).
+pub fn binder_freeze(
+    binder: &std::fs::File,
+    pid: u32,
+    enable: bool,
+    timeout_ms: u32,
+) -> Result<()> {
+    #[repr(C)]
+    struct BinderFreezeInfo {
+        pid: u32,
+        enable: u32,
+        timeout_ms: u32,
+    }
+    const BINDER_FREEZE: u32 = 0x400C_620E;
+    let info = BinderFreezeInfo {
+        pid,
+        enable: u32::from(enable),
+        timeout_ms,
+    };
+    // SAFETY: info matches struct binder_freeze_info (12 bytes) and is read by the kernel.
+    check(unsafe { libc::ioctl(binder.as_raw_fd(), BINDER_FREEZE as _, &info) } as _).map(drop)
+}
+
 /// A new, empty folder in memory that is not attached anywhere, and may hold device nodes.
 pub fn new_folder() -> Result<OwnedFd> {
     // SAFETY: valid C strings; every result is a new descriptor that we own.

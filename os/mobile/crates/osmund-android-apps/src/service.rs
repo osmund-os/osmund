@@ -49,7 +49,6 @@ struct Question {
     answer: Option<Value>,
 }
 
-#[derive(Default)]
 struct State {
     apps: BTreeMap<String, Kept>,
     jobs: Vec<Job>,
@@ -58,6 +57,30 @@ struct State {
     badges: HashMap<String, u32>,
     android: (&'static str, String),
     last: u64,
+    last_active: Instant,
+    idle_freeze: Option<Duration>,
+    warm_boot_ms: Option<u64>,
+    last_freeze_us: Option<u64>,
+    last_thaw_us: Option<u64>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            apps: BTreeMap::new(),
+            jobs: Vec::new(),
+            questions: BTreeMap::new(),
+            running: BTreeMap::new(),
+            badges: HashMap::new(),
+            android: ("off", String::new()),
+            last: 0,
+            last_active: Instant::now(),
+            idle_freeze: Some(DEFAULT_IDLE_FREEZE),
+            warm_boot_ms: None,
+            last_freeze_us: None,
+            last_thaw_us: None,
+        }
+    }
 }
 
 pub struct Service {
@@ -69,10 +92,13 @@ pub struct Service {
     answered: Condvar,
     /// One change to Android's apps at a time.
     busy: Mutex<()>,
+    /// Serialises container start, warm-boot, freeze, thaw and stop.
+    lifecycle: Mutex<()>,
 }
 
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
 const FINISHED_STAYS: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_FREEZE: Duration = Duration::from_secs(30);
 
 fn now() -> u64 {
     SystemTime::now()
@@ -177,6 +203,7 @@ impl Service {
             state: Mutex::new(state),
             answered: Condvar::new(),
             busy: Mutex::new(()),
+            lifecycle: Mutex::new(()),
         });
         s.rules();
         s.tell();
@@ -288,9 +315,19 @@ impl Service {
         match text(q, "cmd")? {
             "status" => {
                 let s = self.state();
-                Ok(
-                    json!({"android": {"state": s.android.0, "message": s.android.1, "version": "16"}, "apps": s.apps.len()}),
-                )
+                let warm_ready = matches!(s.android.0, "on" | "frozen");
+                Ok(json!({
+                    "android": {
+                        "state": s.android.0,
+                        "message": s.android.1,
+                        "version": "16",
+                        "warm_ready": warm_ready,
+                        "warm_boot_ms": s.warm_boot_ms,
+                        "last_freeze_us": s.last_freeze_us,
+                        "last_thaw_us": s.last_thaw_us,
+                    },
+                    "apps": s.apps.len()
+                }))
             }
             "inspect" => self.inspect(Path::new(text(q, "path")?)),
             "install" => self.install(text(q, "path")?.into(), false),
@@ -404,10 +441,37 @@ impl Service {
                 Ok(json!({}))
             }
             "android-stop" => {
+                let _life = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
                 self.android.stop()?;
-                self.state().android = ("off", String::new());
-                self.state().running.clear();
+                let mut s = self.state();
+                s.android = ("off", String::new());
+                s.running.clear();
                 Ok(json!({}))
+            }
+            "android-warm" => {
+                self.warm_up()?;
+                let s = self.state();
+                Ok(json!({
+                    "state": s.android.0,
+                    "warm_boot_ms": s.warm_boot_ms,
+                    "last_freeze_us": s.last_freeze_us,
+                }))
+            }
+            "android-freeze" => {
+                self.freeze_now()?;
+                let s = self.state();
+                Ok(json!({
+                    "state": s.android.0,
+                    "last_freeze_us": s.last_freeze_us,
+                }))
+            }
+            "android-thaw" => {
+                self.thaw_now()?;
+                let s = self.state();
+                Ok(json!({
+                    "state": s.android.0,
+                    "last_thaw_us": s.last_thaw_us,
+                }))
             }
             _ => problem("bad-request", "There is no such request."),
         }
@@ -440,9 +504,36 @@ impl Service {
         }
     }
 
+    /// Configures how long Android stays thawed with no open windows before auto-freezing.
+    /// `None` (or zero duration) disables automatic idle freezing.
+    pub fn set_idle_freeze(&self, after: Option<Duration>) {
+        self.state().idle_freeze = after.filter(|d| !d.is_zero());
+    }
+
+    fn has_active_work(s: &State) -> bool {
+        !s.running.is_empty()
+            || s.jobs.iter().any(|j| j.end.is_none())
+            || s.questions.values().any(|q| q.answer.is_none())
+    }
+
     fn android_up(&self) -> Result<()> {
+        let _life = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if self.android.frozen() {
+            let began = Instant::now();
+            self.android.thaw()?;
+            let elapsed = began.elapsed().as_micros() as u64;
+            let mut s = self.state();
+            s.android = ("on", String::new());
+            s.last_active = Instant::now();
+            s.last_thaw_us = Some(elapsed);
+            drop(s);
+            self.tell();
+            return Ok(());
+        }
         if self.android.up() {
-            self.state().android = ("on", String::new());
+            let mut s = self.state();
+            s.android = ("on", String::new());
+            s.last_active = Instant::now();
             return Ok(());
         }
         if !self.android.there() {
@@ -450,13 +541,128 @@ impl Service {
         }
         self.state().android = ("starting", String::new());
         self.tell();
+        let began = Instant::now();
         let r = self.android.start();
-        self.state().android = match &r {
-            Ok(()) => ("on", String::new()),
-            Err(e) => ("failed", e.message.clone()),
-        };
+        let elapsed_ms = began.elapsed().as_millis() as u64;
+        {
+            let mut s = self.state();
+            s.android = match &r {
+                Ok(()) => {
+                    s.last_active = Instant::now();
+                    s.warm_boot_ms = Some(elapsed_ms);
+                    ("on", String::new())
+                }
+                Err(e) => ("failed", e.message.clone()),
+            };
+        }
         self.tell();
         r
+    }
+
+    /// Boots Android in the background and immediately freezes it at 0% CPU if idle.
+    pub fn warm_up(&self) -> Result<()> {
+        let _life = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.android.there() {
+            return Ok(());
+        }
+        if self.android.frozen() {
+            self.state().android = ("frozen", String::new());
+            self.tell();
+            return Ok(());
+        }
+        if self.android.up() {
+            self.state().android = ("on", String::new());
+            self.tell();
+            return Ok(());
+        }
+        self.state().android = ("starting", String::new());
+        self.tell();
+        let began = Instant::now();
+        if let Err(e) = self.android.start() {
+            self.state().android = ("failed", e.message.clone());
+            self.tell();
+            return Err(e);
+        }
+        let boot_ms = began.elapsed().as_millis() as u64;
+        let active = {
+            let mut s = self.state();
+            s.warm_boot_ms = Some(boot_ms);
+            s.last_active = Instant::now();
+            Self::has_active_work(&s)
+        };
+        if active {
+            self.state().android = ("on", String::new());
+            self.tell();
+            return Ok(());
+        }
+        let f0 = Instant::now();
+        match self.android.freeze() {
+            Ok(()) => {
+                let mut s = self.state();
+                s.last_freeze_us = Some(f0.elapsed().as_micros() as u64);
+                s.android = ("frozen", String::new());
+            }
+            Err(_) => {
+                // Keep Android running if freezing fails; apps still launch instantly.
+                self.state().android = ("on", String::new());
+            }
+        }
+        self.tell();
+        Ok(())
+    }
+
+    /// Freezes a running Android container immediately.
+    pub fn freeze_now(&self) -> Result<()> {
+        let _life = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if self.android.frozen() {
+            self.state().android = ("frozen", String::new());
+            self.tell();
+            return Ok(());
+        }
+        if !self.android.up() {
+            return problem("android-not-ready", "Android is not running.");
+        }
+        let f0 = Instant::now();
+        self.android.freeze()?;
+        let elapsed = f0.elapsed().as_micros() as u64;
+        {
+            let mut s = self.state();
+            s.last_freeze_us = Some(elapsed);
+            s.android = ("frozen", String::new());
+        }
+        self.tell();
+        Ok(())
+    }
+
+    /// Thaws a frozen Android container (or boots it if stopped).
+    pub fn thaw_now(&self) -> Result<()> {
+        self.android_up()
+    }
+
+    /// Freezes Android automatically once it has been idle with no windows open.
+    /// Uses `try_lock` so it never contends with an incoming app launch.
+    pub fn maybe_freeze_idle(&self) {
+        let Ok(_life) = self.lifecycle.try_lock() else {
+            return;
+        };
+        let should = {
+            let s = self.state();
+            let Some(limit) = s.idle_freeze else {
+                return;
+            };
+            !Self::has_active_work(&s) && s.last_active.elapsed() >= limit
+        };
+        if !should || !self.android.up() || self.android.frozen() {
+            return;
+        }
+        let f0 = Instant::now();
+        if self.android.freeze().is_ok() {
+            let mut s = self.state();
+            s.last_freeze_us = Some(f0.elapsed().as_micros() as u64);
+            s.android = ("frozen", String::new());
+            drop(s);
+            self.tell();
+        }
     }
 
     fn one(&self, package: &str) -> Result<Value> {
@@ -860,7 +1066,17 @@ impl Service {
     }
 
     pub fn windows(&self, running: BTreeMap<String, u32>) {
-        let changed = std::mem::replace(&mut self.state().running, running.clone()) != running;
+        let mut s = self.state();
+        let changed = s.running != running;
+        let had = !s.running.is_empty();
+        let has = !running.is_empty();
+        if changed {
+            s.running = running;
+        }
+        if has || (had && !has) {
+            s.last_active = Instant::now();
+        }
+        drop(s);
         if changed {
             self.tell();
         }

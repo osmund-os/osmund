@@ -11,11 +11,13 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "Usage:
   android-apps ask                       one request as JSON on standard input, see ANDROID-APPS-API.md
   android-apps start PACKAGE             opens an app
+  android-apps warm|freeze|thaw          manages the warm Android container
   android-apps serve                     the service behind both, as root
   android-apps files RULES AT BASE       the file server alone: each line on standard input reads RULES again";
 
@@ -120,6 +122,7 @@ fn serve() -> std::result::Result<(), String> {
             .map(Into::into)
             .collect(),
         running: Mutex::default(),
+        booted: AtomicBool::new(false),
         base,
         allowed: allowed.clone(),
     };
@@ -136,6 +139,35 @@ fn serve() -> std::result::Result<(), String> {
         Box::new(move |r| files.change(r)),
     )
     .map_err(|e| e.message)?;
+
+    let idle_secs: u64 = std::env::var("OSMUND_ANDROID_IDLE_FREEZE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    s.set_idle_freeze(if idle_secs == 0 {
+        None
+    } else {
+        Some(std::time::Duration::from_secs(idle_secs))
+    });
+
+    let warm_enabled = std::env::var("OSMUND_ANDROID_WARM")
+        .map(|v| !matches!(v.as_str(), "0" | "false" | "no" | "off"))
+        .unwrap_or(true);
+    if warm_enabled {
+        let delay_secs: u64 = std::env::var("OSMUND_ANDROID_WARM_DELAY_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5);
+        let warm = s.clone();
+        std::thread::spawn(move || {
+            if delay_secs > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(delay_secs));
+            }
+            if let Err(e) = warm.warm_up() {
+                eprintln!("android-apps: warm-boot failed: {}", e.message);
+            }
+        });
+    }
 
     // Which windows are open is for the phone's session to say, and it writes it down
     let (me, list) = (
@@ -156,6 +188,7 @@ fn serve() -> std::result::Result<(), String> {
             ))
         });
         me.windows(ours.collect());
+        me.maybe_freeze_idle();
         beat += 1;
         if beat.is_multiple_of(10) {
             me.look_after();
@@ -204,6 +237,9 @@ fn main() {
         ["start", package] => {
             print_answer(&json!({"cmd": "start", "package": package}).to_string())
         }
+        ["warm"] => print_answer(&json!({"cmd": "android-warm"}).to_string()),
+        ["freeze"] => print_answer(&json!({"cmd": "android-freeze"}).to_string()),
+        ["thaw"] => print_answer(&json!({"cmd": "android-thaw"}).to_string()),
         ["inspect", path] => {
             let work = std::env::temp_dir().join(format!("osmund-apk-{}", std::process::id()));
             let a = apk::inspect(Path::new(path), &work);

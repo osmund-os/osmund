@@ -1,13 +1,17 @@
 [Unit]
-Description=Android apps: installing them, their permissions and their files
+Description=Android apps: warm-boot container, permissions and files
 After=local-fs.target
-# Android itself only starts when an app is opened. Without an image there is nothing to do
+# Warm-boots Android once in the background and freezes it at 0% CPU until an app is opened.
+# Without an image on disk there is nothing to boot.
 ConditionPathExists=/usr/local/bin/osmund-android-sandbox
 
 [Service]
 Type=simple
 Environment=OSMUND_HOME=/root
 Environment=XDG_RUNTIME_DIR=/run/osmund-phone
+Environment=OSMUND_ANDROID_WARM=1
+Environment=OSMUND_ANDROID_WARM_DELAY_SECS=5
+Environment=OSMUND_ANDROID_IDLE_FREEZE_SECS=30
 ExecStart=/usr/local/bin/osmund-android-apps serve
 RuntimeDirectory=osmund-android
 RuntimeDirectoryMode=0711

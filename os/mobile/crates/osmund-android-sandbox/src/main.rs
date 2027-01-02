@@ -12,7 +12,8 @@ const USAGE: &str = "Usage:
       [--device /dev/NAME:USER ...] -- PROGRAM [ARGS]
   osmund-android-sandbox enter NAME USER -- PROGRAM [ARGS]
   osmund-android-sandbox place NAME FOLDER AT...
-  osmund-android-sandbox freeze|thaw|stop|state|first NAME";
+  osmund-android-sandbox freeze|thaw NAME [--timing]
+  osmund-android-sandbox stop|state|first NAME";
 
 fn run(args: &[String]) -> Result<i32, String> {
     let (what, name) = match args {
@@ -21,7 +22,15 @@ fn run(args: &[String]) -> Result<i32, String> {
     };
     match (what, args.len()) {
         ("freeze", 2) => Group::named(name)?.freeze(true).map(|_| 0),
+        ("freeze", 3) if args[2] == "--timing" => Group::named(name)?.freeze_timed(true).map(|d| {
+            println!("frozen in {:.3} ms", d.as_secs_f64() * 1000.0);
+            0
+        }),
         ("thaw", 2) => Group::named(name)?.freeze(false).map(|_| 0),
+        ("thaw", 3) if args[2] == "--timing" => Group::named(name)?.freeze_timed(false).map(|d| {
+            println!("thawed in {:.3} ms", d.as_secs_f64() * 1000.0);
+            0
+        }),
         ("stop", 2) => Group::named(name)?.kill().map(|_| 0),
         ("state", 2) => launch::state(name).map(|s| {
             println!("{s}");

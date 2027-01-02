@@ -250,6 +250,10 @@ impl Make {
 #[derive(Default)]
 struct Pretend {
     up: Mutex<bool>,
+    frozen: Mutex<bool>,
+    starts: Mutex<u32>,
+    freezes: Mutex<u32>,
+    thaws: Mutex<u32>,
     apps: Mutex<BTreeMap<String, u32>>,
     said: Mutex<Vec<String>>,
 }
@@ -259,14 +263,30 @@ impl Android for Pretend {
         true
     }
     fn up(&self) -> bool {
-        *self.up.lock().unwrap()
+        *self.up.lock().unwrap() && !*self.frozen.lock().unwrap()
+    }
+    fn frozen(&self) -> bool {
+        *self.frozen.lock().unwrap()
     }
     fn start(&self) -> Result<()> {
         *self.up.lock().unwrap() = true;
+        *self.frozen.lock().unwrap() = false;
+        *self.starts.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn freeze(&self) -> Result<()> {
+        *self.frozen.lock().unwrap() = true;
+        *self.freezes.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn thaw(&self) -> Result<()> {
+        *self.frozen.lock().unwrap() = false;
+        *self.thaws.lock().unwrap() += 1;
         Ok(())
     }
     fn stop(&self) -> Result<()> {
         *self.up.lock().unwrap() = false;
+        *self.frozen.lock().unwrap() = false;
         Ok(())
     }
     fn install(&self, files: &[PathBuf], told: &mut dyn FnMut(u64)) -> Result<()> {
@@ -924,4 +944,68 @@ fn nonsense_requests_are_answered() {
     ] {
         assert_eq!(p.ask(q.clone())["error"], "bad-request", "{q}");
     }
+}
+
+#[test]
+fn warm_boot_freezes_and_tap_thaws_without_rebooting() {
+    let p = Phone::new();
+    p.install(&make());
+    assert_eq!(p.ask(json!({"cmd": "android-stop"}))["ok"], true);
+    assert_eq!(*p.android.starts.lock().unwrap(), 1);
+
+    // Background warm-boot starts Android once and immediately freezes it at 0% CPU.
+    let w = p.ask(json!({"cmd": "android-warm"}));
+    assert_eq!(w["ok"], true, "{w}");
+    assert_eq!(w["state"], "frozen");
+    assert_eq!(*p.android.starts.lock().unwrap(), 2);
+    assert_eq!(*p.android.freezes.lock().unwrap(), 1);
+    assert_eq!(p.told()["android"]["state"], "frozen");
+
+    let st = p.ask(json!({"cmd": "status"}));
+    assert_eq!(st["android"]["state"], "frozen");
+    assert_eq!(st["android"]["warm_ready"], true);
+
+    // Tapping an app thaws without rebooting.
+    let open = p.ask(json!({"cmd": "start", "package": "org.example.app"}));
+    assert_eq!(open["ok"], true, "{open}");
+    assert_eq!(*p.android.starts.lock().unwrap(), 2, "must not reboot");
+    assert_eq!(*p.android.thaws.lock().unwrap(), 1, "must thaw once");
+    assert_eq!(p.told()["android"]["state"], "on");
+
+    // Second tap (warm switch) does not thaw or reboot again.
+    let open2 = p.ask(json!({"cmd": "start", "package": "org.example.app"}));
+    assert_eq!(open2["ok"], true, "{open2}");
+    assert_eq!(*p.android.starts.lock().unwrap(), 2);
+    assert_eq!(*p.android.thaws.lock().unwrap(), 1);
+}
+
+#[test]
+fn idle_auto_freeze_waits_until_windows_close() {
+    let p = Phone::new();
+    p.install(&make());
+    p.s.set_idle_freeze(Some(Duration::from_millis(20)));
+
+    // Open a window: must stay thawed even past the idle timeout.
+    p.s.windows(BTreeMap::from([("org.example.app".into(), 4242)]));
+    std::thread::sleep(Duration::from_millis(35));
+    p.s.maybe_freeze_idle();
+    assert_eq!(p.told()["android"]["state"], "on");
+    assert!(!p.android.frozen());
+
+    // Close the window: once idle timeout elapses, auto-freeze kicks in.
+    p.s.windows(BTreeMap::new());
+    p.s.maybe_freeze_idle();
+    assert!(!p.android.frozen(), "does not freeze immediately on close");
+    std::thread::sleep(Duration::from_millis(35));
+    p.s.maybe_freeze_idle();
+    assert!(p.android.frozen());
+    assert_eq!(p.told()["android"]["state"], "frozen");
+
+    // Explicit thaw / freeze commands work cleanly.
+    let t = p.ask(json!({"cmd": "android-thaw"}));
+    assert_eq!(t["ok"], true, "{t}");
+    assert_eq!(t["state"], "on");
+    let f = p.ask(json!({"cmd": "android-freeze"}));
+    assert_eq!(f["ok"], true, "{f}");
+    assert_eq!(f["state"], "frozen");
 }
