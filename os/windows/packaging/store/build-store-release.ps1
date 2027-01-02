@@ -73,6 +73,8 @@ function Invoke-AzureTrustedSign {
 # 1. Optional pre-installer Authenticode signing of payload binaries
 if ($Sign) {
     $payloadBins = @(
+        (Join-Path $RepoRoot "dist\windows\osmund-wm-win.exe"),
+        (Join-Path $RepoRoot "dist\windows\osmund-shell.exe"),
         (Join-Path $RepoRoot "dist\windows\osmund-win.exe"),
         (Join-Path $RepoRoot "dist\windows\osmund.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win.exe"),
@@ -81,6 +83,8 @@ if ($Sign) {
         (Join-Path $RepoRoot "dist\windows\osmund-win-files.exe"),
         (Join-Path $RepoRoot "dist\windows\OSmundCredentialProvider.dll"),
         (Join-Path $RepoRoot "dist\windows\ObuntuCredentialProvider.dll"),
+        (Join-Path $RepoRoot "dist\bundle\osmund-wm-win.exe"),
+        (Join-Path $RepoRoot "dist\bundle\osmund-shell.exe"),
         (Join-Path $RepoRoot "dist\bundle\quickshell.exe"),
         (Join-Path $RepoRoot "dist\bundle\qs.exe"),
         (Join-Path $RepoRoot "dist\bundle\flea.exe"),

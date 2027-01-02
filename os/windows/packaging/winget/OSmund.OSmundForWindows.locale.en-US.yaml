@@ -11,23 +11,28 @@ PackageName: OSmund for Windows
 PackageUrl: https://osmund.uk
 License: MIT
 LicenseUrl: https://github.com/osmund-os/osmund/blob/main/LICENSE
-ShortDescription: "OSmund for Windows: native Rust tiling WM, shared Qt6/QML desktop shell, GPUI Flea file manager, local AI MCP, and Windows optimization that keeps Defender, Firewall and updates on."
+ShortDescription: "OSmund for Windows: Bloodlang tiling WM & desktop shell, GPUI Flea file manager, PQC/CE+ audits, and reversible Explorer-free desktop."
 Description: >-
-  OSmund for Windows brings the OSmund desktop experience (Hyprland-style tiling WM,
-  shared Qt6/QML TopBar/Dock/QuickPanel/App Center/Security Center, real GPUI Flea
-  file manager, human-first local AI MCP with 2.5s pre-takeover grace countdown,
-  and optional zero-WSL command shims) natively to Windows 10/11 while keeping
-  Windows Defender, Firewall, UAC, BitLocker, Secure Boot, and Windows Update 100% intact.
+  OSmund for Windows brings the Bloodlang-first OSmund desktop (`osmund-wm-win.exe` WM and
+  `osmund-shell.exe` shell managed by the `osmund-win-shell.exe` supervisor with automatic
+  crash-to-Explorer fallback, per-user `--ipc-token` WM ACL, shared Qt6/QML fallback, and
+  Flea `flea-gui.exe` / `osmund-win-files.exe` file manager) natively to Windows 10/11 alongside
+  post-quantum cryptography checks (`osmund pqc`, `osmund audit --pqc`), Cyber Essentials Plus
+  hardening (`osmund audit --ce-plus`, `osmund privacy`), declarative layouts with `flea-layout.json`,
+  and clean UAC-safe rollback to `explorer.exe` while keeping Windows Defender, Firewall, UAC,
+  BitLocker, Secure Boot, Windows Hello, and Windows Update 100% intact.
   Includes backward-compatible `obuntu-win` aliases for seamless upgrades from Obuntu for Windows.
 Moniker: osmund-win
 Tags:
   - osmund
+  - bloodlang
   - desktop
   - tiling
   - window-manager
   - quickshell
   - hyprland
   - flea
+  - pqc
   - debloat
   - privacy
   - rust

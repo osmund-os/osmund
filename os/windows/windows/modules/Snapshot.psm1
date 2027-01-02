@@ -120,28 +120,56 @@ function New-ObuntuSnapshot {
     return $snapDir
 }
 
+function Test-OsmundSnapshotIsAdmin {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($id)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
 function Restore-ObuntuShellOnly {
     [CmdletBinding()]
     param([switch]$DryRun)
 
-    $winlogon = "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-    $dirOpen  = "HKCU:\Software\Classes\Directory\shell\open\command"
+    $winlogon     = "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+    $hklmWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+    $runKey       = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    $dirOpen      = "HKCU:\Software\Classes\Directory\shell\open\command"
 
     if ($DryRun) {
         Write-Host "[dry-run] Would remove custom HKCU Winlogon\Shell override (restoring explorer.exe)" -ForegroundColor DarkGray
-        Write-Host "[dry-run] Would remove custom HKCU Directory\shell\open\command override" -ForegroundColor DarkGray
+        Write-Host "[dry-run] Would remove HKCU Run\OSmundShell and custom Directory\shell\open\command override" -ForegroundColor DarkGray
+        Write-Host "[dry-run] Would restore HKLM Winlogon\AutoRestartShell=1 if elevated (no UAC error if standard user)" -ForegroundColor DarkGray
         return
     }
 
     if (Test-Path $winlogon) {
         Remove-ItemProperty -Path $winlogon -Name "Shell" -ErrorAction SilentlyContinue
     }
+    if (Test-Path $runKey) {
+        Remove-ItemProperty -Path $runKey -Name "OSmundShell" -ErrorAction SilentlyContinue
+    }
     if (Test-Path $dirOpen) {
         Remove-Item -Path $dirOpen -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-OsmundSnapshotIsAdmin) {
+        if (Test-Path $hklmWinlogon) {
+            Set-ItemProperty -Path $hklmWinlogon -Name "AutoRestartShell" -Value 1 -Type DWord -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($taskName in @("OSmundShellWatchdog", "ObuntuWinShellWatchdog")) {
+        try { & schtasks.exe /Delete /TN $taskName /F *> $null } catch { }
+    }
 
-    # Stop custom Obuntu shell/WM if running and ensure explorer.exe is up
-    Get-Process -Name "osmund-win-wm", "osmund-win-shell" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Stop Bloodlang WM/Shell, supervisor, and legacy fallback if running, then ensure explorer.exe is up
+    Get-Process -Name "osmund-wm-win", "osmund-shell", "osmund-win-wm", "osmund-win-shell", "obuntu-win-shell", "quickshell" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    if ($env:LOCALAPPDATA) {
+        $tokenFile = Join-Path $env:LOCALAPPDATA "OSmund\current\wm-ipc.token"
+        if (Test-Path $tokenFile) { Remove-Item -Path $tokenFile -Force -ErrorAction SilentlyContinue }
+    }
     if (-not (Get-Process -Name "explorer" -ErrorAction SilentlyContinue)) {
         Start-Process "explorer.exe"
     }
@@ -173,14 +201,25 @@ function Restore-ObuntuSnapshot {
 
     Write-Host "[restore] Restoring from snapshot: $SnapshotPath" -ForegroundColor Cyan
 
-    # 1. Restore shell override first so desktop is always safe
+    # 1. Restore shell override first so desktop is always safe (never leave a broken Winlogon\Shell)
     $shellJson = Join-Path $SnapshotPath "shell.json"
     if (Test-Path $shellJson) {
         $shellInfo = Get-Content $shellJson -Raw | ConvertFrom-Json
         if ([string]::IsNullOrWhiteSpace($shellInfo.user_shell)) {
             Restore-ObuntuShellOnly -DryRun:$DryRun
         } elseif (-not $DryRun) {
-            Set-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "Shell" -Value $shellInfo.user_shell
+            $trimmedShell = $shellInfo.user_shell.Trim()
+            $shellExePath = if ($trimmedShell.StartsWith('"') -and $trimmedShell.IndexOf('"', 1) -gt 1) {
+                $trimmedShell.Substring(1, $trimmedShell.IndexOf('"', 1) - 1)
+            } else {
+                ($trimmedShell -split '\s+')[0]
+            }
+            if ((Test-Path $shellExePath) -or $shellExePath -match '^(?i)explorer(\.exe)?$') {
+                Set-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "Shell" -Value $shellInfo.user_shell
+            } else {
+                Write-Warning "[restore] Saved Winlogon\Shell target '$shellExePath' no longer exists; restoring stock explorer.exe instead."
+                Restore-ObuntuShellOnly
+            }
         }
     } else {
         Restore-ObuntuShellOnly -DryRun:$DryRun

@@ -1,8 +1,11 @@
 ; OSmund for Windows — Inno Setup 6 System-Wide Installer (WinGet & Microsoft Store ready)
 ; Installs read-only binaries into C:\Program Files\OSmund\bin\ (Admin-owned ACL)
-; including primary `osmund-win.exe` + backward-compatible `obuntu-win.exe` & `osmund.cmd` shims,
-; and packages canonical `core/ui/quickshell/` 1:1 directly from the OSmund monorepo (zero sync scripts).
-; Uninstall automatically restores explorer.exe cleanly.
+; including Bloodlang primary WM (`osmund-wm-win.exe`) & Shell (`osmund-shell.exe`),
+; supervisor (`osmund-win-shell.exe`), CLI (`osmund-win.exe` / `osmund.exe`),
+; Flea (`flea-gui.exe` / `osmund-win-files.exe`), legacy fallback (`osmund-win-wm.exe`),
+; backward-compatible `obuntu-win.exe` & `osmund.cmd` shims, and rollback scripts.
+; Packages canonical `core/ui/quickshell/` 1:1 directly from the OSmund monorepo (zero sync scripts).
+; Uninstall automatically restores explorer.exe cleanly and removes any Winlogon\Shell override.
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.2.0"
@@ -72,15 +75,24 @@ Name: "debsupport"; Description: "Optional: Enable native zero-WSL .deb & CLI sh
 Name: "launchsetup"; Description: "Open interactive {#MyShortName} Setup Wizard after install (opt-in desktop, slimming & fast boot)"; Flags: checkedonce
 
 [Files]
+; Primary Bloodlang WM & Shell (`osmund-wm-win.exe` + `osmund-shell.exe`)
+Source: "..\..\dist\windows\osmund-wm-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\dist\windows\osmund-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\dist\bundle\osmund-wm-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\dist\bundle\osmund-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 ; Core OSmund for Windows native Rust binaries (built in os\windows\dist\windows\)
 Source: "..\..\dist\windows\osmund-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; Native `osmund.exe` PE alias (invoked directly by `osmund-doctor-core` playbooks & CLI spec)
 Source: "..\..\dist\windows\osmund.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; Backward-compatible `obuntu-win.exe` alias binary for existing scripts/scheduled tasks/MCP configs
 Source: "..\..\dist\windows\obuntu-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+; Supervisor (`osmund-win-shell.exe`), legacy fallback WM (`osmund-win-wm.exe`), and Flea file manager (`flea-gui.exe` / `osmund-win-files.exe`)
 Source: "..\..\dist\windows\osmund-win-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\dist\windows\osmund-win-wm.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\dist\windows\osmund-win-files.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\dist\bundle\flea-gui.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+; Standalone UAC-safe rollback script (restores explorer.exe or legacy fallback without breaking Winlogon\Shell)
+Source: "..\..\scripts\rollback-osmund-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 ; CLI shims (`osmund.cmd` for cross-OS CLI spec parity + `obuntu-win.cmd` legacy safety alias)
 Source: "..\shims\osmund.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\shims\obuntu-win.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
@@ -123,6 +135,29 @@ Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "shell restore"; Flags: runhi
 [Code]
 const
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  WinlogonKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  DirOpenKey = 'Software\Classes\Directory\shell\open\command';
+
+procedure RestoreWinlogonShellSafe();
+var
+  ShellVal, LowerVal, DirCmd, LowerDirCmd: string;
+begin
+  if RegQueryStringValue(HKEY_CURRENT_USER, WinlogonKey, 'Shell', ShellVal) then
+  begin
+    LowerVal := Lowercase(Trim(ShellVal));
+    if (LowerVal = '') or (Pos('osmund', LowerVal) > 0) or (Pos('obuntu', LowerVal) > 0) then
+      RegDeleteValue(HKEY_CURRENT_USER, WinlogonKey, 'Shell');
+  end;
+  RegWriteDWordValue(HKEY_LOCAL_MACHINE, WinlogonKey, 'AutoRestartShell', 1);
+  RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'OSmundShell');
+  if RegQueryStringValue(HKEY_CURRENT_USER, DirOpenKey, '', DirCmd) then
+  begin
+    LowerDirCmd := Lowercase(Trim(DirCmd));
+    if (Pos('osmund-win-files', LowerDirCmd) > 0) or (Pos('flea-gui', LowerDirCmd) > 0) then
+      RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, DirOpenKey);
+  end;
+end;
 
 procedure AddToSystemPath(Dir: string);
 var
@@ -166,6 +201,11 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    RestoreWinlogonShellSafe();
   if CurUninstallStep = usPostUninstall then
+  begin
+    RestoreWinlogonShellSafe();
     RemoveFromSystemPath(ExpandConstant('{app}\bin'));
+  end;
 end;
