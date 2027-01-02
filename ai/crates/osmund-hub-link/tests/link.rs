@@ -1150,3 +1150,147 @@ fn scripts_that_settings_name_are_marked() {
     assert!(diff.at_desk.contains("tools/fmt"), "{}", diff.at_desk);
     assert_eq!(code(apply(&c, &id)), Code::NotAllowed);
 }
+
+#[test]
+fn desk_profile_box_mounts_toolchains_git_env_and_instructions_safely() {
+    if !Command::new("bwrap").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    let probe = Command::new("bwrap")
+        .args(["--unshare-user", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--", "/bin/true"])
+        .output();
+    if !matches!(probe, Ok(ref o) if o.status.success()) {
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("osmund-hub-link-desk-box-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let proj = base.join("proj");
+    let kept = base.join("kept");
+    let runtime = base.join("runtime");
+    let victim = base.join("host-victim.txt");
+    for d in [
+        home.join(".local/bin"),
+        home.join(".rustup"),
+        home.join(".cargo/bin"),
+        home.join(".cargo/registry"),
+        home.join(".bun/bin"),
+        home.join(".local/share/uv/python"),
+        home.join(".claude"),
+        proj.clone(),
+        runtime.clone(),
+    ] {
+        fs::create_dir_all(&d).unwrap();
+    }
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&victim, "HOST_UNTOUCHED").unwrap();
+    fs::write(home.join(".cargo/bin/fake-cargo"), "#!/bin/sh\necho CARGO_OK\n").unwrap();
+    fs::set_permissions(home.join(".cargo/bin/fake-cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(home.join(".cargo/credentials.toml"), "secret = 'never'\n").unwrap();
+    fs::write(home.join(".cargo/registry/index"), "no-mount\n").unwrap();
+    fs::write(home.join(".claude/CLAUDE.md"), "DESK_PERSONAL_RULES\n").unwrap();
+    fs::write(home.join(".claude/.credentials.json"), "{\"claudeAiOauth\":{\"accessToken\":\"host-only\"}}\n").unwrap();
+    fs::write(home.join(".gitconfig"), "[user]\n\tname = Desk Author\n\temail = desk@example.invalid\n").unwrap();
+    let probe_bin = home.join(".local/bin/uv");
+    fs::write(&probe_bin, "#!/bin/sh\necho UV_LENT_OK\n").unwrap();
+    fs::set_permissions(&probe_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let script = r#"
+set -eu
+echo "RUSTUP=$RUSTUP_HOME"
+echo "UV_PY=$UV_PYTHON_INSTALL_DIR"
+echo "CARGO_OUT=$(fake-cargo)"
+echo "UV_OUT=$(uv)"
+echo "GIT_NAME=$(git config user.name)"
+echo "GIT_EMAIL=$(git config user.email)"
+echo "CLAUDE_MD=$(cat /home/dev/.claude/CLAUDE.md)"
+test ! -e /home/dev/.gitconfig
+test ! -e "$HOME/.claude/.credentials.json"
+if touch /home/dev/.claude/CLAUDE.md 2>/dev/null; then
+  echo "CLAUDE_MD_WRITABLE_FAIL"
+  exit 1
+fi
+echo "CLAUDE_MD_RO=1"
+if test -e "$1/.cargo/credentials.toml" || test -e "$1/.cargo/registry"; then
+  echo "CARGO_LEAK_FAIL"
+  exit 1
+fi
+echo "NO_CARGO_REGISTRY=1"
+"#;
+
+    let out = Command::new(env!("CARGO_BIN_EXE_osmund-hub-link"))
+        .env("HOME", &home)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .args([
+            "box",
+            "--profile",
+            "desk",
+            "--folder",
+            proj.to_str().unwrap(),
+            "--kept",
+            kept.to_str().unwrap(),
+            "--sign-in",
+            "ollama=http://127.0.0.1:11434",
+            "--allow",
+            "docs.rs",
+            "--",
+            "sh",
+            "-c",
+            script,
+            "desk-test",
+            home.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run osmund-hub-link box --profile desk");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "desk box failed:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("CARGO_OUT=CARGO_OK"), "stdout:\n{stdout}");
+    assert!(stdout.contains("UV_OUT=UV_LENT_OK"), "stdout:\n{stdout}");
+    assert!(stdout.contains("GIT_NAME=Desk Author"), "stdout:\n{stdout}");
+    assert!(stdout.contains("GIT_EMAIL=desk@example.invalid"), "stdout:\n{stdout}");
+    assert!(stdout.contains("CLAUDE_MD=DESK_PERSONAL_RULES"), "stdout:\n{stdout}");
+    assert!(stdout.contains("CLAUDE_MD_RO=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("NO_CARGO_REGISTRY=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("RUSTUP=") && stdout.contains(".rustup"), "stdout:\n{stdout}");
+    assert!(stdout.contains("UV_PY=") && stdout.contains(".local/share/uv/python"), "stdout:\n{stdout}");
+    assert!(!kept.join("home/.gitconfig").exists(), "kept/home/.gitconfig must never be created");
+
+    // Plant a symlink inside kept/home/.claude before run 2: box must refuse cleanly and leave host victim untouched
+    let kept_claude = kept.join("home/.claude");
+    let _ = fs::remove_dir_all(&kept_claude);
+    std::os::unix::fs::symlink(&victim, &kept_claude).unwrap();
+
+    let run2 = Command::new(env!("CARGO_BIN_EXE_osmund-hub-link"))
+        .env("HOME", &home)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .args([
+            "box",
+            "--profile",
+            "desk",
+            "--folder",
+            proj.to_str().unwrap(),
+            "--kept",
+            kept.to_str().unwrap(),
+            "--sign-in",
+            "ollama=http://127.0.0.1:11434",
+            "--",
+            "sh",
+            "-c",
+            "true",
+        ])
+        .output()
+        .expect("run 2 with planted symlink");
+    assert!(!run2.status.success(), "run 2 must fail closed when kept/home/.claude is a symlink");
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "HOST_UNTOUCHED");
+
+    let _ = fs::remove_dir_all(&base);
+}

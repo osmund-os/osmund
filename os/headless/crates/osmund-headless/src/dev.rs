@@ -154,7 +154,7 @@ pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
     })
 }
 
-fn site(name: &str) -> Result<String, String> {
+pub fn site(name: &str) -> Result<String, String> {
     let bare = name.strip_prefix("*.").unwrap_or(name);
     let fine = bare.contains('.')
         && bare
@@ -458,6 +458,8 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     for t in &p.toolchains {
         if t.ends_with(".rustup") {
             set.push(("RUSTUP_HOME", t.display().to_string()));
+        } else if t.ends_with(".local/share/uv/python") {
+            set.push(("UV_PYTHON_INSTALL_DIR", t.display().to_string()));
         } else {
             path = format!("{}:{path}", t.display());
         }
@@ -703,6 +705,8 @@ pub struct ThreadBox {
     pub read_only: bool,
     /// Programs to lend: (outside, name inside)
     pub tools: Vec<(PathBuf, String)>,
+    /// Read-only toolchains at their host paths (never `~/.cargo` or `~/.cargo/registry`)
+    pub toolchains: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
     /// Optional `(user.name, user.email)` passed via `GIT_CONFIG_*` env vars (never written to `kept/home`)
     pub git_identity: Option<(String, String)>,
@@ -753,6 +757,17 @@ pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
     {
         return Err("the folder to start in lies outside the project".into());
     }
+    let toolchains = t
+        .toolchains
+        .iter()
+        .map(|p| {
+            let p = real(p)?;
+            if !p.is_dir() {
+                return Err(format!("{} is not a directory", p.display()));
+            }
+            Ok(p)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let o = DevOptions {
         folder: project.clone(),
         sites: t.sites,
@@ -761,7 +776,7 @@ pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
         memory_mb: 8192,
         command: t.command,
     };
-    start(o, project, &t.kept, uid, t.tools, Vec::new(), extra)
+    start(o, project, &t.kept, uid, t.tools, toolchains, extra)
 }
 
 fn start(
@@ -919,8 +934,9 @@ fn start(
     Ok(code_of(status))
 }
 
-/// Tools in your home folder that hold no secrets: single programs, and the Rust and Bun toolchains.
-fn lent(home: &Path) -> (Vec<(PathBuf, String)>, Vec<PathBuf>) {
+/// Tools in your home folder that hold no secrets: single programs, and the Rust, Bun and uv toolchains.
+/// Never mounts `~/.cargo` itself or `~/.cargo/registry`.
+pub fn lent(home: &Path) -> (Vec<(PathBuf, String)>, Vec<PathBuf>) {
     let mut tools = Vec::new();
     for name in ["claude", "uv", "deno", "gh", "just"] {
         if let Ok(p) = fs::canonicalize(home.join(".local/bin").join(name)) {
@@ -929,11 +945,16 @@ fn lent(home: &Path) -> (Vec<(PathBuf, String)>, Vec<PathBuf>) {
             }
         }
     }
-    let chains = [".rustup", ".cargo/bin", ".bun/bin"]
-        .iter()
-        .map(|d| home.join(d))
-        .filter(|p| p.is_dir())
-        .collect();
+    let chains = [
+        ".rustup",
+        ".cargo/bin",
+        ".bun/bin",
+        ".local/share/uv/python",
+    ]
+    .iter()
+    .map(|d| home.join(d))
+    .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.is_symlink()))
+    .collect();
     (tools, chains)
 }
 
@@ -1178,5 +1199,102 @@ mod tests {
         assert!(opts.desktop);
         assert!(opts.offline);
         assert_eq!(opts.command, vec!["bash"]);
+    }
+
+    #[test]
+    fn lent_and_plan_expose_uv_python_and_toolchains_without_cargo_registry() {
+        let dir = scratch("lent-toolchains");
+        let home = dir.join("home");
+        let project = dir.join("proj");
+        let kept_home = dir.join("kept-home");
+        let run = dir.join("run");
+        for d in [
+            ".local/bin",
+            ".rustup",
+            ".cargo/bin",
+            ".cargo/registry",
+            ".bun/bin",
+            ".local/share/uv/python",
+        ] {
+            fs::create_dir_all(home.join(d)).unwrap();
+        }
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&kept_home).unwrap();
+        fs::create_dir_all(&run).unwrap();
+        fs::write(home.join(".cargo/credentials.toml"), "secret = 'no'\n").unwrap();
+        fs::write(home.join(".local/bin/uv"), "#!/bin/sh\n").unwrap();
+        fs::write(home.join(".local/bin/other"), "#!/bin/sh\n").unwrap();
+        fs::create_dir_all(home.join(".local/bin/gh")).unwrap(); // dir, not regular file
+
+        let (tools, toolchains) = lent(&home);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].1, "uv");
+        assert!(toolchains.contains(&home.join(".rustup")));
+        assert!(toolchains.contains(&home.join(".cargo/bin")));
+        assert!(toolchains.contains(&home.join(".bun/bin")));
+        assert!(toolchains.contains(&home.join(".local/share/uv/python")));
+        assert!(
+            !toolchains.contains(&home.join(".cargo")),
+            "~/.cargo itself must never be mounted"
+        );
+        assert!(
+            !toolchains.contains(&home.join(".cargo/registry")),
+            "~/.cargo/registry must never be mounted"
+        );
+
+        let o = DevOptions {
+            folder: project.clone(),
+            sites: Vec::new(),
+            offline: true,
+            desktop: false,
+            memory_mb: 1024,
+            command: vec!["true".into()],
+        };
+        let p = Place {
+            project,
+            home: kept_home,
+            run,
+            own_program: PathBuf::from("/usr/bin/true"),
+            tools,
+            toolchains,
+            terminal: false,
+            filtered: false,
+            read: Vec::new(),
+            home_read: Vec::new(),
+            read_only: false,
+            start_in: None,
+            relay: false,
+            env: Vec::new(),
+        };
+        let args = plan(&o, &p).unwrap();
+        let env_of = |key: &str| {
+            args.windows(3)
+                .find(|w| w[0] == "--setenv" && w[1] == key)
+                .map(|w| w[2].to_string_lossy().into_owned())
+        };
+        assert_eq!(
+            env_of("RUSTUP_HOME").as_deref(),
+            Some(home.join(".rustup").to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            env_of("UV_PYTHON_INSTALL_DIR").as_deref(),
+            Some(
+                home.join(".local/share/uv/python")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+        let path_val = env_of("PATH").expect("PATH set");
+        assert!(path_val.contains(".cargo/bin"));
+        assert!(path_val.contains(".bun/bin"));
+        assert!(
+            !path_val.contains("uv/python"),
+            "uv/python should be UV_PYTHON_INSTALL_DIR, not on PATH: {path_val}"
+        );
+        let cargo_pos = path_val.find(".cargo/bin").unwrap();
+        let home_bin_pos = path_val.find("/home/dev/.local/bin").unwrap();
+        assert!(cargo_pos < home_bin_pos);
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }

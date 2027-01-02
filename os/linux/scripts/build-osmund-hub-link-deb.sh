@@ -35,14 +35,16 @@ Architecture: ${ARCH}
 Maintainer: OSmund Maintainers <security@osmund.uk>
 Section: utils
 Priority: optional
-Depends: osmund-ai (>= ${VERSION}), osmund-phone (>= ${VERSION}), bubblewrap, curl
+Depends: bubblewrap, curl
+Suggests: osmund-phone (>= ${VERSION})
 Homepage: https://osmund.uk
-Description: OSmund AI Hub on your phone (opt-in)
- Gives a paired phone this computer's AI threads, over Tailscale only.
- Off until it is switched on in Phone companion, and then off for each phone.
- Threads a phone starts or carries on run in a sandbox with a copy of the project.
+Description: OSmund shared AI Hub sandbox and opt-in phone relay
+ Provides the hardened Bubblewrap thread sandbox (osmund-hub-link box, desk and
+ phone profiles) used by the AI Hub, plus the opt-in phone relay service over
+ Tailscale.
  .
- Before you remove it, run "osmund-hub-link off": it is switched on per person,
- and the link that starts it would stay behind.
+ The phone relay service is off until switched on in Phone companion, and then
+ off for each phone. Before you remove it, run "osmund-hub-link off": it is
+ switched on per person, and the link that starts it would stay behind.
 EOF
 dpkg-deb --root-owner-group --build "$ROOT" "${OUT_DIR}/osmund-hub-link_${VERSION}_${ARCH}.deb"

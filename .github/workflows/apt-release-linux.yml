@@ -200,7 +200,7 @@ jobs:
         run: |
           for arch in amd64 arm64; do
             idx="os/linux/build/apt-repo/dists/resolute/main/binary-${arch}/Packages"
-            for pkg in osmund-core osmund-desktop osmund-security osmund-ai osmund-phone osmund-workstation obuntu-core obuntu-desktop; do
+            for pkg in osmund-core osmund-desktop osmund-security osmund-ai osmund-hub-link osmund-phone osmund-workstation obuntu-core obuntu-desktop; do
               grep -qx "Package: ${pkg}" "${idx}" || { echo "ERROR: Missing ${pkg} in ${idx}" >&2; exit 1; }
             done
           done

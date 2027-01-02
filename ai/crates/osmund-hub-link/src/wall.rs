@@ -1,5 +1,5 @@
-//! `osmund-hub-link box`: one run of a thread that a phone started or continued, in the sandbox of
-//! `osmund-headless dev`. The hub's runner calls it; there is no other way to run such a thread.
+//! `osmund-hub-link box`: one run of a thread in the shared sandbox of `osmund-headless dev`,
+//! supporting data-driven `phone` (default) and `desk` profiles through the same `dev::run_thread` path.
 //!
 //! The AI tool inside needs to be signed in, but the sign-in never goes inside. The tool is told that its
 //! service is on a port of its own; what it sends there comes out here, and we add the sign-in on the way
@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -68,19 +68,55 @@ impl SignIn {
     }
 }
 
-pub fn run(args: &[String]) -> Result<ExitCode, String> {
-    let (mut folder, mut kept, mut start_in, mut sign_in, mut read, mut read_only) = (None, None, None, None, Vec::new(), false);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Phone,
+    Desk,
+}
+
+impl Profile {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "phone" => Ok(Self::Phone),
+            "desk" => Ok(Self::Desk),
+            _ => Err(format!("box: unknown profile '{s}' (expected phone or desk)")),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct BoxArgs {
+    profile: Profile,
+    folder: PathBuf,
+    kept: PathBuf,
+    start_in: Option<PathBuf>,
+    sign_in: SignIn,
+    read: Vec<PathBuf>,
+    read_only: bool,
+    allow: Vec<String>,
+    git_identity: Option<(String, String)>,
+    command: Vec<String>,
+}
+
+fn parse_box_args(args: &[String]) -> Result<BoxArgs, String> {
+    let (mut profile, mut folder, mut kept, mut start_in, mut sign_in, mut read, mut read_only) =
+        (Profile::Phone, None, None, None, None, Vec::new(), false);
+    let (mut allow, mut git_name, mut git_email) = (Vec::new(), None, None);
     let mut it = args.iter();
     let command: Vec<String> = loop {
         let Some(a) = it.next() else { return Err("box: no command".into()) };
         let mut value = || it.next().cloned().ok_or(format!("box: {a} needs a value"));
         match a.as_str() {
+            "--profile" => profile = Profile::parse(&value()?)?,
             "--folder" => folder = Some(PathBuf::from(value()?)),
             "--kept" => kept = Some(PathBuf::from(value()?)),
             "--start-in" => start_in = Some(PathBuf::from(value()?)),
             "--read" => read.push(PathBuf::from(value()?)),
             "--sign-in" => sign_in = Some(SignIn::parse(&value()?)?),
             "--read-only" => read_only = true,
+            "--allow" => allow.push(dev::site(&value()?)?),
+            "--git-name" => git_name = Some(value()?),
+            "--git-email" => git_email = Some(value()?),
             "--" => break it.cloned().collect(),
             _ => return Err(format!("box: {a}?")),
         }
@@ -88,11 +124,148 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (Some(folder), Some(kept), Some(sign_in)) = (folder, kept, sign_in) else {
         return Err("box: --folder, --kept and --sign-in are needed".into());
     };
-    let program = command.first().ok_or("box: no command")?.clone();
+    if command.is_empty() {
+        return Err("box: no command".into());
+    }
+    if profile == Profile::Phone {
+        if !allow.is_empty() {
+            return Err("box: --allow is only supported with --profile desk".into());
+        }
+        if git_name.is_some() || git_email.is_some() {
+            return Err("box: --git-name/--git-email are only supported with --profile desk".into());
+        }
+    }
+    let git_identity = match (git_name, git_email) {
+        (Some(name), Some(email)) => {
+            if name.trim().is_empty()
+                || email.trim().is_empty()
+                || name.contains(['\0', '\n'])
+                || email.contains(['\0', '\n'])
+            {
+                return Err("box: invalid git identity".into());
+            }
+            Some((name, email))
+        }
+        (None, None) => None,
+        _ => return Err("box: --git-name and --git-email must be given together".into()),
+    };
+    Ok(BoxArgs {
+        profile,
+        folder,
+        kept,
+        start_in,
+        sign_in,
+        read,
+        read_only,
+        allow,
+        git_identity,
+        command,
+    })
+}
+
+/// Reads the host user's global git `user.name` and `user.email` without writing anything.
+fn host_git_identity(home: &Path) -> Option<(String, String)> {
+    let get = |key: &str| -> Option<String> {
+        let out = Command::new("git")
+            .args(["config", "--global", "--get", key])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let val = String::from_utf8(out.stdout).ok()?.trim().to_string();
+        (!val.is_empty() && !val.contains(['\0', '\n'])).then_some(val)
+    };
+    Some((get("user.name")?, get("user.email")?))
+}
+
+/// Collects allowlisted read-only personal tool instruction files from the host home directory.
+/// Only regular files owned by the current user are included.
+fn personal_instruction_files(home: &Path, uid: u32, sign_in: &SignIn) -> Vec<(PathBuf, PathBuf)> {
+    let mut out = Vec::new();
+    let mut add_if_regular = |candidate: PathBuf, rel: &str| {
+        if let Ok(real) = fs::canonicalize(&candidate) {
+            if let Ok(meta) = fs::metadata(&real) {
+                if meta.is_file() && meta.uid() == uid {
+                    out.push((real, PathBuf::from(rel)));
+                }
+            }
+        }
+    };
+    let claude_md = match sign_in {
+        SignIn::Claude(dir) if dir.join("CLAUDE.md").exists() => dir.join("CLAUDE.md"),
+        _ => home.join(".claude/CLAUDE.md"),
+    };
+    add_if_regular(claude_md, ".claude/CLAUDE.md");
+    add_if_regular(home.join(".codex/AGENTS.md"), ".codex/AGENTS.md");
+    add_if_regular(home.join(".gemini/GEMINI.md"), ".gemini/GEMINI.md");
+    out
+}
+
+struct ProfileExtras {
+    tools: Vec<(PathBuf, String)>,
+    toolchains: Vec<PathBuf>,
+    home_read: Vec<(PathBuf, PathBuf)>,
+    git_identity: Option<(String, String)>,
+    sites: Vec<String>,
+}
+
+fn build_profile_extras(
+    args: &BoxArgs,
+    home: &Path,
+    uid: u32,
+    program_real: PathBuf,
+    program_name: String,
+) -> ProfileExtras {
+    let mut sites: Vec<String> = dev::USUAL_SITES.iter().map(|s| (*s).to_string()).collect();
+    let mut tools = vec![(program_real, program_name.clone())];
+    match args.profile {
+        Profile::Phone => ProfileExtras {
+            tools,
+            toolchains: Vec::new(),
+            home_read: Vec::new(),
+            git_identity: None,
+            sites,
+        },
+        Profile::Desk => {
+            let (lent_tools, toolchains) = dev::lent(home);
+            for (path, name) in lent_tools {
+                if name != program_name {
+                    tools.push((path, name));
+                }
+            }
+            for s in &args.allow {
+                if !sites.contains(s) {
+                    sites.push(s.clone());
+                }
+            }
+            let git_identity = args.git_identity.clone().or_else(|| host_git_identity(home));
+            let home_read = personal_instruction_files(home, uid, &args.sign_in);
+            ProfileExtras {
+                tools,
+                toolchains,
+                home_read,
+                git_identity,
+                sites,
+            }
+        }
+    }
+}
+
+pub fn run(args: &[String]) -> Result<ExitCode, String> {
+    let parsed = parse_box_args(args)?;
+    let program = parsed.command[0].clone();
     let place = std::env::var_os("PATH")
         .and_then(|p| std::env::split_paths(&p).map(|d| d.join(&program)).find(|f| f.is_file()))
         .ok_or_else(|| format!("{program} isn't installed"))?;
     let real = fs::canonicalize(place).map_err(|e| format!("{program}: {e}"))?;
+    let home = fs::canonicalize(crate::settings::home()).map_err(|e| format!("HOME: {e}"))?;
+    let uid = fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
+    let extras = build_profile_extras(&parsed, &home, uid, real, program);
 
     let port = dev::INSIDE_RELAY_PORT;
     let mut env = vec![
@@ -101,28 +274,30 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         ("DISABLE_AUTOUPDATER".into(), "1".into()),
     ];
     // Claude Code behaves as on a plan with the one, and as with any other server with the other
-    env.push(match sign_in {
+    env.push(match parsed.sign_in {
         SignIn::Claude(_) => ("CLAUDE_CODE_OAUTH_TOKEN".into(), NOT_A_SIGN_IN.into()),
         SignIn::Ollama(_) => ("ANTHROPIC_AUTH_TOKEN".into(), NOT_A_SIGN_IN.into()),
     });
-    let spare = kept.join("relay");
-    fs::create_dir_all(&kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+    let spare = parsed.kept.join("relay");
+    fs::create_dir_all(&parsed.kept).map_err(|e| format!("{}: {e}", parsed.kept.display()))?;
     crate::settings::private_dir(&spare).map_err(|e| format!("{}: {e}", spare.display()))?;
     let calls = spare.clone();
+    let sign_in = parsed.sign_in;
     let done = dev::run_thread(dev::ThreadBox {
-        folder,
-        start_in,
-        kept,
-        read,
-        home_read: Vec::new(),
-        read_only,
-        tools: vec![(real, program)],
+        folder: parsed.folder,
+        start_in: parsed.start_in,
+        kept: parsed.kept,
+        read: parsed.read,
+        home_read: extras.home_read,
+        read_only: parsed.read_only,
+        tools: extras.tools,
+        toolchains: extras.toolchains,
         env,
-        git_identity: None,
-        sites: dev::USUAL_SITES.iter().map(|s| (*s).to_string()).collect(),
+        git_identity: extras.git_identity,
+        sites: extras.sites,
         offline: false,
         relay: Some(Arc::new(move |c| relay(c, &sign_in, &calls))),
-        command,
+        command: parsed.command,
     });
     let _ = fs::remove_dir_all(spare);
     done.map_err(|e| format!("The sandbox didn't start, so neither did the AI: {e}"))
@@ -541,8 +716,106 @@ mod tests {
     #[test]
     fn sign_ins() {
         assert_eq!(SignIn::parse("claude=/home/x/.claude"), Ok(SignIn::Claude("/home/x/.claude".into())));
-        for no in ["codex=/x", "claude=", "claude", "ollama=file:///etc/passwd", ""] {
+        for no in ["codex=/x", "gemini=/x", "claude=", "claude", "ollama=file:///etc/passwd", ""] {
             assert!(SignIn::parse(no).is_err(), "{no}");
         }
+    }
+
+    #[test]
+    fn box_profiles_parse_and_build_extras_safely() {
+        let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+
+        // Default profile is phone
+        let p = parse_box_args(&words("--folder /proj --kept /kept --sign-in claude=/c -- claude")).unwrap();
+        assert_eq!(p.profile, Profile::Phone);
+        assert!(p.allow.is_empty());
+        assert!(p.git_identity.is_none());
+
+        // Phone rejects desk-only options and unknown profiles
+        for bad in [
+            "--profile unknown --folder /proj --kept /kept --sign-in claude=/c -- claude",
+            "--folder /proj --kept /kept --sign-in claude=/c --allow docs.rs -- claude",
+            "--profile phone --folder /proj --kept /kept --sign-in claude=/c --git-name A --git-email a@b.test -- claude",
+            "--profile desk --folder /proj --kept /kept --sign-in claude=/c --allow http://bad.example -- claude",
+            "--profile desk --folder /proj --kept /kept --sign-in claude=/c --git-name OnlyName -- claude",
+            "--profile desk --folder /proj --kept /kept --sign-in codex=/x -- codex",
+        ] {
+            assert!(parse_box_args(&words(bad)).is_err(), "should fail: {bad}");
+        }
+
+        // Desk parses extra sites (validated via dev::site) and git identity
+        let d = parse_box_args(&words(
+            "--profile desk --folder /proj --kept /kept --sign-in claude=/c --allow Docs.RS --allow *.example.com --git-name Dev --git-email dev@example.test -- claude",
+        ))
+        .unwrap();
+        assert_eq!(d.profile, Profile::Desk);
+        assert_eq!(d.allow, vec!["docs.rs", "*.example.com"]);
+        assert_eq!(d.git_identity, Some(("Dev".into(), "dev@example.test".into())));
+
+        // Build profile extras against a scratch host home
+        let base = std::env::temp_dir().join(format!("osmund-wall-profile-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        for sub in [
+            ".local/bin",
+            ".rustup",
+            ".cargo/bin",
+            ".cargo/registry",
+            ".bun/bin",
+            ".local/share/uv/python",
+            ".claude",
+            ".codex",
+            ".gemini",
+        ] {
+            fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        fs::write(home.join(".cargo/credentials.toml"), "token = 'secret'\n").unwrap();
+        fs::write(home.join(".local/bin/claude"), "#!/bin/sh\n").unwrap();
+        fs::write(home.join(".local/bin/uv"), "#!/bin/sh\n").unwrap();
+        fs::write(home.join(".local/bin/not-allowed"), "#!/bin/sh\n").unwrap();
+        fs::write(home.join(".claude/CLAUDE.md"), "# Personal Claude rules\n").unwrap();
+        fs::write(home.join(".claude/.credentials.json"), "{\"secret\":true}\n").unwrap();
+        fs::write(home.join(".codex/AGENTS.md"), "# Personal Agents rules\n").unwrap();
+        fs::write(home.join(".gemini/GEMINI.md"), "# Personal Gemini rules\n").unwrap();
+        fs::write(home.join(".gitconfig"), "[user]\n\tname = Host Dev\n\temail = host@example.test\n").unwrap();
+
+        let uid = fs::metadata("/proc/self").unwrap().uid();
+        let prog_real = fs::canonicalize(home.join(".local/bin/claude")).unwrap();
+
+        // Phone profile stays minimal
+        let phone_extras = build_profile_extras(&p, &home, uid, prog_real.clone(), "claude".into());
+        assert_eq!(phone_extras.tools.len(), 1);
+        assert!(phone_extras.toolchains.is_empty());
+        assert!(phone_extras.home_read.is_empty());
+        assert!(phone_extras.git_identity.is_none());
+        assert!(!phone_extras.sites.contains(&"docs.rs".to_string()));
+
+        // Desk profile adds toolchains, allowlisted tools (deduped), instruction files, git identity and extra sites
+        let desk_auto = parse_box_args(&words(
+            "--profile desk --folder /proj --kept /kept --sign-in ollama=http://127.0.0.1:11434 --allow docs.rs -- claude",
+        ))
+        .unwrap();
+        let desk_extras = build_profile_extras(&desk_auto, &home, uid, prog_real, "claude".into());
+        let tool_names: Vec<&str> = desk_extras.tools.iter().map(|(_, n)| n.as_str()).collect();
+        assert_eq!(tool_names, vec!["claude", "uv"]);
+        assert!(desk_extras.toolchains.contains(&home.join(".rustup")));
+        assert!(desk_extras.toolchains.contains(&home.join(".cargo/bin")));
+        assert!(desk_extras.toolchains.contains(&home.join(".bun/bin")));
+        assert!(desk_extras.toolchains.contains(&home.join(".local/share/uv/python")));
+        assert!(!desk_extras.toolchains.contains(&home.join(".cargo")));
+        assert!(!desk_extras.toolchains.contains(&home.join(".cargo/registry")));
+        let home_rels: Vec<&Path> = desk_extras.home_read.iter().map(|(_, r)| r.as_path()).collect();
+        assert!(home_rels.contains(&Path::new(".claude/CLAUDE.md")));
+        assert!(home_rels.contains(&Path::new(".codex/AGENTS.md")));
+        assert!(home_rels.contains(&Path::new(".gemini/GEMINI.md")));
+        assert!(!home_rels.contains(&Path::new(".claude/.credentials.json")));
+        assert_eq!(
+            desk_extras.git_identity,
+            Some(("Host Dev".into(), "host@example.test".into()))
+        );
+        assert!(desk_extras.sites.contains(&"docs.rs".to_string()));
+        assert!(desk_extras.sites.contains(&"crates.io".to_string()));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
