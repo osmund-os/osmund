@@ -75,21 +75,25 @@ jobs:
         shell: pwsh
         working-directory: os/windows/rust/obuntu-win
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace --all-targets
           cargo build --release --workspace
           New-Item -ItemType Directory -Force -Path ..\..\dist\windows | Out-Null
           Copy-Item target\release\osmund-win.exe ..\..\dist\windows\ -Force
           Copy-Item target\release\osmund.exe ..\..\dist\windows\ -Force
-          Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
+          Copy-Item target\release\obuntu-win.exe, target\release\osmund-win-shell.exe, target\release\osmund-win-files.exe, target\release\osmund-win-wm.exe ..\..\dist\windows\ -Force
           Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
 
       - name: Build native C++20 OSmund Credential Provider DLL (`OSmundCredentialProvider.dll`)
         shell: pwsh
         working-directory: os/windows/windows/greeter/ObuntuCredentialProvider
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build -A x64
           cmake --build build --config Release
           $dll = "build\Release\OSmundCredentialProvider.dll"
@@ -150,6 +154,11 @@ jobs:
         shell: pwsh
         working-directory: os/windows
         run: .\tests\ci-sign-in-dll.ps1 -Dist (Resolve-Path .\dist\windows)
+
+      - name: Move an existing install off the previous product name (sign-in, tasks, data, undo)
+        shell: pwsh
+        working-directory: os/windows
+        run: .\tests\ci-migrate-names.ps1 -Dist (Resolve-Path .\dist\windows)
 
       - name: Parse-check all PowerShell scripts & modules (AST validation)
         shell: pwsh

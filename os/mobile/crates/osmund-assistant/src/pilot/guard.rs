@@ -290,7 +290,7 @@ pub fn is_money(seen: &Seen) -> bool {
 }
 
 /// A box that only the person fills in.
-fn is_private(t: &Thing) -> bool {
+pub(super) fn is_private(t: &Thing) -> bool {
     let n = t.name.to_lowercase();
     t.secret
         || is_secret(&n)
@@ -311,7 +311,7 @@ fn is_private(t: &Thing) -> bool {
 }
 
 /// A number that passes the check every payment card passes.
-fn has_card_number(words: &str) -> bool {
+pub(super) fn has_card_number(words: &str) -> bool {
     let plain: String = words.chars().filter(|c| !" -".contains(*c)).collect();
     plain
         .split(|c: char| !c.is_ascii_digit())
@@ -369,6 +369,8 @@ fn ask(title: String, mut lines: Vec<String>, s: &Scene, yes: &str, grave: bool)
         lines,
         yes: yes.into(),
         grave: grave || is_money(s.seen),
+        there: Vec::new(),
+        there_short: String::new(),
     })
 }
 
@@ -616,6 +618,25 @@ pub fn pass(
         ask,
     )?;
     Ok(Cleared(deed))
+}
+
+/// Whether a press may send what is on the page, so that the card has to say what would go along.
+pub fn may_send(d: &Deed) -> bool {
+    match d {
+        // Ticking, choosing and putting the cursor somewhere stay on the page
+        Deed::Tap(t) => {
+            !t.can_type
+                && t.on.is_none()
+                && !matches!(
+                    t.kind.as_str(),
+                    "page tab" | "combo box" | "option" | "slider"
+                )
+        }
+        Deed::TapBlind(_) | Deed::Swipe { .. } => true,
+        Deed::Type { enter, .. } => *enter,
+        Deed::Key { key, .. } => matches!(*key, "enter" | "space"),
+        Deed::Look(_) | Deed::Open(_) | Deed::Fill(_) => false,
+    }
 }
 
 /// A deed in words, for the sign and the log. What was typed is not among them.

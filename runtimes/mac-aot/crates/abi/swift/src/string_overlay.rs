@@ -296,26 +296,26 @@ pub fn str_overlay_types() -> &'static StrOverlayTypes {
     })
 }
 
-pub extern "sysv64" fn ma_encoding(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_encoding(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_encoding.meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_loc_value(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_loc_value(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_loc_value.meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_loc_interp(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_loc_interp(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_loc_interp.meta,
         state: 0,
     }
-}
+} }
 
 // --- Darwin x86_64 `swiftcc` Bodies ---
 
@@ -793,60 +793,60 @@ extern "C" fn body_string_from_utf8_repairing(f: &mut SwiftFrame) {
 
 // --- x86_64 `swiftcc` Assembly Entries ---
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_string_from_utf8_repairing, body_string_from_utf8_repairing);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_replacing, body_sp_replacing);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_trimming, body_sp_trimming);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_comp_str, body_sp_components_str);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_comp_cs, body_sp_components_cs);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_range_of, body_sp_range_of);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_range_char, body_sp_range_of_char);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_para_range, body_sp_paragraph_range);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_data_using, body_sp_data_using);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_data_using, body_str_data_using);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_data, body_str_init_data_enc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_url, body_str_init_contents_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_utf16, body_str_init_utf16);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_contains, body_sp_contains);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_ci_contains, body_sp_ci_contains);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_compare_opts, body_sp_compare_opts);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_ci_compare, body_sp_ci_compare);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_std_compare, body_sp_std_compare);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_capitalized, body_sp_capitalized);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_uppercased, body_sp_uppercased);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_lowercased, body_sp_lowercased);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_folding, body_sp_folding);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_rm_percent, body_sp_removing_percent);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_hash, body_sp_hash);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_cstring, body_sp_c_string);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_write_url, body_sp_write_to_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_sp_enumerate_lines(f: &mut SwiftFrame) {
     let text = read_str_proto(f.self_);
     let func = f.arg(0);
@@ -900,39 +900,39 @@ extern "C" fn body_sp_enumerate_lines(f: &mut SwiftFrame) {
         }
     }
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_enumerate_lines, body_sp_enumerate_lines);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_force_bridge, body_str_force_bridge);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_ascii, body_enc_const::<ENC_ASCII>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf8, body_enc_const::<ENC_UTF8>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_latin1, body_enc_const::<ENC_ISO_LATIN1>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_non_lossy_ascii, body_enc_const::<ENC_NON_LOSSY_ASCII>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_sjis, body_enc_const::<ENC_SHIFT_JIS>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf16, body_enc_const::<ENC_UTF16>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf16be, body_enc_const::<ENC_UTF16_BE>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf16le, body_enc_const::<ENC_UTF16_LE>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf32, body_enc_const::<ENC_UTF32>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf32be, body_enc_const::<ENC_UTF32_BE>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_utf32le, body_enc_const::<ENC_UTF32_LE>);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_eq, body_enc_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_init_raw, body_enc_init_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_enc_get_raw, body_enc_get_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_bytes_enc, body_str_init_bytes_encoding);
 /// `String.init(unsafeUninitializedCapacity: Int, initializingUTF8With: (UnsafeMutableBufferPointer<UInt8>) throws -> Int) rethrows`:
 /// `arg(0)` = capacity, `arg(1)` = closure fn, `arg(2)` = closure ctx -> returns `SwiftString` (2 words) or sets `f.error`.
@@ -962,17 +962,11 @@ extern "C" fn body_str_init_unsafe_uninit_utf8(f: &mut SwiftFrame) {
     let s = SwiftString::from_bytes(&buf[..written]);
     f.ret2(s.count_and_flags, s.object);
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_unsafe_uninit_utf8, body_str_init_unsafe_uninit_utf8);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_attr_chars, body_str_from_attr_chars);
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
-#[cfg(target_arch = "x86_64")]
 // --- Stdlib Collection<String>.joined(separator:) & String/Substring/Character case transforms ---
 
 #[inline]
@@ -1249,22 +1243,20 @@ extern "C" fn body_substring_uppercased(f: &mut SwiftFrame) {
     f.ret2(sw.count_and_flags, sw.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_coll_joined, body_bidir_joined);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_seq_joined, body_seq_joined);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_joined_default_sep, body_joined_default_sep);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_val_str_lower, body_val_string_lowercased);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_val_str_upper, body_val_string_uppercased);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_lower, body_substring_lowercased);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_upper, body_substring_uppercased);
-
-#[cfg(target_arch = "x86_64")]
 
 #[inline]
 fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
@@ -2176,129 +2168,129 @@ extern "C" fn body_string_guts_is_ascii(f: &mut SwiftFrame) {
     f.ret1(u64::from(s.is_ascii()));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_try_from_utf8, body_str_try_from_utf8);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_unchecked_from_utf8, body_str_unchecked_from_utf8);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_validating_utf8_cstr, body_str_validating_utf8_cstr);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_nsstring, body_str_init_nsstring);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_contents_of_file, body_str_contents_of_file);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_contents_of_url, body_str_contents_of_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_reserve_capacity, body_str_reserve_capacity);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_remove_all, body_str_remove_all);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_append_str, body_str_append_str);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_remove_subrange, body_str_remove_subrange);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_remove_at, body_str_remove_at);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_repeating, body_str_repeating);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_debug_desc, body_str_debug_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_debug_desc, body_substr_debug_desc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_radix, body_str_init_radix);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_idx_after, body_substr_index_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_idx_before, body_substr_index_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_idx_off, body_substr_index_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_idx_off_lim, body_substr_index_offset_limited);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_dist, body_substr_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_init_str, body_substr_init_str);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_sub_range, body_substr_subscript_range);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_same_pos, body_str_index_same_pos);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_init_within, body_str_index_init_within);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_same_pos_utf16, body_str_index_same_pos_utf16);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_native_offset, body_str_utf16_native_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_idx_off_lim, body_str_utf16_index_offset_limited);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_string_guts_is_ascii, body_string_guts_is_ascii);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_strproc_replacing, body_strproc_replacing);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_replace, body_sp_replace);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_trim_prefix, body_sp_trim_prefix);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_trimming_prefix, body_sp_trimming_prefix);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_split_seq, body_sp_split_seq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_sp_first_range, body_sp_first_range);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_off_lim, body_str_index_offset_limited);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_off, body_str_index_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_after, body_str_index_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_idx_before, body_str_index_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_distance, body_str_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_whitespace, body_char_is_whitespace);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_letter, body_char_is_letter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_number, body_char_is_number);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_ascii, body_char_is_ascii);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_newline, body_char_is_newline);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_lowercase, body_char_is_lowercase);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_uppercase, body_char_is_uppercase);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_punctuation, body_char_is_punctuation);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_is_hex_digit, body_char_is_hex_digit);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_char_ascii_value, body_char_ascii_value);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_iter_next, body_str_utf16_iter_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_count, body_str_utf16_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_distance, body_str_utf16_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_utf16_index_offset, body_str_utf16_index_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_utf8_sub, body_substr_utf8_subscript);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_utf8_dist, body_substr_utf8_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_iter_next, body_str_iterator_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_sub_index, body_str_subscript_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_substr_sub_index, body_substr_subscript_index);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_sub_range, body_str_subscript_range);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_init_substr, body_str_init_substring);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_str_append_contents, body_str_append_contents_of);
 
 extern "C" fn str_localized_name_of_encoding(f: &mut SwiftFrame) {
@@ -2386,7 +2378,7 @@ pub fn register_string_overlay_symbols(syms: &mut HashMap<&'static str, usize>) 
     syms.insert("_$sSS10FoundationE17LocalizationValueV19StringInterpolationVN", st.t_loc_interp.meta as usize);
 
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let funcs: &[(&'static str, usize)] = &[
         // StringProtocol Foundation extensions (`_$sSy10FoundationE*`)
         ("_$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF", crate::swift_entry_addr!(obuntu_aot_sp_replacing)),
@@ -2526,7 +2518,7 @@ pub fn register_string_overlay_symbols(syms: &mut HashMap<&'static str, usize>) 
         ("_$sSK17_StringProcessingSL7ElementRpzrlE10firstRange2ofSny5IndexQzGSgqd___tSlRd__ABQyd__ACRSlF", crate::swift_entry_addr!(obuntu_aot_sp_first_range)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let funcs: &[(&'static str, usize)] = &[];
 
     for &(k, v) in funcs {

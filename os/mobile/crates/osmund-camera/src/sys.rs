@@ -410,6 +410,41 @@ pub fn stay_on(cores: &[usize]) -> io::Result<()> {
     }
 }
 
+/// Year, month, day, hour, minute and second on this phone's clock, where it is now.
+pub fn local_time(seconds: i64) -> Option<[i32; 6]> {
+    let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: both point to live values of the right kind; the result is only read when the call says it is filled
+    let t = unsafe {
+        if libc::localtime_r(&raw const seconds, out.as_mut_ptr()).is_null() {
+            return None;
+        }
+        out.assume_init()
+    };
+    Some([
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday,
+        t.tm_hour,
+        t.tm_min,
+        t.tm_sec,
+    ])
+}
+
+/// Bytes this user may still write in the file system a folder is on.
+pub fn room(folder: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut out = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: a name that ends in a zero, and room for the answer, which is only read when the call succeeded
+    let s = unsafe {
+        if libc::statvfs(name.as_ptr(), out.as_mut_ptr()) != 0 {
+            return None;
+        }
+        out.assume_init()
+    };
+    Some(s.f_bavail * s.f_frsize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

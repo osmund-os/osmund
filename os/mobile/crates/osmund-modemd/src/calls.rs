@@ -393,11 +393,30 @@ impl Service {
         if keys.is_empty() || keys.len() > 32 {
             return Err(wrong("Those are not tones"));
         }
-        keys.chars()
-            .try_for_each(|k| match self.typed.send(Command::Tone(k)) {
-                Reply::Ok(_) => Ok(()),
-                _ => Err(wrong("The modem refused that tone")),
-            })
+        let gap = if self.pace.call >= Duration::from_secs(1) {
+            Duration::from_millis(80)
+        } else {
+            Duration::from_millis(5)
+        };
+        for (i, k) in keys.chars().enumerate() {
+            if i > 0 {
+                std::thread::sleep(gap);
+            }
+            let reply = match self.typed.send(Command::Tone(k)) {
+                Reply::Ok(s) => Reply::Ok(s),
+                Reply::No => match self.typed.send(Command::ToneUnquoted(k)) {
+                    Reply::Ok(s) => Reply::Ok(s),
+                    Reply::No => self.typed.send(Command::ToneBare(k)),
+                    other => other,
+                },
+                other => other,
+            };
+            if !matches!(reply, Reply::Ok(_)) {
+                println!("modem: a DTMF tone was refused");
+                return Err(wrong("The modem refused that tone"));
+            }
+        }
+        Ok(())
     }
 
     /// `user` is who asked, for a recording's place.

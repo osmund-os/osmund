@@ -109,7 +109,7 @@ BOUNDARY |= WRAPPERS
 ALIASES = {
     "brave": "Brave", "brave-browser": "Brave", "chrome": "Chrome", "chromium": "Chromium",
     "firefox": "Firefox", "code": "VS Code", "electron": "Electron", "ghostty": "Ghostty",
-    "foot": "Foot", "quickshell": "Obuntu shell", "qs": "Obuntu shell", "Hyprland": "Hyprland",
+    "foot": "Foot", "osmund-shell": "OSmund shell", "quickshell": "Obuntu shell", "qs": "Obuntu shell", "Hyprland": "Hyprland",
     "claude": "Claude", "node": "Node.js", "python3": "Python", "ollama": "Ollama",
     "open-whispr": "OpenWhispr", "flea": "Files", "flea-gui": "Files", "thunar": "Files", "Xwayland": "XWayland",
 }
@@ -118,12 +118,12 @@ ALIASES = {
 EXE_RULES = [
     ("/zen", "Zen"), ("brave", "Brave"), ("/google/chrome", "Chrome"), ("chromium", "Chromium"),
     ("firefox", "Firefox"), ("OpenWhispr", "OpenWhispr"), ("/code/", "VS Code"),
-    ("ghostty", "Ghostty"), ("quickshell", "Obuntu shell"), ("/qs", "Obuntu shell"),
+    ("ghostty", "Ghostty"), ("osmund-shell", "OSmund shell"), ("quickshell", "Obuntu shell"), ("/qs", "Obuntu shell"),
 ]
 
 # The desktop itself: ending one of these from the panel would end the session
 # (black screen, no bar, no sound or no password prompts), so they get no "End app".
-ESSENTIAL_COMMS = {"Hyprland", "Xwayland", "quickshell", "qs", "systemd", "dbus-daemon", "dbus-broker",
+ESSENTIAL_COMMS = {"Hyprland", "osmund-wm", "Xwayland", "osmund-shell", "quickshell", "qs", "systemd", "dbus-daemon", "dbus-broker",
                    "pipewire", "pipewire-pulse", "wireplumber", "mako", "hyprpolkitagent", "greetd",
                    "obuntu-session", "uwsm", "gnome-keyring-daemon", "gcr-ssh-agent", "at-spi-bus-launcher",
                    "at-spi2-registryd", "hypridle", "hyprpaper", "swaybg", "xdg-document-portal",

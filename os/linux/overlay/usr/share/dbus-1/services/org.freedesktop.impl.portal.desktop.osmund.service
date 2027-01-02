@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.osmund
+Exec=/usr/local/bin/xdg-desktop-portal-osmund
+SystemdService=xdg-desktop-portal-osmund.service

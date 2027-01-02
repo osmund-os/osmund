@@ -21,6 +21,11 @@ def load_menus():
     return json.loads(MENU_FILE.read_text())["menus"]
 
 
+def shell_running() -> bool:
+    """The desktop shell, whichever engine runs it."""
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "osmund-shell|quickshell"], stdout=subprocess.DEVNULL).returncode == 0
+
+
 def resolve(menu_id: str) -> str:
     """Old menu ids (key bindings, scripts) open the group that took their place."""
     data = json.loads(MENU_FILE.read_text())
@@ -215,7 +220,7 @@ def main():
     # Native launcher: apps and every menu id open in the Quickshell overlay
     if (arg == "apps" or arg in load_menus()) \
        and os.environ.get("WAYLAND_DISPLAY") \
-       and subprocess.run(["pgrep", "-x", "quickshell"], stdout=subprocess.DEVNULL).returncode == 0 \
+       and shell_running() \
        and "--dmenu" not in sys.argv:
         QS_TRIGGER.write_text(json.dumps({"menu": arg, "ts": os.times().elapsed}) + "\n")
         return

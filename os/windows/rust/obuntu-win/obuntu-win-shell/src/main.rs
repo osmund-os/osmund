@@ -1,7 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod flea_dialog_watcher;
+#[cfg(windows)]
 mod greeter;
+#[cfg(windows)]
+mod qs_pipe_bridge;
 #[cfg(windows)]
 mod security_center;
 #[cfg(windows)]
@@ -47,7 +51,7 @@ fn apply_power_throttling(eco_qos: bool) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("obuntu-win-shell {}", env!("CARGO_PKG_VERSION"));
+        println!("osmund-win-shell {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -107,7 +111,7 @@ fn main() {
             win_shell::run_topbar()
         };
         if let Err(e) = res {
-            eprintln!("obuntu-win-shell error: {e}");
+            eprintln!("osmund-win-shell error: {e}");
             std::process::exit(1);
         }
     }
@@ -115,7 +119,7 @@ fn main() {
     #[cfg(not(windows))]
     {
         println!(
-            "obuntu-win-shell {} (Native Win32 AppBar top bar + Alt+Space palette + Explorer-free supervisor)",
+            "osmund-win-shell {} (Native Win32 AppBar top bar + Alt+Space palette + Explorer-free supervisor)",
             env!("CARGO_PKG_VERSION")
         );
     }

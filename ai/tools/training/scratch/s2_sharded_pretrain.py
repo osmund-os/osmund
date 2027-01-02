@@ -84,7 +84,38 @@ def hyperparams(env=os.environ, n_gpus: int = 1) -> dict:
         "engram_lr_mult": float(env.get("OBUNTU_S2_ENGRAM_LR_MULT", "5")),
         "engram_host": env.get("OBUNTU_S2_ENGRAM_HOST_TABLE", "0") not in ("", "0"),
         "ffn_multiple": int(env.get("OBUNTU_S2_FFN_MULTIPLE", "0")),
+        "hybrid_attn": env.get("OBUNTU_S2_HYBRID_ATTN", "off").strip().lower() or "off",
+        "qat": env.get("OBUNTU_S2_QAT", "off").strip().lower() or "off",
     }
+
+
+HYBRID_ATTN_MODES: dict[str, tuple[str, int]] = {
+    "gla-2to1": ("gla", 3),
+    "gla-3to1": ("gla", 4),
+    "falcon1a-2to1": ("falcon1a", 3),
+}
+
+QAT_MODES = ("off", "paretoq-2bit", "bitnet-1.58")
+
+
+def apply_s2_efficiency_transforms(model, *, hybrid_attn: str = "off", qat: str = "off") -> dict:
+    """Optionally apply O(1) KV-cache hybrid attention and/or ultra-low-bit QAT to a Llama or EngramLlama."""
+    lm = model.lm if hasattr(model, "lm") else model
+    info: dict = {"hybrid_attn": hybrid_attn, "linear_layers": [], "qat": qat, "qat_replaced": 0}
+    if hybrid_attn != "off":
+        if hybrid_attn not in HYBRID_ATTN_MODES:
+            raise ValueError(f"Unsupported OBUNTU_S2_HYBRID_ATTN={hybrid_attn!r}; choose off or {sorted(HYBRID_ATTN_MODES)}")
+        import hybrid_attn_experiment as HA
+        kind, full_every = HYBRID_ATTN_MODES[hybrid_attn]
+        lin_idx = HA.convert_llama_to_hybrid(lm, full_every=full_every, kind=kind)
+        info["linear_layers"] = list(lin_idx)
+    if qat != "off":
+        if qat not in QAT_MODES:
+            raise ValueError(f"Unsupported OBUNTU_S2_QAT={qat!r}; choose one of {QAT_MODES}")
+        import qat_experiment as QAT
+        n_rep, _ = QAT.convert_llama_to_qat(lm, qat)
+        info["qat_replaced"] = int(n_rep)
+    return info
 
 
 def llama_config(vocab: int, eos_id: int, small: bool = False, layers: int | None = None, ffn: int | None = None):
@@ -186,6 +217,9 @@ def run(manifest, out_dir, *, env=os.environ, small: bool = False, device=None, 
     states = [s for s in (c.load() for c in cands) if s is not None]
     state = max(states, key=lambda s: s["tokens_seen"]) if states else None
     saved_engram = ((state.get("extra") or {}).get("engram") if state else None)
+    saved_eff = ((state.get("extra") or {}).get("efficiency") if state else None)
+    eff_hybrid = saved_eff["hybrid_attn"] if saved_eff else hp["hybrid_attn"]
+    eff_qat = saved_eff["qat"] if saved_eff else hp["qat"]
     had_layers = (G.count_layers(state["model"], "lm." + G.LLAMA_LAYERS[0] if saved_engram else G.LLAMA_LAYERS[0])
                   if state else None)
     use_engram = bool(saved_engram) or hp["engram_mult"] > 0
@@ -201,11 +235,14 @@ def run(manifest, out_dir, *, env=os.environ, small: bool = False, device=None, 
         model, engram_meta = build_engram_model(vocab, eos_id, small, had_layers or hp["layers"] or (2 if small else 16),
                                                 hp, manifest.parent / str(man["tokenizer"].get("file") or ""),
                                                 saved_engram)
+        eff_meta = apply_s2_efficiency_transforms(model, hybrid_attn=eff_hybrid, qat=eff_qat)
         model.to(dev)
         dense_params = model.dense_parameters()
         tab = E.TableAdam(model)
     else:
-        model = build_model(vocab, eos_id, small, had_layers or hp["layers"]).to(dev)
+        model = build_model(vocab, eos_id, small, had_layers or hp["layers"])
+        eff_meta = apply_s2_efficiency_transforms(model, hybrid_attn=eff_hybrid, qat=eff_qat)
+        model.to(dev)
         dense_params = list(model.parameters())
     opt = build_optimizer(model, hp["peak_lr"], cuda, dense_params)
     n_params = sum(p.numel() for p in dense_params)        # what a token is multiplied with; an Engram table is not
@@ -277,6 +314,8 @@ def run(manifest, out_dir, *, env=os.environ, small: bool = False, device=None, 
         ls = loader_states()
         if rank == 0:
             extra = {"n_params": n_params, "train_flops": flops}
+            if eff_meta["hybrid_attn"] != "off" or eff_meta["qat"] != "off":
+                extra["efficiency"] = eff_meta
             if tab:
                 extra["engram"] = {**engram_meta, "table_opt": tab.state_dict()}
             ckpt.save(R.make_state(model, opt, scaler, sched, ls, tokens_seen, step, extra))
@@ -390,6 +429,8 @@ def run(manifest, out_dir, *, env=os.environ, small: bool = False, device=None, 
                 "layers": lm.config.num_hidden_layers, "steps": step, "schedule": sched.to_dict(),
                 "tokenizer_sha256": man["tokenizer"]["sha256"], "source_mix": man["totals"]["mix"],
                 "val_loss": final_val}
+        if eff_meta["hybrid_attn"] != "off" or eff_meta["qat"] != "off":
+            meta["efficiency"] = eff_meta
         if tab:
             meta["engram"] = {**{k: v for k, v in E.account(model).items() if k != "table_bytes"},
                               "layers": list(model.cfg.layers), "ffn": engram_meta["ffn"],

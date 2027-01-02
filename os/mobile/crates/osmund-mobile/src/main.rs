@@ -791,6 +791,27 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
 fn cmd_safe_area(args: &[String]) -> Result<(), String> {
     let sub = args.first().map(String::as_str).unwrap_or("show");
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+    if sub == "cut" || sub == "whole" {
+        let wm = osmund_mobile::good_part::sockets().ok_or("osmund-wm isn't running here")?;
+        return match (sub, rest) {
+            ("cut", []) => osmund_mobile::good_part::tell(&wm, false, &mut std::io::stdout()),
+            ("cut", [watch]) if watch == "--watch" => {
+                osmund_mobile::good_part::tell(&wm, true, &mut std::io::stdout())
+            }
+            ("whole", [screen]) if !screen.contains(char::is_whitespace) => {
+                let said = osmund_mobile::good_part::ask(
+                    &wm,
+                    &format!("dispatch safearea whole {screen}"),
+                )?;
+                if said.trim() == "ok" {
+                    Ok(())
+                } else {
+                    Err(format!("osmund-wm: {}", said.trim()))
+                }
+            }
+            _ => Err("usage: osmund-mobile safe-area cut [--watch] | whole SCREEN".into()),
+        };
+    }
 
     let mut device = DeviceProfile::pixel_6_pro();
     let mut file_path: Option<String> = None;
@@ -959,7 +980,7 @@ fn cmd_safe_area(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         other => Err(format!(
-            "unknown safe-area action '{other}' (expected: show, set, reset, render-wm)"
+            "unknown safe-area action '{other}' (expected: show, set, reset, render-wm, cut, whole)"
         )),
     }
 }
@@ -1098,17 +1119,17 @@ fn cmd_daemon(args: &[String]) -> Result<(), String> {
     let track = track_override.unwrap_or(device.default_track);
     loop {
         let live = run_daemon_once(&device, track, &state_out)?;
-        println!(
-            "osmund-mobiled: arch={} kernel={} mem={}/{}MiB batt={}% temp={}C state={}",
-            live.arch,
-            live.kernel_release,
-            live.mem_used_mb,
-            live.mem_total_mb,
-            live.battery_pct,
-            live.skin_temp_c,
-            state_out
-        );
         if once {
+            println!(
+                "osmund-mobiled: arch={} kernel={} mem={}/{}MiB batt={}% temp={}C state={}",
+                live.arch,
+                live.kernel_release,
+                live.mem_used_mb,
+                live.mem_total_mb,
+                live.battery_pct,
+                live.skin_temp_c,
+                state_out
+            );
             break;
         }
         thread::sleep(Duration::from_secs(interval_secs));
@@ -1332,6 +1353,7 @@ USAGE:\n\
   osmund-mobile plan-flash [--device <codename> | --profile <toml>] [--track ...]\n\
   osmund-mobile mcp [--device <codename> | --profile <toml>] [--unlocked] [--arm-now] [--ipc-dir <dir>] [--socket <path>]\n\
   osmund-mobile mcp-selftest [--device <codename> | --profile <toml>]\n\
+  osmund-mobile safe-area cut [--watch] | whole SCREEN    (what osmund-wm cut off a damaged screen, and the whole of it for five seconds)\n\
   osmund-mobile safe-area show|set|reset|render-wm [--device <codename>] [--top N] [--bottom N] [--left N] [--right N] [--dead-zone x,y,w,h[,label]] [--preset <name>] [--write <path>] [--json]\n\
   osmund-mobile wifi-qr encode|parse [--ssid <S>] [--security wpa|sae|wep|open] [--password-stdin] [--hidden] [--png <OUT.png>] [--payload-stdin]\n\
   osmund-mobile nfcd-selftest\n\

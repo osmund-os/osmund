@@ -24,7 +24,77 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import core
+try:
+    from . import core
+except ImportError:
+    class _FallbackCore:
+        """Minimal stand-in when osmund-phone (companion.core) is not installed."""
+
+        ADMIN_EXEC_ACTION = "org.freedesktop.policykit.exec"
+
+        @staticmethod
+        def run_dir() -> pathlib.Path:
+            rt = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/obuntu-{os.getuid()}"
+            return pathlib.Path(rt) / "obuntu-phone"
+
+        @staticmethod
+        def screen_locked() -> bool:
+            try:
+                return subprocess.run(
+                    ["pidof", "hyprlock"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                ).returncode == 0
+            except OSError:
+                return False
+
+        @staticmethod
+        def locked_prompts_allowed() -> tuple[bool, str]:
+            return False, "phone companion not installed"
+
+        @staticmethod
+        def redact_text(text: str) -> str:
+            return re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+
+        @staticmethod
+        def login_user() -> str:
+            import pwd
+            try:
+                return pwd.getpwuid(os.getuid()).pw_name
+            except KeyError:
+                return os.environ.get("USER", "user")
+
+        @staticmethod
+        def bind_id(nonce: str, action_id: str, cookie: str) -> str:
+            return f"{nonce}:{action_id}:{cookie}"
+
+        @staticmethod
+        def b64u(data: bytes) -> str:
+            import base64
+            return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+        @staticmethod
+        def load_enc_keys() -> Any:
+            return None
+
+        @staticmethod
+        def load_config() -> dict[str, Any]:
+            return {}
+
+        @staticmethod
+        def policy_allows() -> tuple[bool, str]:
+            return False, "phone companion not installed"
+
+        @staticmethod
+        def policy_allows_admin_commands() -> tuple[bool, str]:
+            return False, "phone companion not installed"
+
+        @staticmethod
+        def command_for_phone(details: dict[str, str], message: str) -> str:
+            return details.get("command_line") or message
+
+    core = _FallbackCore()  # type: ignore[assignment]
 
 # Actions that are only ever answered at the desk, never from a phone (disk encryption, accounts, polkit itself,
 # Obuntu's enterprise tooling and pkexec of an arbitrary program).

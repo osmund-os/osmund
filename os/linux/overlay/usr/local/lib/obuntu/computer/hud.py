@@ -166,7 +166,7 @@ def _quickshell_running() -> bool:
             if not p.name.isdigit():
                 continue
             try:
-                if (p / "comm").read_text().strip() == "quickshell":
+                if (p / "comm").read_text().strip() in ("osmund-shell", "quickshell"):
                     return True
             except Exception:
                 pass

@@ -7,15 +7,25 @@
 //! code to hand-written OS calls.
 
 pub mod damage;
+pub mod flea;
 pub mod headless;
+pub mod loader;
 
 use osmund_core::{redact_pii, GlassSpec, OsKind, OSMUND_LIQUID_GLASS_DARK, OSMUND_LIQUID_GLASS_LIGHT};
 
 pub use damage::{BackdropBlurSpec, BlurAlgorithm, DamageRect, DamageRegion, MAX_DAMAGE_RECTS};
+pub use flea::{
+    request_validated_file_dialog, FileDialogMode, FileDialogRequest, FileDialogResponse,
+    FileFilter, FleaDialogBackend,
+};
 pub use headless::{
     present_and_verify_headless, BgraImage, HeadlessFrameVerification, HeadlessReadbackBackend,
     ImageDiffReport, MotionEasing, MotionSpec, SceneSnapshot, SceneSnapshotBackend, SemanticBounds,
     SemanticNodeSnapshot, SemanticRole, MOTION_FAST, MOTION_NORMAL, MOTION_PULSE, MOTION_SLOW,
+};
+pub use loader::{
+    detect_binary_format, AppPackageKind, BinaryLoaderBackend, GuestArch, HostPlatform,
+    LoadedImageSummary, SandboxBackend, SandboxProfile, SegmentMapping,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,6 +33,7 @@ pub enum GuestBinaryFormat {
     MachO,
     Pe32Plus,
     Elf64,
+    Dex,
 }
 
 /// Strict W^X memory protection flags (deliberately excludes `ReadWriteExec`).
@@ -368,6 +379,39 @@ pub fn read_redacted_clipboard<C: ClipboardBackend>(clipboard: &C) -> Result<Str
 pub trait AudioBackend {
     fn backend_name(&self) -> &'static str;
     fn sample_rate_hz(&self) -> u32;
+}
+
+/// Zero-`dyn` PCM audio stream transport for guest apps across PipeWire, WASAPI, and Mobile audio.
+pub trait AudioStreamBackend {
+    fn open_stream(&mut self, spec: AudioStreamSpec) -> Result<u64, String>;
+    fn write_pcm_frames(&mut self, stream: u64, pcm_bytes: &[u8]) -> Result<usize, String>;
+    fn close_stream(&mut self, stream: u64) -> Result<(), String>;
+}
+
+/// Host windowing system targeted by the shared Vulkan/surface bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowSystemKind {
+    Wayland,
+    Win32,
+    MobileWayland,
+    Headless,
+}
+
+/// Zero-`dyn` graphics surface bridge connecting Wayland/Win32/Mobile windows to Vulkan swapchains.
+pub trait VulkanSurfaceBridge {
+    fn window_system(&self) -> WindowSystemKind;
+    fn create_vulkan_surface_handle(
+        &self,
+        window_handle: u64,
+        spec: SurfaceSpec,
+    ) -> Result<u64, String>;
+    fn destroy_vulkan_surface_handle(&self, vk_surface_handle: u64) -> Result<(), String>;
+}
+
+/// Zero-`dyn` soft-keyboard controller for touch-first `.apk` and `.ipa` apps on Mobile and desktop.
+pub trait SoftKeyboardBackend {
+    fn show_keyboard(&mut self, surface_handle: u64) -> Result<(), String>;
+    fn hide_keyboard(&mut self) -> Result<(), String>;
 }
 
 /// Zero-allocation input event source implemented statically per host OS.

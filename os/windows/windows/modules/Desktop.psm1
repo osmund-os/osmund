@@ -1,5 +1,5 @@
-﻿# Obuntu for Windows — Native Rust Desktop Wiring & Optional Dev Package Installer
-# Uses native Rust binaries (obuntu-win-wm.exe, obuntu-win-shell.exe, obuntu-win-files.exe)
+﻿﻿# Obuntu for Windows — Native Rust Desktop Wiring & Optional Dev Package Installer
+# Uses native Rust binaries (osmund-win-wm.exe, osmund-win-shell.exe, osmund-win-files.exe)
 # with zero third-party WebView2/Zebar/.NET desktop dependencies.
 
 Set-StrictMode -Version Latest
@@ -52,8 +52,8 @@ function Install-ObuntuDesktopConfigs {
     )
 
     $binDir   = Join-Path $env:LOCALAPPDATA "Obuntu\bin"
-    $shellExe = Join-Path $binDir "obuntu-win-shell.exe"
-    $filesExe = Join-Path $binDir "obuntu-win-files.exe"
+    $shellExe = Join-Path $binDir "osmund-win-shell.exe"
+    $filesExe = Join-Path $binDir "osmund-win-files.exe"
 
     if ($DryRun) {
         Write-Host "[dry-run] Would configure native Rust Obuntu desktop ($ShellMode) using $shellExe & $filesExe" -ForegroundColor DarkGray
@@ -69,13 +69,13 @@ function Install-ObuntuDesktopConfigs {
         Set-ItemProperty -Path $winlogon -Name "Shell" -Value "`"$shellExe`" --supervisor"
         if (-not (Test-Path $dirVerb)) { New-Item -Path $dirVerb -Force | Out-Null }
         Set-ItemProperty -Path $dirVerb -Name "(Default)" -Value "`"$filesExe`" `"%1`""
-        Remove-ItemProperty -Path $runKey -Name "ObuntuWinShell" -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $runKey -Name "OSmundShell" -ErrorAction SilentlyContinue
         Write-Host "[desktop] Configured Explorer-Free native Rust shell ($shellExe --supervisor)." -ForegroundColor Green
     } else {
         if (Test-Path $winlogon) {
             Remove-ItemProperty -Path $winlogon -Name "Shell" -ErrorAction SilentlyContinue
         }
-        Set-ItemProperty -Path $runKey -Name "ObuntuWinShell" -Value "`"$shellExe`" --supervisor"
+        Set-ItemProperty -Path $runKey -Name "OSmundShell" -Value "`"$shellExe`" --supervisor"
         Write-Host "[desktop] Configured Overlay native Rust shell mode." -ForegroundColor Green
     }
 }

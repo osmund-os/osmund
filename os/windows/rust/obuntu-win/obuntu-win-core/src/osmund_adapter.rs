@@ -13,11 +13,12 @@ use crate::obuntu_config::{
 };
 use crate::theme::{default_state_root, load_active_theme, Theme, ThemeCatalog};
 use osmund_core::{
-    builtin_layout, builtin_layouts, is_safe_path_segment, AuditFinding, AuditReport, BarPosition,
+    builtin_layout, builtin_layouts, is_safe_path_segment, parse_ssh_config_ml_kem,
+    parse_tls_groups_ml_kem, validate_pqc_update_manifest, AuditFinding, AuditReport, BarPosition,
     CePlusControl, ControlStatus, DockMode, HealthSnapshot, LayoutSpec, OsAdapter, OsKind,
-    SecurityAuditor, ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget,
-    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, CE_PLUS_STANDARD, DEFAULT_LAYOUT_ID,
-    OSMUND_ADMIRALTY,
+    PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm, PqcSigAlgorithm, SecurityAuditor,
+    ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget, TitlebarButtons,
+    WindowLayoutMode, BUILTIN_LAYOUT_IDS, CE_PLUS_STANDARD, DEFAULT_LAYOUT_ID, OSMUND_ADMIRALTY,
 };
 use osmund_doctor_core::probes::WindowsEventLogProbe;
 use osmund_doctor_core::redact::Redactor;
@@ -316,7 +317,7 @@ pub fn sync_modular_layout_packages(
     })
 }
 
-/// Maps declarative `osmund_core::WindowLayoutMode` onto `obuntu-win-wm`'s `LayoutMode`.
+/// Maps declarative `osmund_core::WindowLayoutMode` onto `osmund-win-wm`'s `LayoutMode`.
 #[inline]
 pub const fn wm_layout_mode_for_spec(spec: &LayoutSpec) -> LayoutMode {
     match spec.window_layout {
@@ -423,7 +424,7 @@ fn write_layout_config_files(root: &Path, spec: &LayoutSpec, layout_json: &[u8])
         serde_json::to_vec_pretty(&dock).map_err(|e| format!("dock-settings.json: {e}"))?;
     write_file_atomic_windows_safe(&root.join("dock-settings.json"), &dock_bytes)?;
 
-    // 4. window-layout.conf (Hyprland-parity config consumed by obuntu-win-wm)
+    // 4. window-layout.conf (Hyprland-parity config consumed by osmund-win-wm)
     let wm_layout = match wm_layout_mode_for_spec(spec) {
         LayoutMode::Floating => "floating",
         LayoutMode::Master => "master",
@@ -700,6 +701,62 @@ impl SecurityAuditor for WindowsOsAdapter {
                     evidence: "UAC Secure Desktop & Admin-owned Program Files ACLs enforced".into(),
                 },
             ],
+        })
+    }
+}
+
+impl PostQuantumAuditor for WindowsOsAdapter {
+    fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        let mut pqc_dirs = vec![self.state_dir.join("pqc")];
+        if let Some(xdg) = &self.xdg_config_root {
+            pqc_dirs.push(xdg.join("osmund").join("pqc"));
+        }
+        let read_first = |name: &str| -> Option<String> {
+            for dir in &pqc_dirs {
+                if let Ok(txt) = std::fs::read_to_string(dir.join(name)) {
+                    return Some(txt);
+                }
+            }
+            None
+        };
+
+        // 1. TLS 1.3 hybrid ML-KEM group policy
+        let tls_kem = read_first("tls-pqc.cnf").and_then(|txt| {
+            txt.lines().find_map(|raw| {
+                let line = raw.split('#').next().unwrap_or("").trim();
+                let (k, v) = line.split_once('=')?;
+                if !k.trim().eq_ignore_ascii_case("Groups") {
+                    return None;
+                }
+                let cleaned = v.replace('*', "");
+                parse_tls_groups_ml_kem(&cleaned)
+            })
+        });
+
+        // 2. OpenSSH client & server console ML-KEM KEX
+        let ssh_client_kem = read_first("ssh-pqc.conf")
+            .and_then(|txt| parse_ssh_config_ml_kem(&txt));
+        let ssh_server_raw = read_first("sshd-pqc.conf");
+        let sshd_present = ssh_server_raw.is_some();
+        let ssh_server_kem = ssh_server_raw.and_then(|txt| parse_ssh_config_ml_kem(&txt));
+        let ssh_ml_kem_active = ssh_client_kem.is_some();
+        let console_kex_enforced =
+            ssh_client_kem.is_some() && (!sshd_present || ssh_server_kem.is_some());
+
+        // 3. ML-DSA update manifest verification (fail closed unless a valid PQC manifest verifies)
+        let manifest_sig = read_first("update-manifest.pqc")
+            .and_then(|txt| validate_pqc_update_manifest(&txt).ok());
+
+        Ok(PqcConsolePosture {
+            tls_ml_kem_active: tls_kem.is_some(),
+            ssh_ml_kem_active,
+            update_ml_dsa_verified: manifest_sig.is_some(),
+            console_kex_enforced,
+            kem_algorithm: tls_kem
+                .or(ssh_client_kem)
+                .or(ssh_server_kem)
+                .unwrap_or(PqcKemAlgorithm::MlKem768X25519),
+            sig_algorithm: manifest_sig.unwrap_or(PqcSigAlgorithm::MlDsa65),
         })
     }
 }
@@ -1500,6 +1557,42 @@ mod tests {
             adapter.list_installed_layout_packages(),
             vec!["osmund-layout-windows".to_string()]
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn windows_pqc_auditor_fails_closed_when_missing_and_passes_when_configured() {
+        let tmp = std::env::temp_dir().join(format!("osmund-win-pqc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let empty_adapter = WindowsOsAdapter::new("win-pqc-empty", &tmp);
+        let empty = osmund_core::audit_pqc_posture(&empty_adapter).expect("audit");
+        assert!(!empty.is_pqc_ready());
+        assert!(!empty.tls_ml_kem_active);
+        assert!(!empty.ssh_ml_kem_active);
+        assert!(!empty.update_ml_dsa_verified);
+
+        let pqc_dir = tmp.join("pqc");
+        std::fs::create_dir_all(&pqc_dir).unwrap();
+        std::fs::write(pqc_dir.join("tls-pqc.cnf"), "Groups = *X25519MLKEM768:X25519\n").unwrap();
+        std::fs::write(
+            pqc_dir.join("ssh-pqc.conf"),
+            "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pqc_dir.join("update-manifest.pqc"),
+            "Signature-Algorithm: ML-DSA-65\nPayload-SHA256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nSignature: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+        )
+        .unwrap();
+
+        let full = osmund_core::audit_pqc_posture(&empty_adapter).expect("audit");
+        assert!(full.is_pqc_ready(), "{}", full.to_json());
+        assert_eq!(full.kem_algorithm, PqcKemAlgorithm::MlKem768X25519);
+        assert_eq!(full.sig_algorithm, PqcSigAlgorithm::MlDsa65);
+        assert!(full.to_json().contains("\"pqc_ready\":true"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

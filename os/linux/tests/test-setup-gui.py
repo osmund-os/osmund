@@ -89,7 +89,6 @@ class ObuntuPhonePackageSplitTests(unittest.TestCase):
             desk_contents = subprocess.check_output(["dpkg-deb", "-c", str(debs["osmund-desktop"])], text=True)
             for rel in (
                 "./usr/local/bin/obuntu-phone",
-                "./usr/local/bin/obuntu-polkit-agent",
                 "./etc/systemd/user/obuntu-phone.service",
                 "./etc/systemd/user/obuntu-polkit-agent.service",
                 "./usr/local/lib/obuntu/companion/core.py",
@@ -97,6 +96,16 @@ class ObuntuPhonePackageSplitTests(unittest.TestCase):
             ):
                 self.assertIn(rel, phone_contents, f"{rel} missing from osmund-phone .deb")
                 self.assertNotIn(rel, ai_contents, f"{rel} still present in osmund-ai .deb")
+
+            # obuntu-polkit-agent + osmund-polkit-fallback.service live in osmund-desktop (sole polkit fallback, no hyprpolkitagent)
+            for rel in (
+                "./usr/local/bin/obuntu-polkit-agent",
+                "./etc/systemd/user/osmund-polkit-fallback.service",
+                "./usr/local/lib/obuntu/companion/polkit_agent.py",
+                "./usr/local/lib/obuntu/companion/permission.py",
+            ):
+                self.assertIn(rel, desk_contents, f"{rel} missing from osmund-desktop .deb")
+                self.assertNotIn(rel, phone_contents, f"{rel} duplicated in osmund-phone .deb")
 
             # Both original SpaceDock themes and canonical OSmund themes are packaged in osmund-desktop
             for theme_id in ("obuntu-spacedock-light", "obuntu-spacedock-dark"):
@@ -621,7 +630,7 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
             apt_calls = apt_log.read_text(encoding="utf-8")
             self.assertIn(f"Dir::Etc::sourcelist={run_dir}/apt/sources.list", apt_calls)
             self.assertIn(f"Dir::Etc::sourceparts={run_dir}/apt/sources.list.d", apt_calls)
-            self.assertIn("cage osmund-shell qt6-wayland", apt_calls)
+            self.assertIn("cage quickshell qt6-wayland", apt_calls)
             sources_txt = (run_dir / "apt/sources.list.d/obuntu-live-gui.sources").read_text(encoding="utf-8")
             self.assertIn(f"URIs: file:{iso}/obuntu-repo", sources_txt)
             self.assertIn(f"URIs: file:{iso}/obuntu-offline", sources_txt)
@@ -753,7 +762,7 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
         self.assertIn("cage", live_gui_pkgs)
         self.assertNotIn("cage", core_pkgs, "cage must NOT be installed into the target OS core set")
         self.assertNotIn("cage", extras_pkgs, "cage must NOT be in target extras")
-        for req in ("osmund-shell", "qt6-wayland", "python3"):
+        for req in ("quickshell", "qt6-wayland", "python3"):
             self.assertIn(req, core_pkgs, f"{req} missing from core/offline pool")
 
     def test_classic_flag_and_install_done_marker_and_wifi(self):

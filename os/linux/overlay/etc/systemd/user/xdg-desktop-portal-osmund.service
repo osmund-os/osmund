@@ -1,0 +1,11 @@
+[Unit]
+Description=OSmund XDG Desktop Portal backend (Screenshot, ScreenCast, GlobalShortcuts)
+PartOf=graphical-session.target pipewire.service
+After=graphical-session.target pipewire.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.osmund
+ExecStart=/usr/local/bin/xdg-desktop-portal-osmund
+Restart=on-failure
+RestartSec=2

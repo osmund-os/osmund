@@ -93,22 +93,24 @@ pub struct DevOptions {
     pub folder: PathBuf,
     pub sites: Vec<String>,
     pub offline: bool,
+    pub desktop: bool,
     pub memory_mb: u64,
     pub command: Vec<String>,
 }
 
-pub const USAGE: &str = "usage: osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [--memory-mb <n>] [-- <command>...]
+pub const USAGE: &str = "usage: osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [--desktop] [--memory-mb <n>] [-- <command>...]
   Opens a shell, or runs the command, with the folder as the only place it can change.
   --allow   one more site (docs.rs or *.example.com) besides the usual code, package and AI sites
   --only    only these sites
   --offline no sites at all
+  --desktop isolated headless agent desktop (virtual Wayland + zero-display GPUI, zero host display access)
 A folder called share, shared, unshare, join or serve is written ./share.
 From another device: dev share, shared, unshare, join";
 
 /// Reads the words after `dev`.
 pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
-    let (mut folder, mut allow, mut only, mut offline, mut memory_mb, mut command) =
-        (None, Vec::new(), Vec::new(), false, 8192, Vec::new());
+    let (mut folder, mut allow, mut only, mut offline, mut desktop, mut memory_mb, mut command) =
+        (None, Vec::new(), Vec::new(), false, false, 8192, Vec::new());
     let mut it = words.iter();
     while let Some(w) = it.next() {
         let mut value = || {
@@ -120,6 +122,7 @@ pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
             "--allow" => allow.push(site(&value()?)?),
             "--only" => only.push(site(&value()?)?),
             "--offline" => offline = true,
+            "--desktop" => desktop = true,
             "--memory-mb" => {
                 memory_mb = value()?
                     .parse()
@@ -158,6 +161,7 @@ pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
         folder: folder.ok_or(USAGE)?,
         sites,
         offline,
+        desktop,
         memory_mb,
         command,
     })
@@ -362,7 +366,38 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
         ("LANG", "C.UTF-8".into()),
         ("TERM", "xterm-256color".into()),
         ("OSMUND_SANDBOX", "dev".into()),
+        ("OS_TELEMETRY", "0".into()),
+        (
+            "OSMUND_PQC_TLS_GROUPS",
+            format!(
+                "{}:SecP256r1MLKEM768:X25519:P-256",
+                osmund_core::PqcKemAlgorithm::MlKem768X25519.tls_group_name()
+            ),
+        ),
+        ("OSMUND_PQC_TLS_MIN", "TLSv1.3".into()),
+        (
+            "OSMUND_PQC_SSH_KEX",
+            format!(
+                "{},sntrup761x25519-sha512@openssh.com",
+                osmund_core::PqcKemAlgorithm::MlKem768X25519.ssh_kex_name()
+            ),
+        ),
     ]);
+    if Path::new("/etc/ssl/osmund-pqc.cnf").exists() {
+        set.push(("OPENSSL_CONF", "/etc/ssl/osmund-pqc.cnf".into()));
+    }
+    if o.desktop {
+        set.extend([
+            ("OSMUND_AGENT_DESKTOP", "1".into()),
+            ("OSMUND_DOCKER_FREE", "1".into()),
+            ("WLR_BACKENDS", "headless".into()),
+            ("WLR_LIBINPUT_NO_DEVICES", "1".into()),
+            ("WAYLAND_DISPLAY", "wayland-osmund-dev".into()),
+            ("XDG_RUNTIME_DIR", "/run/osmund".into()),
+            ("OSMUND_GPUI_HEADLESS", "1".into()),
+            ("OSMUND_GPUI_BACKEND", "zero-display".into()),
+        ]);
+    }
     if !o.offline {
         add(&[&"--ro-bind", &p.run.join("proxy.sock"), &INSIDE_SOCKET]);
         let proxy = format!("http://127.0.0.1:{INSIDE_PORT}");
@@ -697,5 +732,17 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", p.join(".mcp.json")).unwrap();
         assert!(guards(&p).is_err(), "a link could show a file of yours");
         fs::remove_dir_all(p).unwrap();
+    }
+
+    #[test]
+    fn parse_options_supports_desktop_flag_for_agent_desktop() {
+        let args: Vec<String> = vec!["./proj", "--desktop", "--offline", "--", "bash"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let opts = parse_options(&args).unwrap();
+        assert!(opts.desktop);
+        assert!(opts.offline);
+        assert_eq!(opts.command, vec!["bash"]);
     }
 }

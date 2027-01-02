@@ -2,7 +2,7 @@
 //! Windows MorphGlass controller & config persistence (`#![forbid(unsafe_code)]`, zero `dyn`).
 //!
 //! Wraps the canonical cross-OS [`osmund_core::morphglass::MorphGlassEngine`] for Windows
-//! (`obuntu-win-wm`, `obuntu-win-shell`, and `osmund-win` CLI) so:
+//! (`osmund-win-wm`, `osmund-win-shell`, and `osmund-win` CLI) so:
 //! - `~/.config/osmund/morphglass.json` (mirrored to `~/.config/obuntu/morphglass.json`) is the
 //!   single source of truth across OSes.
 //! - Live Win32 drag (`preview_drag`), drop (`commit_drop`), shared-edge resize (`resize_divider`),
@@ -71,7 +71,7 @@ pub fn is_morphglass_active(layout: LayoutMode, cfg: &MorphGlassConfig) -> bool 
     cfg.enabled && matches!(layout, LayoutMode::Floating)
 }
 
-/// Stateful Windows MorphGlass controller embedded inside `obuntu-win-wm`'s `WmRuntime`.
+/// Stateful Windows MorphGlass controller embedded inside `osmund-win-wm`'s `WmRuntime`.
 #[derive(Debug, Clone)]
 pub struct WindowsMorphGlassController {
     engine: MorphGlassEngine,

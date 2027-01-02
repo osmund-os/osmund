@@ -1,0 +1,16 @@
+[package]
+name = "osmund-ios-uikit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Native UIKit, CoreAnimation (CALayer), and SwiftUI runtime bridged statically to osmund-abi-core."
+
+[dependencies]
+osmund-abi-core = { path = "../../../abi-core" }
+obuntu-abi-objc = { path = "../../../mac-aot/crates/abi/objc" }
+obuntu-bridge-uikit = { path = "../../../mac-aot/crates/bridge/uikit" }
+
+[lints]
+workspace = true

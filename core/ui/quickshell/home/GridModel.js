@@ -54,19 +54,63 @@ function at(items, page, x, y) {
     for (let i = 0; i < items.length; i++) if (overlaps(items[i], page, x, y, 1, 1)) return items[i];
     return null;
 }
-function isFree(items, page, x, y, w, h, columns, rows, except) {
-    if (x < 0 || y < 0 || x + w > columns || y + h > rows) return false;
+// `blocked` is a list of cells nothing may lie on, on any page: { x, y }. It comes last everywhere and can be left out.
+function isBlocked(blocked, x, y, w, h) {
+    for (let i = 0; blocked && i < blocked.length; i++) if (blocked[i].x >= x && blocked[i].x < x + w && blocked[i].y >= y && blocked[i].y < y + h) return true;
+    return false;
+}
+// The cells that holes touch: { x, y, width, height } in points, from the grid's corner
+function cellsUnder(holes, columns, rows, wide, high) {
+    const out = [];
+    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++)
+        for (let i = 0; i < holes.length; i++) {
+            const o = holes[i];
+            if (o.width > 0 && o.height > 0 && o.x < (x + 1) * wide && o.x + o.width > x * wide && o.y < (y + 1) * high && o.y + o.height > y * high) { out.push({ x: x, y: y }); break; }
+        }
+    return out;
+}
+function isFree(items, page, x, y, w, h, columns, rows, except, blocked) {
+    if (x < 0 || y < 0 || x + w > columns || y + h > rows || isBlocked(blocked, x, y, w, h)) return false;
     for (let i = 0; i < items.length; i++)
         if (items[i].key !== except && overlaps(items[i], page, x, y, w, h)) return false;
     return true;
 }
 // The first place with room, reading left to right and page after page. A new page when all are full.
-function freePlace(items, w, h, columns, rows, fromPage, except) {
+function freePlace(items, w, h, columns, rows, fromPage, except, blocked) {
+    // With no room for it on an empty page there is none anywhere
+    if (!hasRoom(w, h, columns, rows, blocked)) return null;
     for (let p = fromPage; p < MOST_PAGES; p++)
         for (let y = 0; y + h <= rows; y++)
             for (let x = 0; x + w <= columns; x++)
-                if (isFree(items, p, x, y, w, h, columns, rows, except)) return { page: p, x: x, y: y };
+                if (isFree(items, p, x, y, w, h, columns, rows, except, blocked)) return { page: p, x: x, y: y };
     return null;
+}
+function hasRoom(w, h, columns, rows, blocked) {
+    for (let y = 0; y + h <= rows; y++) for (let x = 0; x + w <= columns; x++) if (!isBlocked(blocked, x, y, w, h)) return true;
+    return false;
+}
+// The free place nearest to where it was, on that page if there is one
+function nearPlace(items, it, columns, rows, blocked) {
+    let best = null, least = 1e9;
+    if (it.page >= 0 && it.x >= 0 && it.y >= 0)
+        for (let y = 0; y + it.h <= rows; y++) for (let x = 0; x + it.w <= columns; x++) {
+            const far = Math.abs(x - it.x) + Math.abs(y - it.y);
+            if (far < least && isFree(items, it.page, x, y, it.w, it.h, columns, rows, it.key, blocked)) { least = far; best = { page: it.page, x: x, y: y }; }
+        }
+    if (best) return best;
+    // A hole took its place: rather smaller here than as large on another page
+    if (it.page >= 0 && it.w * it.h > 1 && isBlocked(blocked, it.x, it.y, it.w, it.h)) {
+        let size = 0;
+        for (let h = it.h; h > 0; h--) for (let w = it.w; w > 0; w--) {
+            if (w * h <= size) continue;
+            for (let y = 0; y + h <= rows; y++) for (let x = 0; x + w <= columns; x++) {
+                const far = Math.abs(x - it.x) + Math.abs(y - it.y);
+                if ((w * h > size || far < least) && isFree(items, it.page, x, y, w, h, columns, rows, it.key, blocked)) { size = w * h; least = far; best = { page: it.page, x: x, y: y, w: w, h: h }; }
+            }
+        }
+        if (size > 1) return best;
+    }
+    return freePlace(items, it.w, it.h, columns, rows, Math.max(0, it.page), it.key, blocked);
 }
 // A whole page to another place among them; the others keep their order
 function movePage(items, from, to) {
@@ -107,8 +151,8 @@ function closeGaps(items) {
 }
 
 // Puts a tile somewhere; what is in the way finds the nearest room behind it. Null when it can't go there.
-function settle(items, key, page, x, y, w, h, columns, rows) {
-    if (page < 0 || page >= MOST_PAGES || x < 0 || y < 0 || x + w > columns || y + h > rows) return null;
+function settle(items, key, page, x, y, w, h, columns, rows, blocked) {
+    if (page < 0 || page >= MOST_PAGES || x < 0 || y < 0 || x + w > columns || y + h > rows || isBlocked(blocked, x, y, w, h)) return null;
     const out = copyAll(items);
     const me = find(out, key);
     if (!me) return null;
@@ -119,7 +163,7 @@ function settle(items, key, page, x, y, w, h, columns, rows) {
     for (let i = 0; i < moved.length; i++) {
         const other = find(out, moved[i]);
         other.page = -1;
-        const place = freePlace(out, other.w, other.h, columns, rows, page, other.key);
+        const place = freePlace(out, other.w, other.h, columns, rows, page, other.key, blocked);
         if (!place) return null;
         other.page = place.page; other.x = place.x; other.y = place.y;
     }
@@ -149,10 +193,10 @@ function join(items, key, onto, name) {
     return closeGaps(out);
 }
 // Takes an app out of a folder and gives it a tile of its own. A folder with one app left becomes that app.
-function takeOut(items, key, id, columns, rows) {
+function takeOut(items, key, id, columns, rows, blocked) {
     const folder = find(items, key);
     const left = leaveFolder(items, key, id);
-    return left === null ? null : add(left, { kind: "app", id: id, w: 1, h: 1 }, columns, rows, folder.page);
+    return left === null ? null : add(left, { kind: "app", id: id, w: 1, h: 1 }, columns, rows, folder.page, blocked);
 }
 // The same without a tile for it. Null when it isn't in there.
 function leaveFolder(items, key, id) {
@@ -166,11 +210,16 @@ function leaveFolder(items, key, id) {
     return left.length ? out : remove(out, key);
 }
 
-function add(items, item, columns, rows, fromPage) {
+// Smaller, until it goes on a page with these holes at all
+function shrink(it, columns, rows, blocked) {
+    while (!hasRoom(it.w, it.h, columns, rows, blocked) && (it.w > 1 || it.h > 1)) if (it.h >= it.w) it.h--; else it.w--;
+}
+function add(items, item, columns, rows, fromPage, blocked) {
     const it = copyOf(item);
     it.w = Math.min(whole(it.w, 1, 99, 1), columns);
     it.h = Math.min(whole(it.h, 1, 99, 1), rows);
-    const place = freePlace(items, it.w, it.h, columns, rows, fromPage || 0, null);
+    shrink(it, columns, rows, blocked);
+    const place = freePlace(items, it.w, it.h, columns, rows, fromPage || 0, null, blocked);
     if (!place) return null;
     it.key = nextKey(items);
     it.page = place.page; it.x = place.x; it.y = place.y;
@@ -184,11 +233,11 @@ function remove(items, key) {
     return closeGaps(out);
 }
 // Another size, where it is if that fits on the page, otherwise moved in from the edge.
-function resize(items, key, w, h, columns, rows) {
+function resize(items, key, w, h, columns, rows, blocked) {
     const it = find(items, key);
     if (!it) return null;
     const wide = Math.min(w, columns), high = Math.min(h, rows);
-    return settle(items, key, it.page, Math.min(it.x, columns - wide), Math.min(it.y, rows - high), wide, high, columns, rows);
+    return settle(items, key, it.page, Math.min(it.x, columns - wide), Math.min(it.y, rows - high), wide, high, columns, rows, blocked);
 }
 function sizesFor(columns, rows) {
     const out = [];
@@ -196,15 +245,20 @@ function sizesFor(columns, rows) {
     return out;
 }
 // One step with the arrow keys or the menu; past the side edge it goes to the page beside.
-function step(items, key, dx, dy, columns, rows) {
+function step(items, key, dx, dy, columns, rows, blocked) {
     const it = find(items, key);
     if (!it) return null;
-    let page = it.page, x = it.x + dx, y = it.y + dy;
-    if (y < 0 || y + it.h > rows) return null;
-    if (x < 0) { page--; x = columns - it.w; }
-    else if (x + it.w > columns) { page++; x = 0; }
-    if (page < 0 || page > pageCount(items)) return null;
-    return settle(items, key, page, x, y, it.w, it.h, columns, rows);
+    let page = it.page, x = it.x, y = it.y;
+    // Over a hole it goes on to the other side
+    for (let n = 0; n < columns + rows; n++) {
+        x += dx; y += dy;
+        if (y < 0 || y + it.h > rows) return null;
+        if (x < 0) { page--; x = columns - it.w; }
+        else if (x + it.w > columns) { page++; x = 0; }
+        if (page < 0 || page > pageCount(items)) return null;
+        if (!isBlocked(blocked, x, y, it.w, it.h)) return settle(items, key, page, x, y, it.w, it.h, columns, rows, blocked);
+    }
+    return null;
 }
 
 // A list from a file with its broken entries gone. Places and sizes stay as they were arranged, whether or not they
@@ -240,25 +294,28 @@ function clean(list) {
     return out;
 }
 // The same list as it shows in this many cells: too large ones are cut down, what has no room here finds some.
-function fit(list, columns, rows) {
+function fit(list, columns, rows, blocked) {
     const out = [], later = [];
     for (let i = 0; i < list.length; i++) {
         const it = copyOf(list[i]);
         it.w = Math.min(it.w, columns);
-        it.h = Math.min(it.h, rows);
-        if (it.page >= 0 && it.x >= 0 && it.y >= 0 && isFree(out, it.page, it.x, it.y, it.w, it.h, columns, rows, null)) out.push(it);
+        // Too tall for this page: half of it, if it shares the page, so that the apps under a clock stay with it
+        if (it.h > rows) it.h = list.some(o => o !== list[i] && o.page === list[i].page) ? Math.max(1, Math.floor(rows / 2)) : rows;
+        shrink(it, columns, rows, blocked);
+        if (it.page >= 0 && it.x >= 0 && it.y >= 0 && isFree(out, it.page, it.x, it.y, it.w, it.h, columns, rows, null, blocked)) out.push(it);
         else later.push(it);
     }
     for (let i = 0; i < later.length; i++) {
         const it = later[i];
-        const place = freePlace(out, it.w, it.h, columns, rows, Math.max(0, it.page), null);
+        const place = nearPlace(out, it, columns, rows, blocked);
         if (!place) continue;
         it.page = place.page; it.x = place.x; it.y = place.y;
+        if (place.w) { it.w = place.w; it.h = place.h; }
         out.push(it);
     }
     return closeGaps(out);
 }
-function tidy(list, columns, rows) { return fit(clean(list), columns, rows); }
+function tidy(list, columns, rows, blocked) { return fit(clean(list), columns, rows, blocked); }
 
 // A new tile gets its key from what shows here; one that had no room here may have that key already.
 function rekey(saved, shown, after) {
@@ -343,6 +400,8 @@ function readSize(text, form, screen) {
     const size = v => v && typeof v === "object" && whole(v.columns, 2, 12, 0) && whole(v.rows, 1, 20, 0) ? { columns: whole(v.columns, 2, 12, 0), rows: whole(v.rows, 1, 20, 0) } : null;
     return { grid: size(own.grid), cells: size(own.cells) };
 }
+// Whether a name and an icon go into the cells of a grid. A little less than `gridsFor` asks, so a choice isn't lost by a few points.
+function isRoomy(size, width, height) { return width / size.columns >= 68 && height / size.rows >= 80; }
 // Grids worth choosing from: cells no smaller than a finger and a name need. The usual one is among them.
 function gridsFor(width, height, usual) {
     const out = [];
@@ -387,6 +446,48 @@ function write(text, form, screen, items, dock, cells, grid) {
     if (dock && !screen) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
+}
+
+// Where something of w by h can lie in `area` without touching a hole, as near to x, y as it goes. All in one and the
+// same points, rectangles as { x, y, width, height }. With no such place: the highest free strip for it, and how high.
+function clearSpot(w, h, x, y, holes, area) {
+    const hits = (ax, ay, ah) => holes.some(o => o.width > 0 && o.height > 0 && o.x < ax + w && ax < o.x + o.width && o.y < ay + ah && ay < o.y + o.height);
+    const right = Math.max(area.x, area.x + area.width - w), bottom = Math.max(area.y, area.y + area.height - h);
+    const inX = v => Math.max(area.x, Math.min(right, v)), inY = v => Math.max(area.y, Math.min(bottom, v));
+    const xs = [inX(x), area.x, right], ys = [inY(y), area.y, bottom];
+    for (let i = 0; i < holes.length; i++) {
+        xs.push(inX(holes[i].x - w), inX(holes[i].x + holes[i].width));
+        ys.push(inY(holes[i].y - h), inY(holes[i].y + holes[i].height));
+    }
+    let best = null, least = 1e9;
+    for (let i = 0; i < xs.length; i++) for (let k = 0; k < ys.length; k++) {
+        const far = Math.abs(xs[i] - x) + Math.abs(ys[k] - y);
+        if (far < least && !hits(xs[i], ys[k], h)) { least = far; best = { x: xs[i], y: ys[k], height: h }; }
+    }
+    if (best || h > area.height && !hits(inX(x), area.y, area.height)) return best || { x: inX(x), y: area.y, height: area.height };
+    let most = 0;
+    best = { x: inX(x), y: inY(y), height: Math.min(h, area.height) };
+    for (let i = 0; i < xs.length; i++) {
+        // From the top or from under a hole, down to the next one
+        const tops = [area.y].concat(holes.map(o => inYLow(o, area)));
+        for (let k = 0; k < tops.length; k++) {
+            let end = area.y + area.height;
+            if (tops[k] >= end || hits(xs[i], tops[k], 1)) continue;
+            for (let n = 0; n < holes.length; n++) { const o = holes[n]; if (o.x < xs[i] + w && xs[i] < o.x + o.width && o.y >= tops[k] && o.y < end) end = o.y; }
+            if (end - tops[k] > most) { most = end - tops[k]; best = { x: xs[i], y: tops[k], height: Math.min(h, most) }; }
+        }
+    }
+    return best;
+}
+function inYLow(o, area) { return Math.max(area.y, o.y + o.height); }
+// Room to leave at the end of what scrolls behind holes, so its last row can be pulled clear of them
+function roomUnder(box, holes) {
+    let most = 0;
+    for (let i = 0; i < holes.length; i++) {
+        const o = holes[i];
+        if (o.width > 0 && o.x < box.x + box.width && box.x < o.x + o.width && o.y < box.y + box.height && box.y < o.y + o.height) most = Math.max(most, box.y + box.height - Math.max(box.y, o.y));
+    }
+    return most;
 }
 
 // Where an app can go without a hand: every folder, and the apps beside it on its page

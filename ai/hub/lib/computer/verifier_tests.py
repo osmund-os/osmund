@@ -174,5 +174,74 @@ class LearnedLayerTests(unittest.TestCase):
         self.assertEqual(f["s_n_removed_w"], 1.0)
 
 
+class SemanticDeltaVerifierV3Tests(unittest.TestCase):
+    def test_zero_vision_delta_confirms_worked_without_screenshots_or_llm(self):
+        delta = {
+            "mode": "delta",
+            "added": [{"id": "btn-save-ok", "role": "label", "label": "Saved settings"}],
+            "changed": [{"id": "toggle-dark", "role": "switch", "label": "Dark mode", "value": "on"}],
+            "removed": [],
+            "unchanged_count": 30,
+            "vision_tokens": 0,
+        }
+        r = V.verdict_from_semantic_delta(delta, {"type": "ui_click", "target": "toggle-dark"}, True)
+        self.assertEqual(r["effect"], "worked")
+        self.assertEqual(r["blocker"], "none")
+        self.assertGreaterEqual(r["confidence"], 0.9)
+        self.assertFalse(r["ask_llm"])
+        self.assertEqual(r["signals"]["semantic_vision_tokens"], 0)
+        self.assertEqual(r["signals"]["semantic_compression_x"], 16.0)
+
+    def test_zero_vision_delta_detects_no_effect_and_blockers(self):
+        empty_delta = {"mode": "delta", "added": [], "changed": [], "removed": [], "unchanged_count": 20, "vision_tokens": 0}
+        r_noop = V.verdict_from_semantic_delta(empty_delta, {"type": "ui_click"}, True)
+        self.assertEqual(r_noop["effect"], "no_effect")
+        self.assertGreaterEqual(r_noop["confidence"], 0.85)
+
+        signin_delta = {
+            "mode": "delta",
+            "added": [{"id": "dlg-1", "role": "dialog", "label": "Sign in to continue"}],
+            "changed": [],
+            "removed": [],
+            "vision_tokens": 0,
+        }
+        r_sign = V.verdict_from_semantic_delta(signin_delta, {"type": "ui_click"}, True)
+        self.assertEqual(r_sign["blocker"], "sign_in")
+        self.assertTrue(r_sign["ask_llm"])
+
+        err_delta = {
+            "mode": "delta",
+            "added": [{"id": "toast-err", "role": "alert", "label": "Error: connection refused"}],
+            "changed": [],
+            "removed": [],
+            "vision_tokens": 0,
+        }
+        r_err = V.verdict_from_semantic_delta(err_delta, {"type": "ui_click"}, True)
+        self.assertEqual(r_err["blocker"], "error_message")
+        self.assertTrue(r_err["ask_llm"])
+
+    def test_zero_vision_delta_confirms_typed_text_and_sub_half_ms_latency(self):
+        import time
+
+        delta = {
+            "mode": "delta",
+            "added": [],
+            "changed": [{"id": "inp-search", "role": "textbox", "label": "Search", "value": "osmund ai"}],
+            "removed": [],
+            "unchanged_count": 40,
+            "vision_tokens": 0,
+        }
+        r = V.verdict_from_semantic_delta(delta, {"type": "ui_type", "text": "osmund ai"}, True)
+        self.assertEqual(r["effect"], "worked")
+        self.assertTrue(r["signals"]["typed_text_visible"])
+        self.assertFalse(r["ask_llm"])
+
+        t0 = time.perf_counter()
+        for _ in range(500):
+            V.verdict_from_semantic_delta(delta, {"type": "ui_type", "text": "osmund ai"}, True)
+        avg_ms = (time.perf_counter() - t0) * 1000.0 / 500
+        self.assertLess(avg_ms, 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

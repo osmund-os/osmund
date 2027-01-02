@@ -979,7 +979,7 @@ fn load_image(canon: &Path) -> Option<usize> {
                 }
             }
             if let Some((start, len)) = img.text_seg_range {
-                let prot = if img.arch == Arch::X86_64 { PROT_READ | PROT_EXEC } else { PROT_READ };
+                let prot = if is_native_host_arch(img.arch) { PROT_READ | PROT_EXEC } else { PROT_READ };
                 unsafe { mprotect(start as *mut u8, len, prot); }
             }
             crate::unwind_mac::register_sections(img.arch, img.base_ptr as u64, img.span_size, img.unwind_info, img.eh_frame);
@@ -988,7 +988,7 @@ fn load_image(canon: &Path) -> Option<usize> {
         }
     }
     for img in &loader.images {
-        if img.arch == Arch::X86_64 {
+        if is_native_host_arch(img.arch) {
             for &(sec_va, sec_sz) in &img.mod_init_spans {
                 let count = (sec_sz / 8) as usize;
                 let live = sec_va.wrapping_add(img.slide as u64);
@@ -1016,7 +1016,7 @@ fn load_image(canon: &Path) -> Option<usize> {
             }
         }
     }
-    for img in loader.images.iter().filter(|i| i.arch == Arch::Arm64) {
+    for img in loader.images.iter().filter(|i| i.arch == Arch::Arm64 && !is_native_host_arch(i.arch)) {
         let at = |va: u64| va.wrapping_add(img.slide as u64);
         // SAFETY: tables of the image just loaded.
         let pointers = img.mod_init_spans.iter().flat_map(|&(va, size)| (0..size / 8).map(move |i| unsafe { *((at(va) + i * 8) as *const u64) }));
@@ -1597,7 +1597,7 @@ pub fn load_macho_program(
 
         // 5. Lock down `__TEXT` strictly W^X (`PROT_READ | PROT_EXEC` for x86_64, `PROT_READ` for arm64 rodata)
         if let Some((start, len)) = img.text_seg_range {
-            let prot = if img.arch == Arch::X86_64 { PROT_READ | PROT_EXEC } else { PROT_READ };
+            let prot = if is_native_host_arch(img.arch) { PROT_READ | PROT_EXEC } else { PROT_READ };
             unsafe { mprotect(start as *mut u8, len, prot); }
         }
         // 6. Register Mach-O `__TEXT,__unwind_info` + `__TEXT,__eh_frame` with `libgcc_s` so C++ try/catch works!
@@ -1680,70 +1680,75 @@ impl LinkedProgram {
         let main_img = &self.images[self.main_idx];
         let entry_va = main_img.entry_va.ok_or("main Mach-O has no LC_MAIN / entry point")?;
 
-        match self.arch {
-            Arch::X86_64 => {
-                install_crash_reporter();
-                install_main_sampler();
-                if self.images.iter().any(|i| i.has_raw_x64_syscalls) {
-                    xnu_syscall::install_x64_xnu_seccomp_filter();
-                }
-                let trace_init = std::env::var_os("OBUNTU_MAC_TRACE_INIT").is_some();
-                // Run __mod_init_func initializers in topological order
-                for img in &self.images {
-                    for &(sec_va, sec_sz) in &img.mod_init_spans {
-                        let count = (sec_sz / 8) as usize;
-                        if trace_init {
-                            eprintln!("[init] {} ({count} ctors)", img.path.display());
-                        }
-                        let live = sec_va.wrapping_add(img.slide as u64);
-                        for i in 0..count {
-                            let fn_ptr = unsafe { std::ptr::read_unaligned((live + (i * 8) as u64) as *const usize) };
-                            if fn_ptr != 0 {
-                                if trace_init {
-                                    eprintln!("[init]   ctor[{i}] va={:#x}", fn_ptr.wrapping_sub(img.slide as usize));
-                                }
-                                let init: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) =
-                                    unsafe { std::mem::transmute(fn_ptr) };
-                                init(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr());
-                            }
-                        }
-                    }
-                    for &(sec_va, sec_sz) in &img.init_offset_spans {
-                        let count = (sec_sz / 4) as usize;
-                        if trace_init {
-                            eprintln!("[init] {} ({count} init_offsets)", img.path.display());
-                        }
-                        let live = sec_va.wrapping_add(img.slide as u64);
-                        for i in 0..count {
-                            let rel = unsafe { std::ptr::read_unaligned((live + (i * 4) as u64) as *const u32) } as usize;
-                            if rel != 0 {
-                                let fn_ptr = (img.base_ptr as usize).wrapping_add(rel);
-                                if trace_init {
-                                    eprintln!("[init]   init_off[{i}] rel={rel:#x}");
-                                }
-                                let init: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) =
-                                    unsafe { std::mem::transmute(fn_ptr) };
-                                init(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr());
-                            }
-                        }
-                    }
-                    if img.path.file_name().and_then(|s| s.to_str()) == Some("libswiftCore.dylib") {
-                        adopt_external_swift_stdlib();
-                        obuntu_abi_swift::from_objc::register_external_objc_bridgeable_conformances();
-                    }
-                }
-                if trace_init {
-                    eprintln!("[init] entering LC_MAIN va={entry_va:#x}");
-                }
-                let entry_live = entry_va.wrapping_add(main_img.slide as u64) as usize;
-                if main_img.starts_on_stack {
-                    // SAFETY: the program's first instruction, which finds its arguments there.
-                    unsafe { start_on_stack(words.as_ptr().cast(), words.len(), entry_live) }
-                }
-                let main_fn: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) -> c_int =
-                    unsafe { std::mem::transmute(entry_live) };
-                Ok(main_fn(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr()))
+        if is_native_host_arch(self.arch) {
+            install_crash_reporter();
+            install_main_sampler();
+            if cfg!(target_arch = "x86_64") && self.images.iter().any(|i| i.has_raw_x64_syscalls) {
+                xnu_syscall::install_x64_xnu_seccomp_filter();
             }
+            let trace_init = std::env::var_os("OBUNTU_MAC_TRACE_INIT").is_some();
+            // Run __mod_init_func initializers in topological order
+            for img in &self.images {
+                for &(sec_va, sec_sz) in &img.mod_init_spans {
+                    let count = (sec_sz / 8) as usize;
+                    if trace_init {
+                        eprintln!("[init] {} ({count} ctors)", img.path.display());
+                    }
+                    let live = sec_va.wrapping_add(img.slide as u64);
+                    for i in 0..count {
+                        let fn_ptr = unsafe { std::ptr::read_unaligned((live + (i * 8) as u64) as *const usize) };
+                        if fn_ptr != 0 {
+                            if trace_init {
+                                eprintln!("[init]   ctor[{i}] va={:#x}", fn_ptr.wrapping_sub(img.slide as usize));
+                            }
+                            let init: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) =
+                                unsafe { std::mem::transmute(fn_ptr) };
+                            init(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr());
+                        }
+                    }
+                }
+                for &(sec_va, sec_sz) in &img.init_offset_spans {
+                    let count = (sec_sz / 4) as usize;
+                    if trace_init {
+                        eprintln!("[init] {} ({count} init_offsets)", img.path.display());
+                    }
+                    let live = sec_va.wrapping_add(img.slide as u64);
+                    for i in 0..count {
+                        let rel = unsafe { std::ptr::read_unaligned((live + (i * 4) as u64) as *const u32) } as usize;
+                        if rel != 0 {
+                            let fn_ptr = (img.base_ptr as usize).wrapping_add(rel);
+                            if trace_init {
+                                eprintln!("[init]   init_off[{i}] rel={rel:#x}");
+                            }
+                            let init: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) =
+                                unsafe { std::mem::transmute(fn_ptr) };
+                            init(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr());
+                        }
+                    }
+                }
+                if img.path.file_name().and_then(|s| s.to_str()) == Some("libswiftCore.dylib") {
+                    adopt_external_swift_stdlib();
+                    obuntu_abi_swift::from_objc::register_external_objc_bridgeable_conformances();
+                }
+            }
+            if trace_init {
+                eprintln!("[init] entering LC_MAIN va={entry_va:#x}");
+            }
+            let entry_live = entry_va.wrapping_add(main_img.slide as u64) as usize;
+            if main_img.starts_on_stack {
+                // SAFETY: the program's first instruction, which finds its arguments there.
+                unsafe { start_on_stack(words.as_ptr().cast(), words.len(), entry_live) }
+            }
+            let main_fn: extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) -> c_int =
+                unsafe { std::mem::transmute(entry_live) };
+            return Ok(main_fn(argc, argv.as_ptr(), envp.as_ptr(), apple.as_ptr()));
+        }
+
+        match self.arch {
+            Arch::X86_64 => Err(
+                "cross-ISA execution of x86_64 Mach-O on aarch64 host requires an arm64 or universal slice"
+                    .to_owned(),
+            ),
             Arch::Arm64 => {
                 install_crash_reporter();
                 install_main_sampler();
@@ -1806,6 +1811,15 @@ impl LinkedProgram {
 
 /// Starts a program that has no `main` for the loader to call: it finds the number of arguments,
 /// the arguments, the environment and the loader's own words on the stack, and never returns.
+/// Returns `true` when `arch` matches the host CPU ISA and can execute directly
+/// without cross-ISA AOT translation (`x86_64` on x86_64 Linux, `arm64` on OSmund Mobile / ARM64 Linux).
+#[inline(always)]
+pub(crate) const fn is_native_host_arch(arch: Arch) -> bool {
+    (cfg!(target_arch = "x86_64") && matches!(arch, Arch::X86_64))
+        || (cfg!(target_arch = "aarch64") && matches!(arch, Arch::Arm64))
+}
+
+#[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 unsafe extern "C" fn start_on_stack(words: *const usize, count: usize, entry: usize) -> ! {
     std::arch::naked_asm!(
@@ -1820,6 +1834,30 @@ unsafe extern "C" fn start_on_stack(words: *const usize, count: usize, entry: us
         "rep movsq",
         "xor ebp, ebp",
         "jmp rdx",
+    );
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+unsafe extern "C" fn start_on_stack(words: *const usize, count: usize, entry: usize) -> ! {
+    std::arch::naked_asm!(
+        "lsl x3, x1, #3",
+        "add x3, x3, #15",
+        "and x3, x3, #-16",
+        "mov x4, sp",
+        "and x4, x4, #-16",
+        "sub x4, x4, x3",
+        "mov sp, x4",
+        "mov x5, x4",
+        "cbz x1, 2f",
+        "1:",
+        "ldr x6, [x0], #8",
+        "str x6, [x5], #8",
+        "subs x1, x1, #1",
+        "b.ne 1b",
+        "2:",
+        "mov x29, xzr",
+        "br x2",
     );
 }
 
@@ -1952,9 +1990,8 @@ impl<'a> RecursiveLinker<'a> {
 
         // Recursively load non-system dylib dependencies FIRST (topological order!)
         for dep in &macho.dylibs {
-            // Only an app for this processor can run Apple's library: one for ARM would be given
-            // functions it cannot call. It has the engine's own.
-            if cfg!(target_arch = "x86_64") && macho.arch == Arch::X86_64 {
+            // Only an app matching this host processor can run Apple's Swift library natively.
+            if is_native_host_arch(macho.arch) {
                 if let Some(swift_path) = find_swift_runtime_dylib(&dep.path) {
                     let _ = self.load_recursive(&swift_path)?;
                     continue;
@@ -2106,7 +2143,7 @@ impl<'a> RecursiveLinker<'a> {
         let mut arm64_native_len = 0usize;
         let mut has_raw_x64_syscalls = false;
 
-        if macho.arch == Arch::Arm64 {
+        if macho.arch == Arch::Arm64 && !is_native_host_arch(macho.arch) {
             for b in &fixups.binds {
                 if !sym_to_slot.contains_key(&b.symbol) {
                     let idx = arm64_got_slots.len() as u32;

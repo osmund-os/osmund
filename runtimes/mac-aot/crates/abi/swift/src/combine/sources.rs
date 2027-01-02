@@ -422,9 +422,9 @@ fn center_type() -> (u64, u64) {
         (d, md as u64)
     })
 }
-extern "sysv64" fn center_accessor(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn center_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: center_type().1 as *const c_void, state: 0 }
-}
+} }
 
 /// Sends an Objective-C message with integer and object arguments.
 pub fn message(object: u64, selector: &str, args: [u64; 4]) -> u64 {

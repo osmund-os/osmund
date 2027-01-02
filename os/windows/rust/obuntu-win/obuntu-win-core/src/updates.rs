@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Exit code emitted by `obuntu-win-wm.exe` on `WmCommand::HotReload` so `run_supervisor()`
+/// Exit code emitted by `osmund-win-wm.exe` on `WmCommand::HotReload` so `run_supervisor()`
 /// immediately respawns the newly swapped binary without counting a crash or launching `explorer.exe`.
 pub const EXIT_CODE_HOT_RELOAD: i32 = 43;
 
-/// Named Win32 event signaled during atomic `obuntu-win-shell.exe` supervisor handoff.
+/// Named Win32 event signaled during atomic `osmund-win-shell.exe` supervisor handoff.
 pub const HOT_SWAP_EVENT_NAME: &str = r"Local\ObuntuWinHotSwapReload";
 
 /// Cyber Essentials Plus v3.3.1 maximum patching window for Critical / High vulnerabilities (days).
@@ -22,7 +22,7 @@ pub const CEPLUS_MAX_PATCH_DAYS: u32 = 14;
 /// State cache filename under `%LOCALAPPDATA%\Obuntu\current\`.
 pub const UPDATE_STATE_FILENAME: &str = "update-state.json";
 
-/// Saved workspace snapshot for zero-drop `obuntu-win-wm.exe` hot-reload.
+/// Saved workspace snapshot for zero-drop `osmund-win-wm.exe` hot-reload.
 pub const WM_HOTRELOAD_FILENAME: &str = "wm-hotreload.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -317,7 +317,7 @@ impl UpdateStateSnapshot {
             "text": text,
             "color": color,
             "tooltip": tooltip,
-            "on_click": "obuntu-win-shell.exe --updates",
+            "on_click": "osmund-win-shell.exe --updates",
             "reboot_required": self.kernel_baseline.reboot_required,
             "live_available": self.total_live_available(),
             "staged_running": self.staged_running_apps.len(),
@@ -338,7 +338,7 @@ pub fn is_safe_live_reload_driver_class(class_name: &str) -> bool {
 
 /// Returns mandatory no-restart `winget upgrade` switch overrides for installers whose
 /// upstream winget manifests omit `--norestart` / `/norestart` (such as Visual Studio Installer,
-/// VS Code/Cursor InnoSetup, and VC++ Redistributables), guaranteeing `obuntu-win update --live-only`
+/// VS Code/Cursor InnoSetup, and VC++ Redistributables), guaranteeing `osmund-win update --live-only`
 /// NEVER triggers an unintended Windows reboot.
 pub fn winget_norestart_args(pkg_id: &str) -> &'static [&'static str] {
     let low = pkg_id.to_ascii_lowercase();

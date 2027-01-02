@@ -139,6 +139,53 @@ function check(G) {
     is("and they stay where they fit", spots(G.fit(G.fit(many, 5, 7), 4, 7)), spots(many));
     is("three rows at the bottom", spots(G.lower([app("t1", "a", 0, 0, 0), app("t2", "b", 1, 3, 2), { key: "t3", y: -1, page: -1, x: -1, w: 1, h: 1 }], 4)), "t1@0,0,4 1x1 t2@1,3,6 1x1 t3@-1,-1,-1 1x1");
 
+    // Holes: a dead patch nothing may lie under
+    const hole = G.cellsUnder([{ x: 130, y: 120, width: 150, height: 60 }], 4, 7, 114, 112);
+    is("cells under a patch", hole, [{ x: 1, y: 1 }, { x: 2, y: 1 }]);
+    is("only what it touches", [G.cellsUnder([{ x: 114, y: 112, width: 114, height: 112 }], 4, 7, 114, 112), G.cellsUnder([{ x: 5, y: 5, width: 0, height: 9 }], 4, 7, 114, 112), G.cellsUnder([], 4, 7, 114, 112)], [[{ x: 1, y: 1 }], [], []]);
+    const clear = (what, list) => { sound(what, list, 4, 7); is(what + ": nothing under it", list.filter(t => G.isBlocked(hole, t.x, t.y, t.w, t.h)).length, 0); };
+    const patched = G.fit(many, 4, 7, hole);
+    clear("around a patch", patched);
+    is("and none lost", patched.length, 40);
+    const near = G.fit([app("t1", "a", 0, 1, 1), app("t2", "b", 0, 0, 0)], 4, 7, hole);
+    is("the nearest free place", spots(near), "t2@0,0,0 1x1 t1@0,1,0 1x1");
+    is("not dropped on it", G.settle(near, "t2", 0, 2, 1, 1, 1, 4, 7, hole), null);
+    is("nor grown over it", G.resize(near, "t2", 2, 2, 4, 7, hole), null);
+    is("a step goes over it", spots(G.step(near, "t1", 0, 1, 4, 7, hole)), "t2@0,0,0 1x1 t1@0,1,2 1x1");
+    is("nor is a new one put there", G.isBlocked(hole, 1, 1, 1, 1) && !G.add(G.fit(Array.from({ length: 5 }, (_, n) => app("t" + (n + 1), "y" + n, 0, n % 4, Math.floor(n / 4))), 4, 7, hole), { kind: "app", id: "n" }, 4, 7, 0, hole).some(t => G.isBlocked(hole, t.x, t.y, 1, 1)), true);
+    const middle = G.cellsUnder([{ x: 200, y: 300, width: 60, height: 300 }], 4, 7, 114, 112);
+    const wideOne = G.fit([{ key: "t1", kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 7 }], 4, 7, middle);
+    is("too large for what is left: smaller, not gone", [wideOne.length, G.isBlocked(middle, wideOne[0].x, wideOne[0].y, wideOne[0].w, wideOne[0].h), wideOne[0].w * wideOne[0].h > 1], [1, false, true]);
+    is("and as it was without the patch", spots(G.fit(many, 4, 7)), spots(many));
+    is("all dead: nothing to show, nothing lost", [G.fit(many, 4, 7, G.cellsUnder([{ x: 0, y: 0, width: 999, height: 999 }], 4, 7, 114, 112)).length, G.carry(many, [], []).length], [0, 40]);
+
+    // A dead line across the top, through the clock: it gets smaller and stays on its page, and nothing else moves
+    const usual = G.tidy([{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 3 }].concat(Array.from({ length: 12 }, (_, n) => ({ kind: "app", id: "a" + n, page: 0, x: n % 4, y: 4 + Math.floor(n / 4) }))), 4, 7);
+    const line = G.cellsUnder([{ x: -12, y: 108, width: 480, height: 16 }], 4, 7, 114, 112);
+    const lined = G.fit(usual, 4, 7, line), clock = G.find(lined, "t1");
+    // Half the screen is broken: too few rows for the clock and the apps it was arranged with
+    is("a low page: the clock in one row, apps under it", spots(G.fit(usual, 4, 2).filter(t => t.page === 0)), "t1@0,0,0 4x1 t2@0,0,1 1x1 t3@0,1,1 1x1 t4@0,2,1 1x1 t5@0,3,1 1x1");
+    is("the rest on the next, nothing lost", [G.fit(usual, 4, 2).length, G.pageCount(G.fit(usual, 4, 2))], [13, 2]);
+    is("and nothing on top of anything", G.fit(usual, 4, 1).every((a, i, all) => all.every((b, j) => i === j || a.page !== b.page || a.y !== b.y || a.x + a.w <= b.x || b.x + b.w <= a.x)), true);
+    is("a tile with a page to itself fills it", spots(G.fit([{ key: "t1", kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 7 }], 4, 2)), "t1@0,0,0 4x2");
+    is("seven rows need room", [G.isRoomy({ columns: 4, rows: 7 }, 456, 830), G.isRoomy({ columns: 4, rows: 7 }, 456, 310), G.isRoomy({ columns: 5, rows: 7 }, 456, 800)], [true, false, true]);
+    is("under the line", [clock.page, clock.x, clock.y, clock.w, clock.h], [0, 0, 2, 4, 2]);
+    is("the apps stay", spots(lined.filter(t => t.key !== "t1")), spots(usual.filter(t => t.key !== "t1")));
+    is("one page", G.pageCount(lined), 1);
+
+    // What opens over the page keeps clear of them too
+    const page = { x: 0, y: 40, width: 480, height: 940 }, spot = [{ x: 150, y: 400, width: 180, height: 120 }];
+    const over = (r, w, holes) => holes.some(o => o.x < r.x + w && r.x < o.x + o.width && o.y < r.y + r.height && r.y < o.y + o.height);
+    is("nothing in the way: where it was", [G.clearSpot(260, 300, 100, 600, spot, page), G.clearSpot(260, 300, 100, 450, [], page)], [{ x: 100, y: 600, height: 300 }, { x: 100, y: 450, height: 300 }]);
+    is("the nearest place beside a hole", G.clearSpot(260, 300, 100, 500, spot, page), { x: 100, y: 520, height: 300 });
+    is("never past the edge", G.clearSpot(260, 300, 400, 900, spot, page), { x: 220, y: 680, height: 300 });
+    for (const [w, h, x, y] of [[260, 700, 10, 100], [456, 160, 12, 800], [456, 160, 12, 420], [260, 420, 200, 390], [140, 900, 0, 50]]) {
+        const r = G.clearSpot(w, h, x, y, spot, page);
+        is("clear: " + [w, h, x, y], [over(r, w, spot), r.x >= 0 && r.x + w <= 480 && r.y >= 40 && r.y + r.height <= 980], [false, true]);
+    }
+    is("too high for it all: the highest strip", G.clearSpot(260, 700, 10, 100, spot, page), { x: 10, y: 520, height: 460 });
+    is("room to scroll clear", [G.roomUnder({ x: 12, y: 300, width: 456, height: 400 }, spot), G.roomUnder({ x: 12, y: 600, width: 456, height: 300 }, spot), G.roomUnder({ x: 0, y: 0, width: 9, height: 9 }, [])], [300, 0, 0]);
+
     // Whole screens
     const three = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)];
     is("a screen moves", [G.movePage(three, 0, 2).map(t => t.page), G.movePage(three, 2, 0).map(t => t.page), G.movePage(three, 0, 3)], [[2, 0, 1], [1, 2, 0], null]);

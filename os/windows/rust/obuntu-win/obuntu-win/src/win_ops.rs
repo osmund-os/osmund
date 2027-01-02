@@ -1,4 +1,4 @@
-//! Native Win32 system operations for `obuntu-win.exe`:
+//! Native Win32 system operations for `osmund-win.exe`:
 //! - Direct Win32 Registry reads/writes (`RegCreateKeyExW`, `RegSetValueExW`, `RegDeleteValueW`)
 //! - Live RAM / process / explorer / waste process accounting (`GlobalMemoryStatusEx`, ToolHelp32, PSAPI)
 //! - Waste process termination (`explorer.exe`, `SearchHost`, `Widgets`, `msedgewebview2`, etc.)
@@ -759,13 +759,17 @@ pub fn restore_shell_only(dry_run: bool) -> Result<(), String> {
 
     // Unregister self-healing Obuntu shell watchdog first so it doesn't restart the shell
     let _ = Command::new("schtasks.exe")
+        .args(["/Delete", "/TN", "OSmundShellWatchdog", "/F"])
+        .output();
+    // The same task as registered by installs from before the rename.
+    let _ = Command::new("schtasks.exe")
         .args(["/Delete", "/TN", "ObuntuWinShellWatchdog", "/F"])
         .output();
 
     // Gracefully exit WM if running so all windows are uncloaked
     let _ = send_wm_ipc(&WmCommand::Exit);
     let _ = Command::new("taskkill.exe")
-        .args(["/IM", "obuntu-win-shell.exe", "/F"])
+        .args(["/F", "/IM", "osmund-win-shell.exe", "/IM", "obuntu-win-shell.exe"])
         .output();
     // Restore full primary monitor work area so Explorer & maximized windows reclaim full screen
     reset_windows_workarea_full();
@@ -858,7 +862,7 @@ pub fn apply_windows_workarea_live(
 }
 
 /// Persists `safe_cfg` to `~/.config/osmund/display-safe-areas.json` (plus state & compat mirrors),
-/// applies `SPI_SETWORKAREA`, reloads `obuntu-win-wm`, and spawns/updates the optional blackout mask.
+/// applies `SPI_SETWORKAREA`, reloads `osmund-win-wm`, and spawns/updates the optional blackout mask.
 pub fn apply_display_safe_area_live(
     safe_cfg: &obuntu_win_core::display_safe_area::DisplaySafeAreaConfig,
 ) -> Result<obuntu_win_core::layout::Rect, String> {
@@ -879,7 +883,7 @@ pub fn apply_display_safe_area_live(
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| state_root.join("bin"));
-        let shell_exe = cur_dir.join("obuntu-win-shell.exe");
+        let shell_exe = cur_dir.join("osmund-win-shell.exe");
         if shell_exe.is_file() {
             let _ = Command::new(&shell_exe)
                 .arg("--safe-area-mask")
@@ -1571,7 +1575,7 @@ pub fn clean_stale_search_edb(dry_run: bool) -> u64 {
                 }
             }
         }
-        println!("[slim] Reclaimed orphaned Windows.edb (~{mb} MB freed; replaced by obuntu-win index/search).");
+        println!("[slim] Reclaimed orphaned Windows.edb (~{mb} MB freed; replaced by osmund-win index/search).");
         return mb;
     }
     0
@@ -1585,7 +1589,7 @@ pub struct ProcEntryReport {
     pub private_mb: u64,
 }
 
-/// Prints live top processes and `svchost.exe` footprint breakdown (`obuntu-win procs`).
+/// Prints live top processes and `svchost.exe` footprint breakdown (`osmund-win procs`).
 pub fn run_procs_report(top_n: usize, group_svchost: bool, as_json: bool) {
     use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX;
     let fp = collect_footprint();
@@ -1702,7 +1706,7 @@ pub fn run_procs_report(top_n: usize, group_svchost: bool, as_json: bool) {
     }
 }
 
-/// On-demand Print Spooler toggle (`obuntu-win print on|off|status`).
+/// On-demand Print Spooler toggle (`osmund-win print on|off|status`).
 /// Keeps `Spooler` at 0 MB RAM & 0 attack surface until the user actually needs to print.
 pub fn run_print_spooler_cmd(action: &str, dry_run: bool) -> Result<(), String> {
     match action {
@@ -1717,7 +1721,7 @@ pub fn run_print_spooler_cmd(action: &str, dry_run: bool) -> Result<(), String> 
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false);
-            println!("[print] Print Spooler started on demand (ok={ok}). Run `obuntu-win print off` when done.");
+            println!("[print] Print Spooler started on demand (ok={ok}). Run `osmund-win print off` when done.");
             Ok(())
         }
         "off" | "stop" => {
@@ -1735,7 +1739,7 @@ pub fn run_print_spooler_cmd(action: &str, dry_run: bool) -> Result<(), String> 
             let running = matches!(&out, Ok(o) if String::from_utf8_lossy(&o.stdout).contains("RUNNING"));
             let start_val = reg_query_dword(r"HKLM\SYSTEM\CurrentControlSet\Services\Spooler", "Start");
             println!(
-                "[print] Spooler state={} startup={:?} (use `obuntu-win print on|off`)",
+                "[print] Spooler state={} startup={:?} (use `osmund-win print on|off`)",
                 if running { "RUNNING" } else { "STOPPED (0 MB idle)" },
                 start_val
             );
@@ -2615,7 +2619,7 @@ pub fn list_browsers() {
         println!("  {tag} {:<11} {:<20} {}", spec.id, spec.name, spec.description);
     }
     println!(
-        "  Microsoft Edge present: {}  (run `obuntu-win browser purge-edge` once another browser is installed)",
+        "  Microsoft Edge present: {}  (run `osmund-win browser purge-edge` once another browser is installed)",
         if edge_is_installed() { "yes" } else { "no (purged)" }
     );
 }
@@ -2671,7 +2675,7 @@ pub fn select_browser(choice: &str, install_if_missing: bool, purge_edge_after: 
         }
         Ok(Some(b))
     } else {
-        println!("[browser] No non-Edge browser detected yet; keeping Microsoft Edge until you run `obuntu-win browser set zen` (or brave/firefox/librewolf/chromium).");
+        println!("[browser] No non-Edge browser detected yet; keeping Microsoft Edge until you run `osmund-win browser set zen` (or brave/firefox/librewolf/chromium).");
         Ok(None)
     }
 }
@@ -2706,7 +2710,7 @@ pub fn purge_microsoft_edge(force: bool, dry_run: bool) -> Result<(), String> {
     let installed = detect_installed_browsers();
     if installed.is_empty() && !force {
         return Err(
-            "Refusing to remove Microsoft Edge because no alternative browser is installed yet. Install one first with `obuntu-win browser set zen` (or pass --force).".into(),
+            "Refusing to remove Microsoft Edge because no alternative browser is installed yet. Install one first with `osmund-win browser set zen` (or pass --force).".into(),
         );
     }
 
@@ -2823,11 +2827,11 @@ pub fn purge_microsoft_edge(force: bool, dry_run: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// Obuntu Smart Opener (`obuntu-win open <path-or-url>`) & Obuntu Doctor
+// Obuntu Smart Opener (`osmund-win open <path-or-url>`) & Obuntu Doctor
 // ============================================================================
 
-/// Registers a self-healing interactive Windows Task Scheduler Watchdog (`ObuntuWinShellWatchdog`)
-/// for `obuntu-win-shell.exe --supervisor` (LogonTrigger + RestartOnFailure 1m / 999 retries +
+/// Registers a self-healing interactive Windows Task Scheduler Watchdog (`OSmundShellWatchdog`)
+/// for `osmund-win-shell.exe --supervisor` (LogonTrigger + RestartOnFailure 1m / 999 retries +
 /// unlimited execution time) and launches it immediately in Session 1 (`WinSta0\Default`)
 /// completely outside any caller Job Object! Falls back to `schtasks` one-shot or Win32 breakaway.
 pub fn spawn_persistent_supervisor(shell_exe: &Path) {
@@ -2843,9 +2847,9 @@ pub fn spawn_persistent_supervisor(shell_exe: &Path) {
         "--supervisor",
         false,
     );
-    let ok = crate::win_native::register_scheduled_task_xml("ObuntuWinShellWatchdog", &xml)
+    let ok = crate::win_native::register_scheduled_task_xml("OSmundShellWatchdog", &xml)
         && Command::new("schtasks.exe")
-            .args(["/Run", "/TN", "ObuntuWinShellWatchdog"])
+            .args(["/Run", "/TN", "OSmundShellWatchdog"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
@@ -2856,7 +2860,7 @@ pub fn spawn_persistent_supervisor(shell_exe: &Path) {
     }
 
     // Fallback: one-shot schtasks /IT
-    let task_name = "ObuntuWinShellLaunch";
+    let task_name = "OSmundShellLaunch";
     let tr = format!("\"{}\" --supervisor", shell_exe.display());
     let created = Command::new("schtasks.exe")
         .args([
@@ -2951,10 +2955,10 @@ pub fn smart_open(target: &str) -> Result<(), String> {
     let cur_dir = default_state_root().join("current");
     let bin_dir = default_state_root().join("bin");
     let files_exe = obuntu_win_core::theme::resolve_files_gui_exe();
-    let shell_exe = if bin_dir.join("obuntu-win-shell.exe").is_file() {
-        bin_dir.join("obuntu-win-shell.exe")
+    let shell_exe = if bin_dir.join("osmund-win-shell.exe").is_file() {
+        bin_dir.join("osmund-win-shell.exe")
     } else {
-        PathBuf::from("obuntu-win-shell.exe")
+        PathBuf::from("osmund-win-shell.exe")
     };
 
     if t.starts_with("http://") || t.starts_with("https://") {
@@ -3097,7 +3101,7 @@ pub fn install_native_binaries(dry_run: bool) -> Result<PathBuf, String> {
             if cur_dir
                 .to_string_lossy()
                 .eq_ignore_ascii_case(&sys_bin.to_string_lossy())
-                || (has_cli && sys_bin.join("obuntu-win-shell.exe").is_file())
+                || (has_cli && sys_bin.join("osmund-win-shell.exe").is_file())
             {
                 return Ok(sys_bin);
             }
@@ -3109,9 +3113,9 @@ pub fn install_native_binaries(dry_run: bool) -> Result<PathBuf, String> {
         "osmund-win.exe",
         "osmund.exe",
         "obuntu-win.exe",
-        "obuntu-win-wm.exe",
-        "obuntu-win-shell.exe",
-        "obuntu-win-files.exe",
+        "osmund-win-wm.exe",
+        "osmund-win-shell.exe",
+        "osmund-win-files.exe",
         "flea.exe",
         "flea-gui.exe",
     ];
@@ -3133,12 +3137,12 @@ pub fn install_native_binaries(dry_run: bool) -> Result<PathBuf, String> {
 }
 
 pub fn configure_shell_mode(mode: &str, bin_dir: &Path, kill_waste_now: bool, dry_run: bool) -> Result<(), String> {
-    let shell_exe = bin_dir.join("obuntu-win-shell.exe");
+    let shell_exe = bin_dir.join("osmund-win-shell.exe");
     let files_exe = obuntu_win_core::theme::find_flea_gui_exe().unwrap_or_else(|| {
         if bin_dir.join("flea-gui.exe").is_file() {
             bin_dir.join("flea-gui.exe")
         } else {
-            bin_dir.join("obuntu-win-files.exe")
+            bin_dir.join("osmund-win-files.exe")
         }
     });
 
@@ -3182,7 +3186,7 @@ pub fn configure_shell_mode(mode: &str, bin_dir: &Path, kill_waste_now: bool, dr
         );
         reg_delete_value(
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "ObuntuWinShell",
+            "OSmundShell",
         );
 
         if kill_waste_now {
@@ -3198,7 +3202,7 @@ pub fn configure_shell_mode(mode: &str, bin_dir: &Path, kill_waste_now: bool, dr
         // Safe overlay mode: keep explorer.exe minimal and launch WM + Top Bar on login
         let run_cmd = format!("\"{}\" --supervisor", shell_exe.display());
         if dry_run {
-            println!("[dry-run] Would configure Overlay mode (HKCU Run\\ObuntuWinShell = {run_cmd})");
+            println!("[dry-run] Would configure Overlay mode (HKCU Run\\OSmundShell = {run_cmd})");
             return Ok(());
         }
         reg_delete_value(
@@ -3217,7 +3221,7 @@ pub fn configure_shell_mode(mode: &str, bin_dir: &Path, kill_waste_now: bool, dr
         );
         let _ = reg_set_sz(
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "ObuntuWinShell",
+            "OSmundShell",
             &run_cmd,
         );
     }
@@ -3583,7 +3587,7 @@ pub fn apply_theme(theme_id: &str, dry_run: bool) -> Result<Theme, String> {
 /// Applies a declarative `osmund_core::LayoutSpec` (`osmund`, `windows-11`, `omarchy`,
 /// `ubuntu`, `macos`, or installed add-on) purely via config rewrites (zero extra installs,
 /// zero bloat), updates the Windows desktop workarea (`SPI_SETWORKAREA`) for bottom/top/left
-/// bars, and live-reloads `obuntu-win-wm` over IPC.
+/// bars, and live-reloads `osmund-win-wm` over IPC.
 pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core::LayoutSpec, String> {
     use obuntu_win_core::osmund_adapter::{
         resolve_layout_spec, wm_layout_mode_for_spec, WindowsOsAdapter,
@@ -4113,7 +4117,7 @@ pub fn run_clip_cli(action: &str, index: usize, as_json: bool) -> Result<(), Str
 }
 
 /// Sends a local desktop notification to `\\.\pipe\obuntu-win-notify` (replaces WpnService),
-/// falling back directly to `obuntu-win-shell.exe --osd` if the supervisor isn't running.
+/// falling back directly to `osmund-win-shell.exe --osd` if the supervisor isn't running.
 pub fn send_local_notification(
     title: &str,
     body: &str,
@@ -4167,10 +4171,10 @@ pub fn send_local_notification(
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
     let bin_dir = default_state_root().join("bin");
-    let shell = if cur_dir.join("obuntu-win-shell.exe").is_file() {
-        cur_dir.join("obuntu-win-shell.exe")
+    let shell = if cur_dir.join("osmund-win-shell.exe").is_file() {
+        cur_dir.join("osmund-win-shell.exe")
     } else {
-        bin_dir.join("obuntu-win-shell.exe")
+        bin_dir.join("osmund-win-shell.exe")
     };
     let _ = Command::new(shell).args(["--osd", &msg.format_osd_line()]).spawn();
     Ok(())
@@ -4198,7 +4202,8 @@ pub fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         if unsafe { GetLastError() } == ERROR_PIPE_BUSY {
             unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 40) };
         } else {
-            return None;
+            // No pipe: the Bloodlang manager may be the one running.
+            return obuntu_win_core::blood_ipc::send(cmd);
         }
     }
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -4234,7 +4239,7 @@ pub fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         }
     }
     unsafe { CloseHandle(handle) };
-    resp
+    obuntu_win_core::blood_ipc::or_send(resp, cmd)
 }
 
 /// Automated end-to-end proof harness meant to run inside a Windows VM before touching a real laptop.
@@ -4274,7 +4279,7 @@ pub fn run_vm_verify() -> (bool, Vec<VerifyStep>) {
     });
 
     // 3. Native Rust Flea file manager CLI listing
-    let files_exe = bin_dir.join("obuntu-win-files.exe");
+    let files_exe = bin_dir.join("osmund-win-files.exe");
     let files_out = Command::new(&files_exe)
         .args(["--list", r"C:\", "--json"])
         .output();
@@ -4283,14 +4288,14 @@ pub fn run_vm_verify() -> (bool, Vec<VerifyStep>) {
         name: "flea_files_native".into(),
         passed: files_ok,
         detail: if files_ok {
-            "obuntu-win-files.exe listed C:\\ cleanly as JSON".into()
+            "osmund-win-files.exe listed C:\\ cleanly as JSON".into()
         } else {
-            format!("obuntu-win-files.exe check failed ({files_out:?})")
+            format!("osmund-win-files.exe check failed ({files_out:?})")
         },
     });
 
     // 4. Native Rust Tiling WM launch + Named Pipe IPC + clean Exit
-    let wm_exe = bin_dir.join("obuntu-win-wm.exe");
+    let wm_exe = bin_dir.join("osmund-win-wm.exe");
     let mut wm_passed = false;
     let wm_detail: String;
     if let Ok(mut child) = Command::new(&wm_exe).spawn() {
@@ -4307,7 +4312,7 @@ pub fn run_vm_verify() -> (bool, Vec<VerifyStep>) {
             && matches!(ex, Some(WmResponse::Ok { .. }))
         {
             wm_passed = true;
-            wm_detail = "obuntu-win-wm.exe answered GetState, FocusWorkspace, CycleLayout & Exit over named pipe".into();
+            wm_detail = "osmund-win-wm.exe answered GetState, FocusWorkspace, CycleLayout & Exit over named pipe".into();
         } else {
             wm_detail = format!("IPC mismatch: state={st:?} ws={ws:?}");
         }
@@ -4332,7 +4337,7 @@ pub fn run_vm_verify() -> (bool, Vec<VerifyStep>) {
         "Shell",
     );
     let shell_ok = rep.is_ok()
-        && set_val.as_deref().unwrap_or("").contains("obuntu-win-shell.exe")
+        && set_val.as_deref().unwrap_or("").contains("osmund-win-shell.exe")
         && rest.is_ok()
         && after_val.is_none();
     steps.push(VerifyStep {

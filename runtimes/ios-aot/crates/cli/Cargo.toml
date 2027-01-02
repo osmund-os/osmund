@@ -1,0 +1,20 @@
+[package]
+name = "osmund-ios-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "CLI driver for OSmund native cross-platform iOS .ipa AOT runtime."
+
+[[bin]]
+name = "osmund-ios-aot"
+path = "src/main.rs"
+
+[dependencies]
+osmund-abi-core = { path = "../../../abi-core" }
+osmund-ios-ipa = { path = "../ipa" }
+osmund-ios-uikit = { path = "../uikit" }
+
+[lints]
+workspace = true

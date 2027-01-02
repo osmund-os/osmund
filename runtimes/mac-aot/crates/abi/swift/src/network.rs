@@ -168,40 +168,40 @@ fn network_types() -> &'static NetworkTypes {
     })
 }
 
-pub extern "sysv64" fn ma_nw_path_monitor(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_nw_path_monitor(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().monitor_meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_nw_path(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_nw_path(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().path_meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_nw_path_status(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_nw_path_status(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().status_meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_nw_interface(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_nw_interface(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().iface_meta,
         state: 0,
     }
-}
+} }
 
-pub extern "sysv64" fn ma_nw_interface_type(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_nw_interface_type(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().iface_type_meta,
         state: 0,
     }
-}
+} }
 
 fn init_monitor_in_place(ptr: *mut NWPathMonitorObject) {
     if !valid_ptr(ptr as u64) {
@@ -365,33 +365,33 @@ extern "C" fn body_path_eq(f: &mut SwiftFrame) {
     f.ret1((lhs == rhs) as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_init_cfc, body_monitor_init_cfc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_init_alloc, body_monitor_init_alloc);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_current_path, body_monitor_current_path);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_set_handler, body_monitor_set_handler);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_get_handler, body_monitor_get_handler);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_get_queue, body_monitor_get_queue);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_start, body_monitor_start);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_monitor_cancel, body_monitor_cancel);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_path_status, body_path_status);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_path_is_expensive, body_path_is_expensive);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_path_is_constrained, body_path_is_constrained);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_path_uses_iface, body_path_uses_interface_type);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_status_eq, body_status_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_nw_path_eq, body_path_eq);
 
 pub fn register_network_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
@@ -423,7 +423,7 @@ pub fn register_network_overlay_symbols(syms: &mut HashMap<&'static str, usize>)
         syms.insert(k, v);
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let fn_entries: &[(&'static str, usize)] = &[
         ("_$s7Network13NWPathMonitorCACycfc", crate::swift_entry_addr!(obuntu_aot_nw_monitor_init_cfc)),
         ("_$s7Network13NWPathMonitorCACycfC", crate::swift_entry_addr!(obuntu_aot_nw_monitor_init_alloc)),
@@ -443,7 +443,7 @@ pub fn register_network_overlay_symbols(syms: &mut HashMap<&'static str, usize>)
         ("_$s7Network6NWPathV2eeoiySbAC_ACtFZ", crate::swift_entry_addr!(obuntu_aot_nw_path_eq)),
     ];
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let fn_entries: &[(&'static str, usize)] = &[];
 
     for &(k, v) in fn_entries {

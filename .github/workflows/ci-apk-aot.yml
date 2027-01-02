@@ -1,0 +1,59 @@
+name: CI Android Native AOT Runtime (runtimes/apk-aot)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtimes/abi-core/**'
+      - 'runtimes/apk-aot/**'
+      - '.github/workflows/ci-apk-aot.yml'
+  pull_request:
+    paths:
+      - 'runtimes/abi-core/**'
+      - 'runtimes/apk-aot/**'
+      - '.github/workflows/ci-apk-aot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  apk-aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Zero-bloat audit (0 external crates, 0 dyn, 0 todo!/unimplemented!)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -q '^source = ' runtimes/apk-aot/Cargo.lock; then
+            echo "ERROR: External crate dependency detected in runtimes/apk-aot/Cargo.lock" >&2
+            exit 1
+          fi
+          if grep -rnE '(^|[^[:alnum:]_])dyn[[:space:]]' runtimes/apk-aot/crates/; then
+            echo "ERROR: dynamic 'dyn' dispatch is forbidden in runtimes/apk-aot" >&2
+            exit 1
+          fi
+          if grep -rnE '(todo!|unimplemented!)\(' runtimes/apk-aot/crates/; then
+            echo "ERROR: todo!/unimplemented! is forbidden in runtimes/apk-aot" >&2
+            exit 1
+          fi
+
+      - name: Run apk-aot workspace tests (-D warnings)
+        working-directory: runtimes/apk-aot
+        run: cargo test --workspace --all-targets
+
+      - name: Run osmund-apk-aot CLI probe and self-test
+        working-directory: runtimes/apk-aot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --bin osmund-apk-aot -- probe
+          cargo run --bin osmund-apk-aot -- self-test

@@ -6,7 +6,9 @@
 
 pub mod ai_control;
 pub mod awake;
+pub mod blood_ipc;
 pub mod boot_greeter;
+pub mod brand_migrate;
 pub mod browsers;
 pub mod display_safe_area;
 pub mod driver_prune;
@@ -35,6 +37,7 @@ pub mod updates;
 pub mod win_phase5_core;
 pub mod win_utils;
 pub mod wm_config;
+pub mod wm_keys;
 
 #[cfg(test)]
 mod tests;

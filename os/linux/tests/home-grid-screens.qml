@@ -15,6 +15,9 @@ ShellRoot {
     HomeGrid { id: right; form: "desktop"; screenName: "DP-2"; columns: 8; cellHeight: 100; width: 800; height: 600; apps: root.apps; usual: ["a"]; dockMost: 3; usualDock: ["d"] }
     // A phone's home from before it filled the page: three rows at the bottom (the file is laid out by the script)
     HomeGrid { id: phone; form: "phone"; screenName: "osmund"; columns: 4; cellHeight: 112; width: 456; height: 800; lowRows: 3; lowWidget: "bigclock"; apps: root.apps; usual: ["a"] }
+    // And one with dead patches: in the middle, and over the second place of its dock
+    HomeGrid { id: patched; form: "desktop"; screenName: "DP-3@patch"; columns: 4; cellHeight: 100; width: 400; height: 604; dockInset: 0; dockMost: 4; usualDock: ["a", "b", "c", "d"]; apps: root.apps; usual: [{ kind: "widget", id: "calendar", page: 0, x: 1, y: 1, w: 2, h: 2 }, { kind: "app", id: "e", page: 0, x: 0, y: 0 }]; holes: root.holes }
+    property var holes: [{ x: 120, y: 130, width: 20, height: 20 }, { x: 130, y: 560, width: 30, height: 30 }]
     FileView { id: kept; path: HomeStore.configDir + "/home-grid.json"; printErrors: false; onLoaded: if (root.done) root.look(kept.text()) }
     function places(grid) { return grid.items.map(t => t.id + "@" + t.x + "," + t.y + " " + t.w + "x" + t.h).join(" "); }
     function own(doc, name) { return doc.desktop.screens[name].items.map(t => t.id + "@" + t.x + "," + t.y + " " + t.w + "x" + t.h).join(" "); }
@@ -23,6 +26,16 @@ ShellRoot {
         running: true
         onTriggered: {
             root.is("ready", [left.ready, right.ready], [true, true]);
+            const dead = patched.blocked.concat([]);
+            root.is("the cell under the patch", dead, [{ x: 1, y: 1 }]);
+            root.is("nothing lies on it", patched.items.some(t => Rules.isBlocked(dead, t.x, t.y, t.w, t.h)), false);
+            root.is("nothing is lost, and the dock has three places", [patched.items.length, patched.dock, patched.dockX(0), patched.dockX(1)], [3, ["a", "b", "c"], 0, 200]);
+            root.is("nothing was saved for it", HomeStore.said.indexOf("@patch"), -1);
+            root.holes = [];
+            root.is("whole again", [root.places(patched), patched.dock], ["calendar@1,1 2x2 e@0,0 1x1", ["a", "b", "c", "d"]]);
+            root.holes = [{ x: 120, y: 130, width: 20, height: 20 }];
+            patched.addWidget("battery");
+            root.is("a new one keeps clear too", [patched.items.some(t => Rules.isBlocked(patched.blocked, t.x, t.y, t.w, t.h)), HomeStore.said.indexOf("DP-3@patch") > 0], [false, true]);
             left.addApp("c");
             right.addWidget("calendar");
             left.addApp("e");

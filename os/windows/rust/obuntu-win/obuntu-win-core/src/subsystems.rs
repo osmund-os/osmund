@@ -317,7 +317,7 @@ impl SecurityCenterSummary {
                 Some("harden"),
                 "Restore Windows security defaults",
                 "Ensure Windows Update service startup is intact",
-                "obuntu-win harden",
+                "osmund-win harden",
             ),
             make_finding(
                 "update_reboot",
@@ -345,7 +345,7 @@ impl SecurityCenterSummary {
             Some("harden"),
             "Ensure Defender protection is active",
             "Verify Microsoft Defender service state",
-            "obuntu-win harden",
+            "osmund-win harden",
         )];
 
         let f_firewall = vec![make_finding(
@@ -359,7 +359,7 @@ impl SecurityCenterSummary {
             Some("harden"),
             "Enable Windows Firewall",
             "Verify Windows Defender Firewall profiles are active",
-            "obuntu-win harden",
+            "osmund-win harden",
         )];
 
         let f_privacy = vec![
@@ -374,7 +374,7 @@ impl SecurityCenterSummary {
                 Some("telemetry"),
                 "Enforce zero-telemetry policy",
                 "Set AllowTelemetry=0 and apply Obuntu privacy policies",
-                "obuntu-win privacy",
+                "osmund-win privacy",
             ),
             make_finding(
                 "recall",
@@ -387,7 +387,7 @@ impl SecurityCenterSummary {
                 Some("recall"),
                 "Purge Windows built-in AI",
                 "Strip Windows Recall, Copilot, and ClickToDo policies",
-                "obuntu-win ai purge-windows-ai",
+                "osmund-win ai purge-windows-ai",
             ),
             make_finding(
                 "explorer_free",
@@ -400,7 +400,7 @@ impl SecurityCenterSummary {
                 Some("explorer_free"),
                 "Switch to Explorer-Free mode",
                 "Terminate explorer.exe waste and activate Obuntu shell",
-                "obuntu-win shell replace --kill-waste",
+                "osmund-win shell replace --kill-waste",
             ),
         ];
 
@@ -417,7 +417,7 @@ impl SecurityCenterSummary {
                 Some("harden"),
                 "Enable UAC",
                 "Restore EnableLUA=1",
-                "obuntu-win harden",
+                "osmund-win harden",
             ),
             make_finding(
                 "secure_boot",

@@ -262,7 +262,7 @@ pub fn xml_escape(raw: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// Builds a native Windows Task Scheduler 1.2 XML definition for `ObuntuWinShellWatchdog`
+/// Builds a native Windows Task Scheduler 1.2 XML definition for `OSmundShellWatchdog`
 /// (replaces `Register-ScheduledTask` PowerShell completely!).
 pub fn build_watchdog_task_xml(
     user_id: &str,
@@ -331,7 +331,7 @@ pub fn build_watchdog_task_xml(
     )
 }
 
-/// Builds a native Windows Task Scheduler 1.2 XML definition for `ObuntuWinLivePatchTask`
+/// Builds a native Windows Task Scheduler 1.2 XML definition for `OSmundLivePatchTask`
 /// with a 3-minute logon delay (`PT3M`) so logon stays <1s while updates refresh every 4 hours!
 pub fn build_live_patch_task_xml(user_id: &str, exe_path: &str, args: &str) -> String {
     format!(
