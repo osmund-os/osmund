@@ -11,8 +11,6 @@ import tempfile
 
 MOBILE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_APPS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/android-apps"
-APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
-TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
@@ -27,70 +25,12 @@ def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str])
 
 
 def test_android_apps_helper() -> None:
-    assert ANDROID_APPS.is_file(), "missing android-apps helper"
+    """The work is done by osmund-android-apps, which has its own tests. Here: what a phone without it says."""
     assert os.access(ANDROID_APPS, os.X_OK), "android-apps helper must be executable"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        (root / "etc/osmund/mobile").mkdir(parents=True)
-        (root / "etc/osmund/mobile/waydroid-lxc.cfg").write_text("# test\n")
-
-        res = run_helper(ANDROID_APPS, ["status"], {"OSMUND_ANDROID_ROOT": str(root)})
-        assert res.returncode == 0, res.stderr
-        data = json.loads(res.stdout)
-        assert data["ok"] is True
-        assert data["mount_host_home"] is False
-        assert data["privileged_gms"] is False
-        assert data["play_integrity_spoofing"] is False
-        assert data["google_wallet_emv_supported"] is False
-        assert data["lxc_hardening_present"] is True
-        assert data["zero_telemetry_enforced"] is True
-        assert data["zero_tracking_enforced"] is True
-        assert data["seamless_desktop_integration"] is True
-
-        # Seamless .desktop registration: looks like any native Linux app, launches in sandbox
-        reg = run_helper(
-            ANDROID_APPS,
-            ["register-desktop", "org.thoughtcrime.securesms", "Signal"],
-            {"OSMUND_ANDROID_ROOT": str(root)},
-        )
-        assert reg.returncode == 0, reg.stderr
-        reg_data = json.loads(reg.stdout)
-        desktop_file = pathlib.Path(reg_data["desktop_file"])
-        assert desktop_file.is_file()
-        desktop_txt = desktop_file.read_text()
-        assert "Name=Signal\n" in desktop_txt
-        assert "Exec=/usr/local/bin/osmund-apk-launch org.thoughtcrime.securesms\n" in desktop_txt
-        assert "X-OSmund-Zero-Telemetry=true\n" in desktop_txt
-        assert "X-OSmund-Zero-Tracking=true\n" in desktop_txt
-
-        # Verify osmund-apk-launch enforces tracker blocklist fail-closed
-        assert APK_LAUNCH.is_file() and os.access(APK_LAUNCH, os.X_OK)
-        assert TRACKER_BLOCKLIST.is_file()
-        env_dry = os.environ.copy()
-        env_dry["OSMUND_APK_DRY_RUN"] = "1"
-        env_dry["OSMUND_TRACKER_BLOCKLIST"] = str(TRACKER_BLOCKLIST)
-        launch_ok = json.loads(
-            subprocess.check_output([str(APK_LAUNCH), "org.thoughtcrime.securesms"], text=True, env=env_dry)
-        )
-        assert launch_ok["ok"] is True and launch_ok["mount_host_home"] is False
-
-        env_bad = dict(env_dry, OSMUND_TRACKER_BLOCKLIST=str(root / "missing.conf"))
-        launch_fail = subprocess.run([str(APK_LAUNCH), "org.thoughtcrime.securesms"], text=True, capture_output=True, env=env_bad)
-        assert launch_fail.returncode != 0
-
-        # Without /dev/binderfs, install exits cleanly with a plain-English progress line
-        ins = run_helper(ANDROID_APPS, ["install"], {"OSMUND_ANDROID_ROOT": str(root)})
-        assert ins.returncode == 1
-        assert "Kernel binder driver missing" in ins.stdout
-
-        # Wallet catalog lists Garmin Pay, Fidesmo Pay & UK installable wallet apps honestly
-        cat = run_helper(ANDROID_APPS, ["wallet-catalog"], {"OSMUND_ANDROID_ROOT": str(root)})
-        assert cat.returncode == 0
-        cat_data = json.loads(cat.stdout)
-        assert cat_data["ok"] is True and cat_data["spoofing_forbidden"] is True
-        ids = {a["id"] for a in cat_data["apps"]}
-        assert {"osmund-wallet", "garmin-pay", "fidesmo-pay", "curve-pay", "starling-bank", "monzo"}.issubset(ids)
+    res = subprocess.run([str(ANDROID_APPS), "ask"], input='{"cmd": "status"}\n', text=True, capture_output=True,
+                         env=dict(os.environ, OSMUND_ANDROID_APPS_BIN="/nonexistent"))
+    answer = json.loads(res.stdout)
+    assert res.returncode == 1 and answer["ok"] is False and answer["error"] == "android-not-ready" and answer["message"]
 
 
 def test_bootloader_helper() -> None:

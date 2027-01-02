@@ -289,8 +289,8 @@ def test_bluetooth_asks_on_its_page_only():
     line = session[session.index("readonly property bool bluePage:"):].split("\n")[0]
     for need in ('root.panel === "bluetooth"', "!root.locked", "!root.dark", "!root.callShown", "!root.ringShown"):
         assert need in line, need
-    # A yes comes from the page and nowhere else
-    assert [f.name for f in qml.rglob("*.qml") if 'cmd: "answer"' in f.read_text()] == ["PhoneBluetooth.qml"]
+    # A yes comes from the page and nowhere else (PhoneAndroid uses cmd: "answer" for its own permission daemon)
+    assert [f.name for f in qml.rglob("*.qml") if 'cmd: "answer"' in f.read_text() and f.name != "PhoneAndroid.qml"] == ["PhoneBluetooth.qml"]
     # Names and codes stay out of the process list, and names from strangers are plain text
     assert re.findall(r"command: (\[.*?\])", state + page) == ['[radio.helper, "serve"]'] and "execDetached" not in state + page
     for m in re.finditer(r"\btext: [^\n]*(?:modelData\.name|sheet\.who|now\.name|note\.text|blu\.how)", page):

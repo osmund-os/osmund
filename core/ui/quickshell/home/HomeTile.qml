@@ -89,6 +89,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             text: tile.title
+            textFormat: Text.PlainText
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.textSm

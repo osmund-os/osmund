@@ -3,12 +3,14 @@ import QtQuick
 import qs.controls
 import qs.panels
 import qs.theme
+import "AndroidWords.js" as Words
 
 // Files: the usual places, folders as a list or a grid, search, the Trash, and looking at one file. A
 // swipe scrolls, a tap opens, and only a long hold selects. The work is done by /usr/lib/osmund/files.
 //
 // Other panels can use it to choose: set `choosing` to { title, kinds, many } and listen for `chosen`.
-// `kinds` are the service's words for files ("picture", "sound" and so on); none means any file.
+// `kinds` are the service's words for files ("picture", "sound" and so on); none means any file. `folders` lets
+// folders be chosen too. `here` asks for the folder that is open, and is what its button says.
 Rectangle {
     id: files
     objectName: "phone-files"
@@ -18,10 +20,12 @@ Rectangle {
     property string service: "files"   // a chooser needs one of its own, such as "chooser"
     property var choosing: null
     signal chosen(var paths)
+    property var chosenRows: ({})      // what is known about them, by path
     signal closeRequested()
     signal openLink(string url)
     signal datesOpened(string path)    // a calendar file
     signal appOpened()                 // another app has the file now
+    signal installRequested(string path)   // an Android app was tapped
 
     // For the bindings below. Set once all is there, or they would never see it
     property var way_in: null
@@ -210,14 +214,14 @@ Rectangle {
     function endPicking() { files.picking = false; files.everything = false; files.picked = ({}); files.pickedCount = 0; files.heldAt = -1; }
     function toggle(i) {
         const r = files.rows[i];
-        if (!r || !files.canOpen(r) || (files.choosing && r.d)) return;
+        if (!r || !files.canPick(r)) return;
         const all = Object.assign({}, files.picked);
         if (all[r.p] !== undefined) delete all[r.p]; else all[r.p] = r;
         files.setPicked(all);
     }
     function hold(i) {
         const r = files.rows[i];
-        if (!r || !files.many || files.placing || (files.choosing && (r.d || !files.canOpen(r)))) return;
+        if (!r || !files.many || files.placing || !files.canPick(r)) return;
         files.closeKeys();
         files.heldAt = i;
         files.before = Object.assign({}, files.picked);
@@ -231,7 +235,7 @@ Rectangle {
     function reach(i) {
         if (files.heldAt < 0) return;
         const all = Object.assign({}, files.before), a = Math.min(i, files.heldAt), b = Math.max(i, files.heldAt);
-        for (let k = a; k <= b; k++) { const r = files.rows[k]; if (r && !(files.choosing && (r.d || !files.canOpen(r)))) all[r.p] = r; }
+        for (let k = a; k <= b; k++) { const r = files.rows[k]; if (r && files.canPick(r)) all[r.p] = r; }
         files.setPicked(all);
     }
     function unpick(paths) {
@@ -248,6 +252,7 @@ Rectangle {
     readonly property var theOne: files.pickedCount === 1 && !files.everything ? files.picked[Object.keys(files.picked)[0]] : null
 
     function canOpen(r) { return !files.choosing || r.d || !files.choosing.kinds || files.choosing.kinds.indexOf(r.k) >= 0; }
+    function canPick(r) { return !files.choosing || (!files.choosing.here && (r.d ? files.choosing.folders === true : files.canOpen(r))); }
     function tap(i) {
         const r = files.rows[i];
         if (!r) return;
@@ -256,7 +261,8 @@ Rectangle {
         if (files.where.kind === "trash") { files.sheet = { kind: "gone", title: r.n, paths: [r.p], items: [{ id: "restore", name: "Put back", icon: "undo" }, { id: "erase", name: "Delete for good", icon: "trash", danger: true }] }; return; }
         if (r.d) { files.visit("folder", r.p); return; }
         if (files.placing || !files.canOpen(r)) return;
-        if (files.choosing) { files.chosen([r.p]); return; }
+        if (files.choosing) { if (files.choosing.here) return; if (files.choosing.folders) { files.picking = true; files.toggle(i); } else files.chosen([r.p]); return; }
+        if (Words.isApk(r.n)) { files.installRequested(r.p); return; }
         link.ask({ cmd: "open", path: r.p });
     }
 
@@ -275,7 +281,7 @@ Rectangle {
         else if (what === "share") files.share(files.about({}));
         else if (what === "restore") { link.ask(files.about({ cmd: "restore" })); files.endPicking(); }
         else if (what === "erase") { const r = files.about({ cmd: "erase" }); files.sure = { words: "Delete " + files.things(files.pickedCount) + " for good? This can't be undone.", yes: "Delete", request: r }; }
-        else if (what === "choose") { files.wants = { choose: true }; link.ask(files.about({ cmd: "pick" })); }
+        else if (what === "choose") { files.chosenRows = files.picked; files.wants = { choose: true }; link.ask(files.about({ cmd: "pick" })); }
         else if (what === "more") {
             const one = files.theOne;
             files.sheet = { kind: "more", title: files.things(files.pickedCount), items: [{ id: "all", name: "Select all", icon: "check" }, { id: "clip", name: "Copy for another app", icon: "copy" }]
@@ -560,7 +566,7 @@ Rectangle {
         everything: files.everything
         kinds: files.choosing ? files.choosing.kinds || null : null
         foldersOnly: files.placing !== null
-        foot: files.picking || files.placing ? 92 : files.toast !== "" ? 80 : 16
+        foot: files.picking || files.placing || (files.choosing && files.choosing.here) ? 92 : files.toast !== "" ? 80 : 16
         onFirstChanged: { files.near(); if (files.typing) files.typing = false; }
         onLastChanged: files.near()
         onStillChanged: if (list.still) looks.restart()
@@ -629,6 +635,27 @@ Rectangle {
                     MouseArea { id: deedMa; anchors.fill: parent; onClicked: if (deed.can) files.act(deed.modelData.id) }
                 }
             }
+        }
+    }
+    // Another panel wants this very folder
+    Rectangle {
+        visible: files.choosing !== null && !!files.choosing.here && !files.searching
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: 84
+        color: Theme.phoneOsmund ? Theme.c.bg : Theme.c.surface
+        MouseArea { anchors.fill: parent }
+        Rectangle { width: parent.width; height: 1; color: Theme.c.border }
+        ObButton {
+            height: Theme.controlH
+            semanticId: "choose-here"
+            x: Theme.space3
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 2 * x
+            kind: "primary"
+            enabled_: files.where.kind === "folder" && files.wrong === "" && (files.write || !files.choosing || !files.choosing.writes)
+            text: enabled_ ? (files.choosing ? files.choosing.here : "") : files.where.kind === "folder" ? "Nothing can be saved in this folder" : "Open a folder first"
+            onClicked: files.chosen([files.where.path])
         }
     }
     // Looking for where things go

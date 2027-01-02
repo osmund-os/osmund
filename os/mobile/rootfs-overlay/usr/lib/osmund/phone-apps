@@ -134,6 +134,18 @@ def name_of(pid):
         return ""
 
 
+def android(pid, what):
+    """Asks the window process of an Android app, which passes it on. '' if it isn't one."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(3)
+            s.connect(str(RUNTIME / "osmund-android" / str(pid)))
+            s.sendall(f"{what}\n".encode())
+            return s.makefile().readline().strip()
+    except OSError:
+        return ""
+
+
 def called(pid, title):
     """Claude Code renames its window as it works. One opened by its own icon stays "Claude" to the phone."""
     try:
@@ -160,6 +172,8 @@ def choice(app):
 def busy(pid, app_id, others=()):
     """Why an app should keep running out of sight, or ''. `others` are the processes in its group: a program that
     left its terminal (tmux, nohup) is no longer a child of it, and would be frozen with it."""
+    if app_id.startswith("android."):
+        return android(pid, "busy")
     family = list(dict.fromkeys([pid, *children(pid), *others]))
     if is_terminal(app_id):
         for p in family[1:]:
@@ -209,11 +223,19 @@ class Freezer:
             print(f"phone-apps: cannot freeze {pid}: {e}", flush=True)
 
     def set(self, pid, frozen):
+        # Only the window of an Android app is in the group here. The app itself is Android's to
+        # stop, and until it has, its window stays awake too
+        if frozen and android(pid, "freeze") == "late":
+            android(pid, "thaw")
+            return False
         try:
             (self.base / f"app-{pid}" / "cgroup.freeze").write_text("1" if frozen else "0")
-            return True
+            done = True
         except OSError:
-            return False
+            done = False
+        if not (frozen and done):
+            android(pid, "thaw")
+        return done
 
     def inside(self, pid):
         try:
@@ -483,6 +505,8 @@ def main():
         focus = next((w for w, _ in windows(sway.ask(4)) if w.get("focused")), None)
         if focus and focus.get("app_id") in ("firefox", "org.mozilla.firefox"):
             subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
+        elif focus and android(focus["pid"], "back") == "handled":
+            pass
         else:
             keep_picture(sway)
             sway.do(f"workspace {HOME_WS}")

@@ -19,6 +19,7 @@ Rectangle {
     signal openBluetoothRequested()
     property string bluetoothSub: "Headphones, car, keyboard and more"
     signal damageRequested()
+    signal openAppsRequested()
 
     property var openApps: []
     readonly property alias updates: updatesPage
@@ -132,6 +133,7 @@ Rectangle {
     function openRow(id) {
         if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
         else if (id === "assistant") settings.openAssistantRequested();
+        else if (id === "apps") settings.openAppsRequested();
         else if (id === "bluetooth") settings.openBluetoothRequested();
         else {
             settings.page = id;
@@ -573,6 +575,7 @@ Rectangle {
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
+                                { id: "apps", icon: "apps", title: "Apps", sub: "Storage, permissions and uninstalling" },
                                 { id: "updates", icon: "download", title: "Updates", sub: settings.updateWaits !== "" ? "Version " + settings.updateWaits + " is there" : "What's new, and when it is installed" },
                                 { id: "backup", icon: "drive", title: "Backup", sub: "Copies of your own things, and putting them back" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: settings.fpEnrolled > 0 ? (settings.fpEnrolled + " fingerprint" + (settings.fpEnrolled === 1 ? "" : "s") + " · CE+ v3.3.1") : "Fingerprint · Randomised MAC · CE+ v3.3.1" },

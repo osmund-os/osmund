@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Install App
-Comment=Install an .apk seamlessly as a sandboxed zero-telemetry OSmund app
-Exec=sudo -n /usr/lib/osmund/android-apps install-apk %f
-MimeType=application/vnd.android.package-archive;
-NoDisplay=true
-Terminal=false
-Categories=System;

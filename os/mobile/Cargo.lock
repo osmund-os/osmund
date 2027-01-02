@@ -765,6 +765,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-android-apps"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "osmund-android-bridge",
+ "osmund-android-sandbox",
+ "rustix",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "osmund-android-bridge"
+version = "0.1.0"
+dependencies = [
+ "osmund-android-sandbox",
+]
+
+[[package]]
+name = "osmund-android-sandbox"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "osmund-assistant"
 version = "0.1.0"
 dependencies = [
@@ -847,6 +875,13 @@ name = "osmund-doctor-core"
 version = "0.1.0"
 dependencies = [
  "osmund-core",
+]
+
+[[package]]
+name = "osmund-driver-host"
+version = "0.1.0"
+dependencies = [
+ "osmund-android-sandbox",
 ]
 
 [[package]]

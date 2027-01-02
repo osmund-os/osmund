@@ -110,12 +110,17 @@ def cmd_sideload(path_str: str) -> int:
     if ext == ".apk":
         helper = "/usr/lib/osmund/android-apps"
         if DRY_RUN:
-            return emit({"ok": True, "kind": "apk", "sandbox": "waydroid-lxc+bwrap", "path": str(p), "dry_run": True})
+            return emit({"ok": True, "kind": "apk", "path": str(p), "dry_run": True})
         if os.access(helper, os.X_OK):
-            r = subprocess.run([helper, "install-apk", str(p)], text=True, capture_output=True)
-            if r.returncode != 0:
-                return emit({"ok": False, "error": r.stderr.strip() or "APK sideload failed"}, 1)
-            return emit({"ok": True, "kind": "apk", "sandbox": "waydroid-lxc+bwrap", "path": str(p)})
+            ask = json.dumps({"cmd": "install", "path": str(p.resolve())})
+            r = subprocess.run([helper, "ask"], input=ask + "\n", text=True, capture_output=True)
+            try:
+                answer = json.loads(r.stdout)
+            except ValueError:
+                answer = {"ok": False, "message": "APK sideload failed"}
+            if not answer.get("ok"):
+                return emit({"ok": False, "error": answer.get("message", "APK sideload failed")}, 1)
+            return emit({"ok": True, "kind": "apk", "job": answer.get("job"), "path": str(p)})
         return emit({"ok": False, "error": "Android sandbox helper not installed"}, 1)
     if ext == ".ipa":
         if DRY_RUN:

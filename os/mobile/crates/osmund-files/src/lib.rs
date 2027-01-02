@@ -1,6 +1,7 @@
 //! What stands between the phone's Files page and Flea's engine.
 
 pub mod apps;
+pub mod arrivals;
 pub mod engine;
 pub mod names;
 pub mod photos;
