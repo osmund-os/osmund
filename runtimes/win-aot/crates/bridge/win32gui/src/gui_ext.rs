@@ -2115,4 +2115,294 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("DwmGetWindowAttribute", DwmGetWindowAttribute as *const () as usize),
         ],
     );
+    reg.register_many(
+        "comdlg32.dll",
+        &[
+            ("GetOpenFileNameW", GetOpenFileNameW as *const () as usize),
+            ("GetOpenFileNameA", GetOpenFileNameA as *const () as usize),
+            ("GetSaveFileNameW", GetSaveFileNameW as *const () as usize),
+            ("GetSaveFileNameA", GetSaveFileNameA as *const () as usize),
+            ("CommDlgExtendedError", CommDlgExtendedError as *const () as usize),
+            ("ChooseColorW", ChooseColorW as *const () as usize),
+            ("ChooseColorA", ChooseColorA as *const () as usize),
+        ],
+    );
+}
+
+// ---------- comdlg32.dll: Native OSmund Flea File Chooser & Colour Dialog ----------
+
+#[repr(C)]
+pub struct OpenFileNameW {
+    pub l_struct_size: u32,
+    pub _pad0: u32,
+    pub hwnd_owner: usize,
+    pub h_instance: usize,
+    pub lpstr_filter: *const u16,
+    pub lpstr_custom_filter: *mut u16,
+    pub n_max_cust_filter: u32,
+    pub n_filter_index: u32,
+    pub lpstr_file: *mut u16,
+    pub n_max_file: u32,
+    pub _pad1: u32,
+    pub lpstr_file_title: *mut u16,
+    pub n_max_file_title: u32,
+    pub _pad2: u32,
+    pub lpstr_initial_dir: *const u16,
+    pub lpstr_title: *const u16,
+    pub flags: u32,
+    pub n_file_offset: u16,
+    pub n_file_extension: u16,
+    pub lpstr_def_ext: *const u16,
+    pub l_cust_data: isize,
+    pub lpfn_hook: usize,
+    pub lp_template_name: *const u16,
+    pub pv_reserved: usize,
+    pub dw_reserved: u32,
+    pub flags_ex: u32,
+}
+
+impl Default for OpenFileNameW {
+    fn default() -> Self {
+        Self {
+            l_struct_size: std::mem::size_of::<Self>() as u32,
+            _pad0: 0,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: std::ptr::null(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 0,
+            lpstr_file: std::ptr::null_mut(),
+            n_max_file: 0,
+            _pad1: 0,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            _pad2: 0,
+            lpstr_initial_dir: std::ptr::null(),
+            lpstr_title: std::ptr::null(),
+            flags: 0,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: std::ptr::null(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: std::ptr::null(),
+            pv_reserved: 0,
+            dw_reserved: 0,
+            flags_ex: 0,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct OpenFileNameA {
+    pub l_struct_size: u32,
+    pub _pad0: u32,
+    pub hwnd_owner: usize,
+    pub h_instance: usize,
+    pub lpstr_filter: *const u8,
+    pub lpstr_custom_filter: *mut u8,
+    pub n_max_cust_filter: u32,
+    pub n_filter_index: u32,
+    pub lpstr_file: *mut u8,
+    pub n_max_file: u32,
+    pub _pad1: u32,
+    pub lpstr_file_title: *mut u8,
+    pub n_max_file_title: u32,
+    pub _pad2: u32,
+    pub lpstr_initial_dir: *const u8,
+    pub lpstr_title: *const u8,
+    pub flags: u32,
+    pub n_file_offset: u16,
+    pub n_file_extension: u16,
+    pub lpstr_def_ext: *const u8,
+    pub l_cust_data: isize,
+    pub lpfn_hook: usize,
+    pub lp_template_name: *const u8,
+    pub pv_reserved: usize,
+    pub dw_reserved: u32,
+    pub flags_ex: u32,
+}
+
+static LAST_COMMDLG_ERR: AtomicUsize = AtomicUsize::new(0);
+
+fn host_path_to_windows_z(host_path: &str) -> String {
+    let trimmed = host_path.trim();
+    if trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':' {
+        return trimmed.replace('/', "\\");
+    }
+    if let Some(rest) = trimmed.strip_prefix('/') {
+        format!("Z:\\{}", rest.replace('/', "\\"))
+    } else {
+        trimmed.replace('/', "\\")
+    }
+}
+
+fn invoke_flea_file_dialog(save: bool, title: Option<&str>, initial_dir: Option<&str>) -> Option<String> {
+    if let Ok(fixed) = std::env::var("OSMUND_WIN_DIALOG_FILE") {
+        let t = fixed.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let flea_bin = std::env::var("OSMUND_FLEA_BIN").unwrap_or_else(|_| "flea".to_string());
+    let mode_flag = if save { "--save" } else { "--open" };
+    let mut cmd = std::process::Command::new(&flea_bin);
+    cmd.arg("--chooser").arg(mode_flag);
+    if let Some(t) = title.filter(|s| !s.is_empty()) {
+        cmd.arg("--title").arg(t);
+    }
+    if let Some(dir) = initial_dir.filter(|s| !s.is_empty()) {
+        let host_dir = WinRuntime::global().vfs.resolve_to_host(dir);
+        if host_dir.exists() {
+            cmd.arg("--dir").arg(host_dir);
+        }
+    }
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+            return None;
+        }
+    }
+    // Fallback to zenity / kdialog if flea binary is not installed in PATH yet.
+    let mut z = std::process::Command::new("zenity");
+    z.arg("--file-selection");
+    if save {
+        z.arg("--save");
+    }
+    if let Some(t) = title.filter(|s| !s.is_empty()) {
+        z.arg("--title").arg(t);
+    }
+    if let Ok(out) = z.output() {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn compute_win_path_offsets(win_path: &str) -> (u16, u16) {
+    let file_off = win_path
+        .rfind(['\\', '/'])
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let ext_off = win_path[file_off..]
+        .rfind('.')
+        .map(|i| file_off + i + 1)
+        .unwrap_or(0);
+    (file_off as u16, ext_off as u16)
+}
+
+fn run_open_save_w(ofn: *mut OpenFileNameW, save: bool) -> i32 {
+    LAST_COMMDLG_ERR.store(0, Ordering::Relaxed);
+    if ofn.is_null() {
+        LAST_COMMDLG_ERR.store(0x0001 /* CDERR_STRUCTSIZE */, Ordering::Relaxed);
+        return 0;
+    }
+    let ofn_ref = unsafe { &mut *ofn };
+    let title = if !ofn_ref.lpstr_title.is_null() {
+        Some(unsafe { obuntu_win_runtime::vfs::read_utf16z(ofn_ref.lpstr_title) })
+    } else {
+        None
+    };
+    let init_dir = if !ofn_ref.lpstr_initial_dir.is_null() {
+        Some(unsafe { obuntu_win_runtime::vfs::read_utf16z(ofn_ref.lpstr_initial_dir) })
+    } else {
+        None
+    };
+    let Some(picked_host) = invoke_flea_file_dialog(save, title.as_deref(), init_dir.as_deref()) else {
+        return 0;
+    };
+    let win_path = host_path_to_windows_z(&picked_host);
+    if !ofn_ref.lpstr_file.is_null() && ofn_ref.n_max_file > 0 {
+        let cap = ofn_ref.n_max_file as usize;
+        if win_path.encode_utf16().count() + 1 > cap {
+            LAST_COMMDLG_ERR.store(0x3003 /* FNERR_BUFFERTOOSMALL */, Ordering::Relaxed);
+            return 0;
+        }
+        unsafe { write_utf16z(ofn_ref.lpstr_file, cap, &win_path) };
+    }
+    let (file_off, ext_off) = compute_win_path_offsets(&win_path);
+    ofn_ref.n_file_offset = file_off;
+    ofn_ref.n_file_extension = ext_off;
+    if !ofn_ref.lpstr_file_title.is_null() && ofn_ref.n_max_file_title > 0 {
+        let fname = &win_path[file_off as usize..];
+        unsafe { write_utf16z(ofn_ref.lpstr_file_title, ofn_ref.n_max_file_title as usize, fname) };
+    }
+    1
+}
+
+fn run_open_save_a(ofn: *mut OpenFileNameA, save: bool) -> i32 {
+    LAST_COMMDLG_ERR.store(0, Ordering::Relaxed);
+    if ofn.is_null() {
+        LAST_COMMDLG_ERR.store(0x0001, Ordering::Relaxed);
+        return 0;
+    }
+    let ofn_ref = unsafe { &mut *ofn };
+    let title = if !ofn_ref.lpstr_title.is_null() {
+        Some(unsafe { obuntu_win_runtime::vfs::read_cstr(ofn_ref.lpstr_title) })
+    } else {
+        None
+    };
+    let init_dir = if !ofn_ref.lpstr_initial_dir.is_null() {
+        Some(unsafe { obuntu_win_runtime::vfs::read_cstr(ofn_ref.lpstr_initial_dir) })
+    } else {
+        None
+    };
+    let Some(picked_host) = invoke_flea_file_dialog(save, title.as_deref(), init_dir.as_deref()) else {
+        return 0;
+    };
+    let win_path = host_path_to_windows_z(&picked_host);
+    if !ofn_ref.lpstr_file.is_null() && ofn_ref.n_max_file > 0 {
+        let cap = ofn_ref.n_max_file as usize;
+        if win_path.len() + 1 > cap {
+            LAST_COMMDLG_ERR.store(0x3003, Ordering::Relaxed);
+            return 0;
+        }
+        unsafe { obuntu_win_runtime::vfs::write_cstr(ofn_ref.lpstr_file, cap, &win_path) };
+    }
+    let (file_off, ext_off) = compute_win_path_offsets(&win_path);
+    ofn_ref.n_file_offset = file_off;
+    ofn_ref.n_file_extension = ext_off;
+    if !ofn_ref.lpstr_file_title.is_null() && ofn_ref.n_max_file_title > 0 {
+        let fname = &win_path[file_off as usize..];
+        unsafe { obuntu_win_runtime::vfs::write_cstr(ofn_ref.lpstr_file_title, ofn_ref.n_max_file_title as usize, fname) };
+    }
+    1
+}
+
+pub extern "win64" fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32 {
+    run_open_save_w(ofn, false)
+}
+
+pub extern "win64" fn GetOpenFileNameA(ofn: *mut OpenFileNameA) -> i32 {
+    run_open_save_a(ofn, false)
+}
+
+pub extern "win64" fn GetSaveFileNameW(ofn: *mut OpenFileNameW) -> i32 {
+    run_open_save_w(ofn, true)
+}
+
+pub extern "win64" fn GetSaveFileNameA(ofn: *mut OpenFileNameA) -> i32 {
+    run_open_save_a(ofn, true)
+}
+
+pub extern "win64" fn CommDlgExtendedError() -> u32 {
+    LAST_COMMDLG_ERR.load(Ordering::Relaxed) as u32
+}
+
+pub extern "win64" fn ChooseColorW(_cc: *mut c_void) -> i32 {
+    LAST_COMMDLG_ERR.store(0, Ordering::Relaxed);
+    0
+}
+
+pub extern "win64" fn ChooseColorA(_cc: *mut c_void) -> i32 {
+    LAST_COMMDLG_ERR.store(0, Ordering::Relaxed);
+    0
 }
