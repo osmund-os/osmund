@@ -24,6 +24,14 @@ impl DexValue {
             other => Err(format!("expected Int register value, got {other:?}")),
         }
     }
+
+    pub fn as_long(&self) -> Result<i64, String> {
+        match self {
+            DexValue::Long(v) => Ok(*v),
+            DexValue::Int(v) => Ok(*v as i64),
+            other => Err(format!("expected Long register value, got {other:?}")),
+        }
+    }
 }
 
 /// Parsed DEX method identifier (`class_descriptor`, `name`, `shorty`).
@@ -79,6 +87,7 @@ pub enum AotOp {
     Move { dst: u8, src: u8 },
     MoveResult { dst: u8 },
     ConstInt { dst: u8, value: i32 },
+    ConstLong { dst: u8, value: i64 },
     ConstString { dst: u8, string_idx: u16 },
     ReturnVoid,
     Return { reg: u8 },
@@ -90,9 +99,18 @@ pub enum AotOp {
         target_pc: usize,
     },
     BranchIfZero {
-        eq_zero: bool,
+        cond: BranchCond,
         reg: u8,
         target_pc: usize,
+    },
+    NegInt { dst: u8, src: u8 },
+    IntToLong { dst: u8, src: u8 },
+    LongToInt { dst: u8, src: u8 },
+    BinOpLong {
+        op: IntBinOp,
+        dst: u8,
+        lhs: u8,
+        rhs: u8,
     },
     BinOpInt {
         op: IntBinOp,
@@ -456,6 +474,23 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 3;
             }
+            0x16 => {
+                let imm = *insns.get(pc + 1).ok_or("truncated const-wide/16")? as i16 as i64;
+                ops.push(AotOp::ConstLong {
+                    dst: aa,
+                    value: imm,
+                });
+                pc += 2;
+            }
+            0x17 => {
+                let lo = *insns.get(pc + 1).ok_or("truncated const-wide/32")? as u32;
+                let hi = *insns.get(pc + 2).ok_or("truncated const-wide/32")? as u32;
+                ops.push(AotOp::ConstLong {
+                    dst: aa,
+                    value: (lo | (hi << 16)) as i32 as i64,
+                });
+                pc += 3;
+            }
             0x1A => {
                 let string_idx = *insns.get(pc + 1).ok_or("truncated const-string")?;
                 ops.push(AotOp::ConstString {
@@ -547,11 +582,19 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 });
                 pc += 2;
             }
-            0x38 | 0x39 => {
+            0x38..=0x3D => {
                 let offset = *insns.get(pc + 1).ok_or("truncated if-testz")? as i16 as isize;
                 let target_pc = (pc as isize + offset) as usize;
+                let cond = match opcode {
+                    0x38 => BranchCond::Eq,
+                    0x39 => BranchCond::Ne,
+                    0x3A => BranchCond::Lt,
+                    0x3B => BranchCond::Ge,
+                    0x3C => BranchCond::Gt,
+                    _ => BranchCond::Le,
+                };
                 ops.push(AotOp::BranchIfZero {
-                    eq_zero: opcode == 0x38,
+                    cond,
                     reg: aa,
                     target_pc,
                 });
@@ -583,6 +626,44 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
                 let args = candidates[..arg_count.min(5)].to_vec();
                 ops.push(AotOp::Invoke { method_idx, args });
                 pc += 3;
+            }
+            0x74 | 0x76 | 0x77 => {
+                // invoke-{virtual,direct,static}/range {vCCCC .. vNNNN}, meth@BBBB
+                let arg_count = aa as usize;
+                let method_idx = *insns.get(pc + 1).ok_or("truncated invoke/range")?;
+                let first_reg = *insns.get(pc + 2).ok_or("truncated invoke/range start")? as u8;
+                let args: Vec<u8> = (0..arg_count).map(|i| first_reg.wrapping_add(i as u8)).collect();
+                ops.push(AotOp::Invoke { method_idx, args });
+                pc += 3;
+            }
+            0x7B => {
+                ops.push(AotOp::NegInt { dst: a, src: b });
+                pc += 1;
+            }
+            0x81 => {
+                ops.push(AotOp::IntToLong { dst: a, src: b });
+                pc += 1;
+            }
+            0x84 => {
+                ops.push(AotOp::LongToInt { dst: a, src: b });
+                pc += 1;
+            }
+            0x9B..=0x9D => {
+                let next = *insns.get(pc + 1).ok_or("truncated binop-long")?;
+                let lhs = (next & 0xFF) as u8;
+                let rhs = ((next >> 8) & 0xFF) as u8;
+                let op = match opcode {
+                    0x9B => IntBinOp::Add,
+                    0x9C => IntBinOp::Sub,
+                    _ => IntBinOp::Mul,
+                };
+                ops.push(AotOp::BinOpLong {
+                    op,
+                    dst: aa,
+                    lhs,
+                    rhs,
+                });
+                pc += 2;
             }
             0x90..=0x99 => {
                 let next = *insns.get(pc + 1).ok_or("truncated binop")?;
@@ -663,6 +744,49 @@ pub fn lower_to_aot_ir(code: &DexCodeItem) -> Result<AotFunction, String> {
     })
 }
 
+/// Install-time AOT peephole optimiser: folds adjacent `ConstInt` + `BinOpIntLit` sequences
+/// on non-branch-target instructions into a single `ConstInt`, returning the number of folds.
+pub fn optimize_aot_ir(func: &mut AotFunction) -> usize {
+    let mut branch_targets = Vec::new();
+    for op in &func.ops {
+        match op {
+            AotOp::Goto { target_pc }
+            | AotOp::BranchIf { target_pc, .. }
+            | AotOp::BranchIfZero { target_pc, .. } => {
+                if let Some(&idx) = func.pc_map.get(target_pc) {
+                    branch_targets.push(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut folds = 0usize;
+    let mut i = 0usize;
+    while i + 1 < func.ops.len() {
+        if !branch_targets.contains(&(i + 1)) {
+            if let (
+                AotOp::ConstInt { dst: d1, value },
+                AotOp::BinOpIntLit { op, dst: d2, src, lit },
+            ) = (&func.ops[i], &func.ops[i + 1])
+            {
+                if d1 == src && d1 == d2 {
+                    if let Ok(folded) = eval_int_op(*op, *value, *lit) {
+                        func.ops[i] = AotOp::ConstInt {
+                            dst: *d2,
+                            value: folded,
+                        };
+                        func.ops[i + 1] = AotOp::Nop;
+                        folds += 1;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    folds
+}
+
 /// Multi-DEX classloader holding `classes.dex`, `classes2.dex`, ... for an APK.
 #[derive(Debug, Clone, Default)]
 pub struct DexClassLoader {
@@ -735,8 +859,9 @@ impl DexVm {
             .code
             .as_ref()
             .ok_or_else(|| format!("method {class_desc}->{method_name} has no code_item"))?;
-        let aot = lower_to_aot_ir(code)?;
-        self.execute_aot(dex, &aot, args, bridge)
+        let mut aot = lower_to_aot_ir(code)?;
+        let _ = optimize_aot_ir(&mut aot);
+        self.execute_aot_inner(dex, Some(loader), &aot, args, bridge)
     }
 
     pub fn execute_method<B: DexNativeBridge>(
@@ -754,13 +879,25 @@ impl DexVm {
             .code
             .as_ref()
             .ok_or_else(|| format!("method {class_desc}->{method_name} has no code_item"))?;
-        let aot = lower_to_aot_ir(code)?;
-        self.execute_aot(dex, &aot, args, bridge)
+        let mut aot = lower_to_aot_ir(code)?;
+        let _ = optimize_aot_ir(&mut aot);
+        self.execute_aot_inner(dex, None, &aot, args, bridge)
     }
 
     pub fn execute_aot<B: DexNativeBridge>(
         &mut self,
         dex: &DexFile,
+        func: &AotFunction,
+        args: &[DexValue],
+        bridge: &mut B,
+    ) -> Result<DexValue, String> {
+        self.execute_aot_inner(dex, None, func, args, bridge)
+    }
+
+    fn execute_aot_inner<B: DexNativeBridge>(
+        &mut self,
+        dex: &DexFile,
+        loader: Option<&DexClassLoader>,
         func: &AotFunction,
         args: &[DexValue],
         bridge: &mut B,
@@ -797,6 +934,10 @@ impl DexVm {
                 }
                 AotOp::ConstInt { dst, value } => {
                     regs[*dst as usize] = DexValue::Int(*value);
+                    ip += 1;
+                }
+                AotOp::ConstLong { dst, value } => {
+                    regs[*dst as usize] = DexValue::Long(*value);
                     ip += 1;
                 }
                 AotOp::ConstString { dst, string_idx } => {
@@ -842,12 +983,19 @@ impl DexVm {
                     }
                 }
                 AotOp::BranchIfZero {
-                    eq_zero,
+                    cond,
                     reg,
                     target_pc,
                 } => {
                     let v = regs[*reg as usize].as_int()?;
-                    let taken = if *eq_zero { v == 0 } else { v != 0 };
+                    let taken = match cond {
+                        BranchCond::Eq => v == 0,
+                        BranchCond::Ne => v != 0,
+                        BranchCond::Lt => v < 0,
+                        BranchCond::Ge => v >= 0,
+                        BranchCond::Gt => v > 0,
+                        BranchCond::Le => v <= 0,
+                    };
                     if taken {
                         ip = *func
                             .pc_map
@@ -856,6 +1004,33 @@ impl DexVm {
                     } else {
                         ip += 1;
                     }
+                }
+                AotOp::NegInt { dst, src } => {
+                    let v = regs[*src as usize].as_int()?;
+                    regs[*dst as usize] = DexValue::Int(v.wrapping_neg());
+                    ip += 1;
+                }
+                AotOp::IntToLong { dst, src } => {
+                    let v = regs[*src as usize].as_int()?;
+                    regs[*dst as usize] = DexValue::Long(v as i64);
+                    ip += 1;
+                }
+                AotOp::LongToInt { dst, src } => {
+                    let v = regs[*src as usize].as_long()?;
+                    regs[*dst as usize] = DexValue::Int(v as i32);
+                    ip += 1;
+                }
+                AotOp::BinOpLong { op, dst, lhs, rhs } => {
+                    let lv = regs[*lhs as usize].as_long()?;
+                    let rv = regs[*rhs as usize].as_long()?;
+                    let out = match op {
+                        IntBinOp::Add => lv.wrapping_add(rv),
+                        IntBinOp::Sub => lv.wrapping_sub(rv),
+                        IntBinOp::Mul => lv.wrapping_mul(rv),
+                        _ => return Err(format!("unsupported long binop {op:?}")),
+                    };
+                    regs[*dst as usize] = DexValue::Long(out);
+                    ip += 1;
                 }
                 AotOp::BinOpInt { op, dst, lhs, rhs } => {
                     let lv = regs[*lhs as usize].as_int()?;
@@ -980,10 +1155,20 @@ impl DexVm {
                         .ok_or("invoke method_idx out of bounds")?;
                     let call_args: Vec<DexValue> =
                         arg_regs.iter().map(|r| regs[*r as usize].clone()).collect();
-                    if let Some(mdef) = dex.find_method(&mid.class_desc, &mid.name) {
+                    if let Some((target_dex, mdef)) = loader
+                        .and_then(|l| l.find_method(&mid.class_desc, &mid.name))
+                        .or_else(|| dex.find_method(&mid.class_desc, &mid.name).map(|m| (dex, m)))
+                    {
                         if let Some(code) = &mdef.code {
-                            let callee_aot = lower_to_aot_ir(code)?;
-                            last_result = self.execute_aot(dex, &callee_aot, &call_args, bridge)?;
+                            let mut callee_aot = lower_to_aot_ir(code)?;
+                            let _ = optimize_aot_ir(&mut callee_aot);
+                            last_result = self.execute_aot_inner(
+                                target_dex,
+                                loader,
+                                &callee_aot,
+                                &call_args,
+                                bridge,
+                            )?;
                         } else {
                             last_result =
                                 bridge.invoke_native(&mid.class_desc, &mid.name, &call_args)?;
@@ -1354,5 +1539,35 @@ mod tests {
             .execute_classloader(&loader, "Luk/osmund/Secondary;", "heapTest", &[], &mut bridge)
             .unwrap();
         assert_eq!(out, DexValue::Int(45));
+    }
+
+    #[test]
+    fn aot_peephole_optimiser_folds_constants_and_64bit_long_ops_work() {
+        // const/4 v0, 7; mul-int/lit8 v0, v0, 6; int-to-long v1, v0; const-wide/16 v2, 100; add-long v1, v1, v2; return v1
+        let insns: [u16; 10] = [
+            0x7012, 0x00DA, 0x0600, 0x0181, 0x0216, 0x0064, 0x019B, 0x0201, 0x010F, 0x0000,
+        ];
+        let code = DexCodeItem {
+            registers_size: 4,
+            ins_size: 0,
+            outs_size: 0,
+            insns: insns[..9].to_vec(),
+        };
+        let mut aot = lower_to_aot_ir(&code).unwrap();
+        let folds = optimize_aot_ir(&mut aot);
+        assert_eq!(folds, 1);
+
+        let dex_bytes = build_dex_v039(
+            "Luk/osmund/LongMath;",
+            &[],
+            &[("compute", "J", Some((4, 0, 0, &insns[..9])))],
+        );
+        let dex = DexFile::parse(&dex_bytes).unwrap();
+        let mut vm = DexVm::new();
+        let mut bridge = NullNativeBridge;
+        let res = vm
+            .execute_method(&dex, "Luk/osmund/LongMath;", "compute", &[], &mut bridge)
+            .unwrap();
+        assert_eq!(res, DexValue::Long(142));
     }
 }

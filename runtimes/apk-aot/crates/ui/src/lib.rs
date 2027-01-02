@@ -13,6 +13,7 @@ use osmund_abi_core::{
     InputEvent, PointerButton, PresentationBackend, SandboxBackend, SandboxProfile,
     SurfaceBackend, SurfaceSpec, TouchPhase, VulkanSurfaceBridge,
 };
+use osmund_apk_pkg::{AxmlAttrValue, AxmlNode, ResourceTable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
@@ -32,6 +33,104 @@ impl BgraColor {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { b, g, r, a }
     }
+
+    pub const fn from_argb(argb: u32) -> Self {
+        Self {
+            a: ((argb >> 24) & 0xFF) as u8,
+            r: ((argb >> 16) & 0xFF) as u8,
+            g: ((argb >> 8) & 0xFF) as u8,
+            b: (argb & 0xFF) as u8,
+        }
+    }
+}
+
+/// Standard Android Activity lifecycle state machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityLifecycleState {
+    Created,
+    Started,
+    Resumed,
+    Paused,
+    Stopped,
+    Destroyed,
+}
+
+/// Inflates a compiled Android Binary XML layout (`res/layout/*.xml`) into a `ViewNode` tree,
+/// resolving `@string/` and `@color/` references against `resources.arsc`.
+pub fn inflate_axml_layout(node: &AxmlNode, resources: &ResourceTable) -> ViewNode {
+    let mut next_id = 1u32;
+    inflate_axml_node(node, resources, &mut next_id)
+}
+
+fn inflate_axml_node(node: &AxmlNode, resources: &ResourceTable, next_id: &mut u32) -> ViewNode {
+    let id = match node.attr("id") {
+        Some(AxmlAttrValue::Int(v)) if *v > 0 => *v as u32,
+        Some(AxmlAttrValue::Reference(r)) if *r > 0 => *r,
+        _ => {
+            let cur = *next_id;
+            *next_id += 1;
+            cur
+        }
+    };
+    let resolve_text = |attr: Option<&AxmlAttrValue>| -> String {
+        match attr {
+            Some(AxmlAttrValue::String(s)) => s.clone(),
+            Some(AxmlAttrValue::Reference(r)) => resources
+                .get_string(*r)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("@{r:#010x}")),
+            _ => String::new(),
+        }
+    };
+    let resolve_bg = |attr: Option<&AxmlAttrValue>, default: BgraColor| -> BgraColor {
+        match attr {
+            Some(AxmlAttrValue::ColorArgb(c)) => BgraColor::from_argb(*c),
+            Some(AxmlAttrValue::Reference(r)) => resources
+                .get_color_argb(*r)
+                .map(BgraColor::from_argb)
+                .unwrap_or(default),
+            _ => default,
+        }
+    };
+
+    let mut view = match node.tag.as_str() {
+        "LinearLayout" => {
+            let orientation = match node.attr("orientation") {
+                Some(AxmlAttrValue::String(s)) if s == "horizontal" => Orientation::Horizontal,
+                Some(AxmlAttrValue::Int(0)) => Orientation::Horizontal,
+                _ => Orientation::Vertical,
+            };
+            let bg = resolve_bg(node.attr("background"), BgraColor::rgba(1, 33, 105, 255));
+            ViewNode::linear_layout(id, orientation, bg)
+        }
+        "TextView" => {
+            let text = resolve_text(node.attr("text"));
+            let mut tv = ViewNode::text_view(id, text, 40);
+            tv.bg_color = resolve_bg(node.attr("background"), tv.bg_color);
+            tv
+        }
+        "Button" => {
+            let label = resolve_text(node.attr("text"));
+            let tag = match node.attr("tag") {
+                Some(AxmlAttrValue::String(s)) => s.clone(),
+                _ => format!("btn_{id}"),
+            };
+            let mut btn = ViewNode::button(id, tag, label, 48);
+            btn.bg_color = resolve_bg(node.attr("background"), btn.bg_color);
+            btn
+        }
+        "SurfaceView" => ViewNode::surface_view(id, 240, None),
+        _ => ViewNode::linear_layout(
+            id,
+            Orientation::Vertical,
+            resolve_bg(node.attr("background"), BgraColor::rgba(12, 30, 66, 255)),
+        ),
+    };
+
+    for child in &node.children {
+        view.children.push(inflate_axml_node(child, resources, next_id));
+    }
+    view
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +259,19 @@ impl ViewNode {
         }
     }
 
+    /// Looks up a child (or self) by Android view ID (`findViewById`).
+    pub fn find_view_by_id_mut(&mut self, target_id: u32) -> Option<&mut ViewNode> {
+        if self.id == target_id {
+            return Some(self);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_view_by_id_mut(target_id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     /// Recursively measures and lays out this node and all children within `bounds`.
     pub fn layout(&mut self, bounds: Rect) {
         self.bounds = bounds;
@@ -240,6 +352,7 @@ pub struct AndroidActivitySurface {
     pub surface_handle: u64,
     pub vk_surface_handle: Option<u64>,
     pub sandbox_id: u64,
+    pub lifecycle: ActivityLifecycleState,
     pub root: ViewNode,
     frame_counter: u64,
     last_pointer: (i32, i32),
@@ -275,6 +388,7 @@ impl AndroidActivitySurface {
             surface_handle,
             vk_surface_handle,
             sandbox_id,
+            lifecycle: ActivityLifecycleState::Created,
             root,
             frame_counter: 0,
             last_pointer: (0, 0),
@@ -286,6 +400,20 @@ impl AndroidActivitySurface {
             height: spec.height,
         });
         Ok(activity)
+    }
+
+    pub fn transition_lifecycle(&mut self, next: ActivityLifecycleState) {
+        self.lifecycle = next;
+    }
+
+    pub fn set_content_view(&mut self, mut root: ViewNode) {
+        root.layout(Rect {
+            x: 0,
+            y: 0,
+            width: self.spec.width,
+            height: self.spec.height,
+        });
+        self.root = root;
     }
 
     /// Dispatches a unified `osmund-abi-core::InputEvent` (touch, pointer, key, resize).
@@ -511,13 +639,41 @@ const fn glyph_5x7(ch: char) -> [u8; 7] {
         'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
         'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
         'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0E],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
         'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
         'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
         'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
         'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
         'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
         'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
         'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x0E, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
         ' ' => [0x00; 7],
         _ => [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F],
     }

@@ -9,6 +9,7 @@ description = "Native Android View/Surface/Canvas/Vulkan runtime bridged statica
 
 [dependencies]
 osmund-abi-core = { path = "../../../abi-core" }
+osmund-apk-pkg = { path = "../pkg" }
 
 [lints]
 workspace = true

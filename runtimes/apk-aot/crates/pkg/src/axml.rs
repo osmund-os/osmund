@@ -8,10 +8,258 @@ const RES_XML_START_ELEMENT_TYPE: u16 = 0x0102;
 const RES_XML_END_ELEMENT_TYPE: u16 = 0x0103;
 
 const UTF8_FLAG: u32 = 1 << 8;
+const TYPE_REFERENCE: u8 = 0x01;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_INT_DEC: u8 = 0x10;
 const TYPE_INT_HEX: u8 = 0x11;
 const TYPE_INT_BOOLEAN: u8 = 0x12;
+const TYPE_INT_COLOR_ARGB8: u8 = 0x1C;
+
+/// Attribute value decoded from an Android Binary XML (`AXML`) element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AxmlAttrValue {
+    String(String),
+    Int(i32),
+    Reference(u32),
+    ColorArgb(u32),
+}
+
+/// Recursive DOM node parsed from any compiled Android Binary XML (`res/layout/*.xml`, `AndroidManifest.xml`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AxmlNode {
+    pub tag: String,
+    pub attrs: Vec<(String, AxmlAttrValue)>,
+    pub children: Vec<AxmlNode>,
+}
+
+impl AxmlNode {
+    pub fn attr(&self, name: &str) -> Option<&AxmlAttrValue> {
+        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+}
+
+/// Parses any compiled Android Binary XML (`AXML`) file into a full recursive `AxmlNode` tree.
+pub fn parse_axml_tree(bytes: &[u8]) -> Result<AxmlNode, String> {
+    if bytes.len() < 8 {
+        return Err("AXML payload too short".into());
+    }
+    let root_type = u16::from_le_bytes([bytes[0], bytes[1]]);
+    if root_type != RES_XML_TYPE {
+        return Err(format!("expected RES_XML_TYPE (0x0003), got {root_type:#06x}"));
+    }
+    let root_header = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
+    let total_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+    if total_size > bytes.len() || root_header > total_size {
+        return Err("AXML root chunk size out of bounds".into());
+    }
+
+    let mut strings: Vec<String> = Vec::new();
+    let mut stack: Vec<AxmlNode> = Vec::new();
+    let mut root: Option<AxmlNode> = None;
+
+    let mut pos = root_header;
+    while pos + 8 <= total_size {
+        let chunk_type = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
+        let header_size = u16::from_le_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let chunk_size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
+        if chunk_size < 8 || pos + chunk_size > total_size || header_size > chunk_size {
+            return Err("malformed AXML chunk header".into());
+        }
+        let chunk = &bytes[pos..pos + chunk_size];
+
+        match chunk_type {
+            RES_STRING_POOL_TYPE => {
+                strings = parse_string_pool(chunk)?;
+            }
+            RES_XML_START_ELEMENT_TYPE => {
+                if chunk.len() < 36 {
+                    return Err("truncated AXML START_ELEMENT chunk".into());
+                }
+                let name_idx =
+                    u32::from_le_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]) as usize;
+                let attr_start = u16::from_le_bytes([chunk[24], chunk[25]]) as usize;
+                let attr_size = u16::from_le_bytes([chunk[26], chunk[27]]) as usize;
+                let attr_count = u16::from_le_bytes([chunk[28], chunk[29]]) as usize;
+                let tag = strings.get(name_idx).cloned().unwrap_or_default();
+
+                let mut attrs = Vec::with_capacity(attr_count);
+                let attrs_base = header_size + attr_start;
+                for i in 0..attr_count {
+                    let aoff = attrs_base + i * attr_size;
+                    if aoff + 20 > chunk.len() {
+                        break;
+                    }
+                    let aname_idx = u32::from_le_bytes([
+                        chunk[aoff + 4],
+                        chunk[aoff + 5],
+                        chunk[aoff + 6],
+                        chunk[aoff + 7],
+                    ]) as usize;
+                    let raw_val_idx = u32::from_le_bytes([
+                        chunk[aoff + 8],
+                        chunk[aoff + 9],
+                        chunk[aoff + 10],
+                        chunk[aoff + 11],
+                    ]);
+                    let val_type = chunk[aoff + 15];
+                    let val_data = u32::from_le_bytes([
+                        chunk[aoff + 16],
+                        chunk[aoff + 17],
+                        chunk[aoff + 18],
+                        chunk[aoff + 19],
+                    ]);
+                    let attr_name = strings.get(aname_idx).cloned().unwrap_or_default();
+                    let attr_val = match val_type {
+                        TYPE_REFERENCE => AxmlAttrValue::Reference(val_data),
+                        TYPE_STRING => {
+                            let s = strings.get(val_data as usize).cloned().unwrap_or_default();
+                            AxmlAttrValue::String(s)
+                        }
+                        TYPE_INT_COLOR_ARGB8 => AxmlAttrValue::ColorArgb(val_data),
+                        TYPE_INT_DEC | TYPE_INT_HEX | TYPE_INT_BOOLEAN => {
+                            AxmlAttrValue::Int(val_data as i32)
+                        }
+                        _ if raw_val_idx != u32::MAX => AxmlAttrValue::String(
+                            strings.get(raw_val_idx as usize).cloned().unwrap_or_default(),
+                        ),
+                        _ => AxmlAttrValue::Int(val_data as i32),
+                    };
+                    attrs.push((attr_name, attr_val));
+                }
+                stack.push(AxmlNode {
+                    tag,
+                    attrs,
+                    children: Vec::new(),
+                });
+            }
+            RES_XML_END_ELEMENT_TYPE => {
+                if let Some(finished) = stack.pop() {
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(finished);
+                    } else {
+                        root = Some(finished);
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        pos += chunk_size;
+    }
+
+    while let Some(finished) = stack.pop() {
+        if let Some(parent) = stack.last_mut() {
+            parent.children.push(finished);
+        } else {
+            root = Some(finished);
+        }
+    }
+
+    root.ok_or_else(|| "AXML contains no root element".into())
+}
+
+/// Encodes an `AxmlNode` tree into a valid Android Binary XML (`AXML`) payload (for tests).
+pub fn encode_axml_tree(root: &AxmlNode) -> Vec<u8> {
+    let mut pool_strings: Vec<String> = Vec::new();
+    collect_strings(root, &mut pool_strings);
+    pool_strings.sort();
+    pool_strings.dedup();
+
+    let idx_of = |s: &str| -> u32 {
+        pool_strings
+            .iter()
+            .position(|x| x == s)
+            .expect("pool string must exist") as u32
+    };
+
+    let mut offsets = Vec::new();
+    let mut data_buf = Vec::new();
+    for s in &pool_strings {
+        offsets.push(data_buf.len() as u32);
+        let b = s.as_bytes();
+        data_buf.push(s.chars().count() as u8);
+        data_buf.push(b.len() as u8);
+        data_buf.extend_from_slice(b);
+        data_buf.push(0);
+    }
+    while data_buf.len() % 4 != 0 {
+        data_buf.push(0);
+    }
+    let strings_start = 28 + offsets.len() * 4;
+    let pool_size = strings_start + data_buf.len();
+    let mut body = Vec::with_capacity(pool_size + 256);
+    body.extend_from_slice(&RES_STRING_POOL_TYPE.to_le_bytes());
+    body.extend_from_slice(&28u16.to_le_bytes());
+    body.extend_from_slice(&(pool_size as u32).to_le_bytes());
+    body.extend_from_slice(&(pool_strings.len() as u32).to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&UTF8_FLAG.to_le_bytes());
+    body.extend_from_slice(&(strings_start as u32).to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    for off in offsets {
+        body.extend_from_slice(&off.to_le_bytes());
+    }
+    body.extend_from_slice(&data_buf);
+
+    emit_node(&mut body, root, &idx_of);
+
+    let total_size = 8 + body.len();
+    let mut out = Vec::with_capacity(total_size);
+    out.extend_from_slice(&RES_XML_TYPE.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(&(total_size as u32).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+fn collect_strings(node: &AxmlNode, out: &mut Vec<String>) {
+    out.push(node.tag.clone());
+    for (k, v) in &node.attrs {
+        out.push(k.clone());
+        if let AxmlAttrValue::String(s) = v {
+            out.push(s.clone());
+        }
+    }
+    for c in &node.children {
+        collect_strings(c, out);
+    }
+}
+
+fn emit_node<F: Fn(&str) -> u32>(out: &mut Vec<u8>, node: &AxmlNode, idx_of: &F) {
+    let attrs: Vec<(u32, u32, u8, u32)> = node
+        .attrs
+        .iter()
+        .map(|(k, v)| {
+            let kidx = idx_of(k);
+            match v {
+                AxmlAttrValue::String(s) => {
+                    let sidx = idx_of(s);
+                    (kidx, sidx, TYPE_STRING, sidx)
+                }
+                AxmlAttrValue::Int(i) => (kidx, u32::MAX, TYPE_INT_DEC, *i as u32),
+                AxmlAttrValue::Reference(r) => (kidx, u32::MAX, TYPE_REFERENCE, *r),
+                AxmlAttrValue::ColorArgb(c) => (kidx, u32::MAX, TYPE_INT_COLOR_ARGB8, *c),
+            }
+        })
+        .collect();
+    push_start_elem(out, idx_of(&node.tag), &attrs);
+    for child in &node.children {
+        emit_node(out, child, idx_of);
+    }
+    // RES_XML_END_ELEMENT_TYPE (24 bytes)
+    out.extend_from_slice(&RES_XML_END_ELEMENT_TYPE.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(&24u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&u32::MAX.to_le_bytes());
+    out.extend_from_slice(&u32::MAX.to_le_bytes());
+    out.extend_from_slice(&idx_of(&node.tag).to_le_bytes());
+}
 
 /// Parsed summary of `AndroidManifest.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
