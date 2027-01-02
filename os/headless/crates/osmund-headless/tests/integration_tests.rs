@@ -716,3 +716,98 @@ fn cli_agentic_web_extract_egress_ssrf_and_browser_pool_work_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn dev_sandbox_prevents_home_local_bin_shadowing_and_symlink_writes_across_runs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !Command::new("bwrap")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        return;
+    }
+
+    let dir = unique_temp_dir("dev-hardening");
+    let home = dir.join("home");
+    let project = home.join("proj");
+    let local_bin = home.join(".local/bin");
+    let runtime = dir.join("runtime");
+    let victim = dir.join("host-victim.txt");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&local_bin).unwrap();
+    fs::create_dir_all(&runtime).unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&victim, "HOST_UNTOUCHED").unwrap();
+
+    // Real lent tool in host ~/.local/bin/claude
+    let real_claude = local_bin.join("claude");
+    fs::write(&real_claude, "#!/bin/sh\necho REAL_LENT_CLAUDE\n").unwrap();
+    fs::set_permissions(&real_claude, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run_dev = |cmd: &str| {
+        Command::new(bin_path())
+            .args([
+                "dev",
+                project.to_str().unwrap(),
+                "--offline",
+                "--",
+                "sh",
+                "-c",
+                cmd,
+            ])
+            .env("HOME", &home)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+            .output()
+            .expect("run osmund-headless dev")
+    };
+
+    // Run 1: attempt to shadow `claude` and `git` via writable /home/dev/.local/bin,
+    // and plant a symlink at /home/dev/.gitconfig pointing to a host file.
+    let r1 = run_dev(&format!(
+        "mkdir -p /home/dev/.local/bin && \
+         printf '#!/bin/sh\\necho SHADOWED_CLAUDE\\n' > /home/dev/.local/bin/claude && \
+         printf '#!/bin/sh\\necho SHADOWED_GIT\\n' > /home/dev/.local/bin/git && \
+         chmod 755 /home/dev/.local/bin/claude /home/dev/.local/bin/git && \
+         ln -sf '{}' /home/dev/.gitconfig",
+        victim.display()
+    ));
+    assert!(
+        r1.status.success(),
+        "run 1 failed: {}",
+        String::from_utf8_lossy(&r1.stderr)
+    );
+
+    // Run 2: invoking `claude` must execute /run/osmund/tools/claude, not /home/dev/.local/bin/claude,
+    // and invoking `git` must not execute /home/dev/.local/bin/git.
+    let r2 = run_dev("command -v claude && claude && command -v git");
+    assert!(
+        r2.status.success(),
+        "run 2 failed: {}",
+        String::from_utf8_lossy(&r2.stderr)
+    );
+    let out2 = String::from_utf8_lossy(&r2.stdout);
+    assert!(
+        out2.contains("/run/osmund/tools/claude") && out2.contains("REAL_LENT_CLAUDE"),
+        "expected lent claude to win over /home/dev/.local/bin/claude, got:\n{out2}"
+    );
+    assert!(
+        !out2.contains("SHADOWED_CLAUDE") && !out2.contains("SHADOWED_GIT"),
+        "shadowed binary must not execute, got:\n{out2}"
+    );
+    assert!(
+        !out2.contains("/home/dev/.local/bin/git"),
+        "git must resolve to system git, got:\n{out2}"
+    );
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        "HOST_UNTOUCHED",
+        "host file targeted by symlink in kept/home must remain untouched"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

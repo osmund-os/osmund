@@ -46,9 +46,13 @@ impl OriginCredentialRule {
 /// Zero-trust egress policy for a sandboxed agent.
 #[derive(Debug, Clone)]
 pub struct EgressPolicy {
-    /// Allowed domains (`"docs.rs"` or `"*.github.com"`). Empty = any public internet host allowed
-    /// (still strictly blocking all private/loopback/metadata/Tailscale IPs).
+    /// Allowed domains (`"docs.rs"` or `"*.github.com"`). Empty fails closed unless
+    /// `allow_all_public` is explicitly set to `true`.
     pub allowed_domains: Vec<String>,
+    /// When `true`, allows any public internet host when `allowed_domains` is empty
+    /// (still strictly blocking all private/loopback/metadata/Tailscale IPs).
+    /// Defaults to `false` (fail closed).
+    pub allow_all_public: bool,
     /// Allowed destination TCP ports (default: `[80, 443]`).
     pub allowed_ports: Vec<u16>,
     /// Origin-scoped headers injected strictly on exact `(scheme, host, port)` matches.
@@ -62,6 +66,7 @@ impl Default for EgressPolicy {
     fn default() -> Self {
         Self {
             allowed_domains: Vec::new(),
+            allow_all_public: false,
             allowed_ports: vec![80, 443],
             origin_credentials: Vec::new(),
             block_private_and_metadata: true,
@@ -135,9 +140,10 @@ fn is_forbidden_ipv6(v6: Ipv6Addr) -> bool {
 
 /// Checks whether `host` matches a domain allowlist entry (`"docs.rs"` or `"*.github.com"`).
 /// Prevents suffix-confusion bypasses like `evil-docs.rs` matching `docs.rs`.
+/// Fails closed when `allowed_domains` is empty.
 pub fn host_matches_allowlist(host: &str, allowed_domains: &[String]) -> bool {
     if allowed_domains.is_empty() {
-        return true;
+        return false;
     }
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     for pattern in allowed_domains {
@@ -260,7 +266,12 @@ pub fn validate_egress_static(raw_url: &str, policy: &EgressPolicy) -> EgressDec
         }
     }
 
-    if !host_matches_allowlist(&host, &policy.allowed_domains) {
+    let domain_allowed = if policy.allowed_domains.is_empty() {
+        policy.allow_all_public
+    } else {
+        host_matches_allowlist(&host, &policy.allowed_domains)
+    };
+    if !domain_allowed {
         return EgressDecision {
             allowed: false,
             host,
@@ -721,6 +732,7 @@ mod tests {
         });
         // Only here: the real policy never reaches this computer
         let policy = EgressPolicy {
+            allowed_domains: vec!["127.0.0.1".into()],
             allowed_ports: vec![port],
             block_private_and_metadata: false,
             ..EgressPolicy::default()
@@ -743,8 +755,36 @@ mod tests {
     }
 
     #[test]
-    fn ssrf_validator_blocks_all_metadata_private_tailscale_and_ipv6_mapped_bypasses() {
+    fn empty_allowed_domains_fails_closed() {
         let policy = EgressPolicy::default();
+        assert!(!host_matches_allowlist("docs.rs", &[]));
+        for url in [
+            "https://docs.rs/osmund",
+            "https://api.anthropic.com/v1/messages",
+            "https://github.com/osmund-os",
+        ] {
+            let dec = validate_egress_static(url, &policy);
+            assert!(
+                !dec.allowed,
+                "empty allowed_domains must fail closed for {url}, got {dec:?}"
+            );
+        }
+
+        let open_public = EgressPolicy {
+            allow_all_public: true,
+            ..EgressPolicy::default()
+        };
+        assert!(validate_egress_static("https://docs.rs/osmund", &open_public).allowed);
+        assert!(!validate_egress_static("http://169.254.169.254/", &open_public).allowed);
+        assert!(!validate_egress_static("http://127.0.0.1/", &open_public).allowed);
+    }
+
+    #[test]
+    fn ssrf_validator_blocks_all_metadata_private_tailscale_and_ipv6_mapped_bypasses() {
+        let policy = EgressPolicy {
+            allow_all_public: true,
+            ..EgressPolicy::default()
+        };
         for bad in [
             "http://169.254.169.254/latest/meta-data/",
             "http://169.254.170.2/v2/credentials",
@@ -812,6 +852,7 @@ mod tests {
 
         let policy = EgressPolicy {
             allowed_domains: vec!["127.0.0.1".into()],
+            allow_all_public: false,
             allowed_ports: vec![up_port, 80, 443],
             origin_credentials: vec![OriginCredentialRule {
                 scheme: "http".into(),

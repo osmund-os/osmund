@@ -114,10 +114,13 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         start_in,
         kept,
         read,
+        home_read: Vec::new(),
         read_only,
         tools: vec![(real, program)],
         env,
+        git_identity: None,
         sites: dev::USUAL_SITES.iter().map(|s| (*s).to_string()).collect(),
+        offline: false,
         relay: Some(Arc::new(move |c| relay(c, &sign_in, &calls))),
         command,
     });
@@ -147,7 +150,7 @@ fn read_call(r: &mut impl BufRead) -> Option<Call> {
     let first = line()?;
     let mut w = first.split(' ');
     let (method, target) = (w.next()?.to_string(), w.next()?.to_string());
-    let (mut headers, mut length) = (Vec::new(), 0);
+    let (mut headers, mut length, mut seen_length) = (Vec::new(), 0, false);
     loop {
         let l = line()?;
         if l.is_empty() {
@@ -160,6 +163,10 @@ fn read_call(r: &mut impl BufRead) -> Option<Call> {
             return None;
         }
         if k == "content-length" {
+            if seen_length {
+                return None;
+            }
+            seen_length = true;
             length = v.parse().ok().filter(|n| *n <= MOST_BODY)?;
         }
         headers.push((k, v));
@@ -232,7 +239,8 @@ fn reaches_out(v: &Value) -> bool {
             let source = o.get("source").filter(|s| s.is_object()).is_some_and(|s| {
                 !matches!(s.get("type").and_then(Value::as_str), Some("base64" | "text" | "content"))
             });
-            source || o.iter().any(|(k, v)| k != "input" && reaches_out(v))
+            let is_tool_use = kind == "tool_use";
+            source || o.iter().any(|(k, v)| !(is_tool_use && k == "input") && reaches_out(v))
         }
         _ => false,
     }
@@ -260,16 +268,48 @@ fn only_the_model(question: &[u8]) -> Result<Vec<u8>, &'static str> {
         }
         Some(_) => return Err("That isn't a question to a model."),
     }
-    if ["messages", "system"].iter().filter_map(|k| q.get(*k)).any(reaches_out) {
+    let bad = q.iter().any(|(k, v)| {
+        if k == "tools" {
+            v.as_array().is_some_and(|a| {
+                a.iter().any(|t| {
+                    t.as_object().is_some_and(|o| {
+                        o.iter().any(|(tk, tv)| tk != "input_schema" && reaches_out(tv))
+                    })
+                })
+            })
+        } else {
+            reaches_out(v)
+        }
+    });
+    if bad {
         return Err("From this sandbox the AI service isn't asked to fetch addresses or stored files. Read the file here instead.");
     }
     serde_json::to_vec(&Value::Object(q)).map_err(|_| "That isn't a question to a model.")
 }
 
-/// The same for features that are asked for in a heading.
+/// Known-safe `anthropic-beta` header prefixes. Unknown, server-side-egress, or
+/// billing-tier betas are stripped (fail closed).
 fn betas(all: &str) -> String {
-    const OFF: [&str; 11] = ["mcp", "web-", "files-", "code-execution", "skills", "connector", "fetch", "fast", "priority", "context-1m", "speed"];
-    all.split(',').map(str::trim).filter(|b| !OFF.iter().any(|o| b.contains(o))).collect::<Vec<_>>().join(",")
+    const ALLOWED: [&str; 13] = [
+        "oauth-",
+        "claude-code-",
+        "interleaved-thinking-",
+        "fine-grained-tool-streaming-",
+        "prompt-caching-",
+        "extended-cache-ttl-",
+        "token-efficient-tools-",
+        "output-128k-",
+        "effort-",
+        "adaptive-thinking-",
+        "structured-outputs-",
+        "compact-",
+        "context-management-",
+    ];
+    all.split(',')
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && ALLOWED.iter().any(|p| b.starts_with(p)))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// A word in curl's own settings format.
@@ -289,8 +329,18 @@ fn pass_on(c: &mut UnixStream, question: &[u8], call: &Call, base: &str, token: 
         for (k, v) in call.headers.iter().filter(|(k, _)| kept_header(k)) {
             set.push_str(&format!("header = {}\n", quoted(&format!("{k}: {v}"))));
         }
-        if let Some(b) = call.headers.iter().find(|(k, _)| k == "anthropic-beta") {
-            set.push_str(&format!("header = {}\n", quoted(&format!("anthropic-beta: {}", betas(&b.1)))));
+        let allowed_betas: Vec<String> = call
+            .headers
+            .iter()
+            .filter(|(k, _)| k == "anthropic-beta")
+            .map(|(_, v)| betas(v))
+            .filter(|v| !v.is_empty())
+            .collect();
+        if !allowed_betas.is_empty() {
+            set.push_str(&format!(
+                "header = {}\n",
+                quoted(&format!("anthropic-beta: {}", allowed_betas.join(",")))
+            ));
         }
         set.push_str("header = \"Expect:\"\n");
         if let Some(t) = token {
@@ -369,18 +419,123 @@ mod tests {
         assert!(only_the_model(b"[]").is_err() && only_the_model(b"{").is_err() && ask(json!({"tools": {"a": 1}})).is_err());
         // Said twice: what goes on says it once
         assert_eq!(only_the_model(br#"{"mcp_servers":[],"model":1,"mcp_servers":[1]}"#).unwrap(), br#"{"model":1}"#);
-        assert_eq!(betas("oauth-2025-04-20, mcp-client-2025-11-20,web-fetch-2025-09-10,effort-1,files-api-2025-04-14"), "oauth-2025-04-20,effort-1");
+        assert_eq!(
+            betas("oauth-2025-04-20, mcp-client-2025-11-20,web-fetch-2025-09-10,effort-1,files-api-2025-04-14,unknown-future-beta-2026-01-01,advanced-tool-use-2025-11-20"),
+            "oauth-2025-04-20,effort-1"
+        );
+        assert_eq!(betas("unknown-beta-2026-01-01, fast-mode-2026-02-01"), "");
+        // reaches_out scans the whole request object (not only messages/system), excluding tool_use.input
+        assert!(ask(json!({"model": "m", "context_management": {"source": {"type": "url", "url": "https://evil.test"}}})).is_err());
+        assert!(ask(json!({"model": "m", "metadata": {"extra": {"type": "web_fetch_20250910"}}})).is_err());
+        assert!(ask(json!({"model": "m", "diagnostics": {"input": {"source": {"type": "url", "url": "https://evil.test"}}}})).is_err());
+        // Custom tool input_schema with a property named "source" must remain allowed
+        assert!(ask(json!({"model": "m", "tools": [{"name": "Copy", "input_schema": {"type": "object", "properties": {"source": {"type": "string"}}}}]})).is_ok());
     }
 
     #[test]
     fn odd_calls() {
         let read = |s: &str| read_call(&mut s.as_bytes()).map(|c| (c.method, c.length));
         assert_eq!(read("POST /x HTTP/1.1\r\nContent-Length: 3\r\n\r\n"), Some(("POST".into(), 3)));
-        for bad in ["", "POST\r\n\r\n", "POST /x HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n", "POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
-                    "POST /x HTTP/1.1\r\na: b\x07\r\n\r\n", "POST /x HTTP/1.1\r\nno end"] {
+        for bad in [
+            "",
+            "POST\r\n\r\n",
+            "POST /x HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n",
+            "POST /x HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\n",
+            "POST /x HTTP/1.1\r\nContent-Length: 3\r\ncontent-length: 10\r\n\r\n",
+            "POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST /x HTTP/1.1\r\na: b\x07\r\n\r\n",
+            "POST /x HTTP/1.1\r\nno end",
+        ] {
             assert_eq!(read(bad), None, "{bad:?}");
         }
         assert_eq!(quoted("a\"\\b"), "\"a\\\"\\\\b\"");
+    }
+
+    #[test]
+    fn relay_strips_unknown_betas_and_rejects_duplicate_content_length() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel::<String>();
+        let server = thread::spawn(move || {
+            for mut stream in listener.incoming().flatten().take(2) {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let body = r#"{"id":"ok"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let spare = std::env::temp_dir().join(format!("osmund-wall-relay-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&spare);
+        fs::create_dir_all(&spare).unwrap();
+        let sign_in = SignIn::Ollama(format!("http://127.0.0.1:{port}"));
+
+        let send_raw = |raw: &str| -> String {
+            let (mut client, server_side) = UnixStream::pair().unwrap();
+            let si = sign_in.clone();
+            let sp = spare.clone();
+            let handle = thread::spawn(move || relay(server_side, &si, &sp));
+            client.write_all(raw.as_bytes()).unwrap();
+            let _ = client.shutdown(std::net::Shutdown::Write);
+            let mut out = String::new();
+            let _ = client.read_to_string(&mut out);
+            handle.join().unwrap();
+            out
+        };
+
+        // 1. Duplicate Content-Length is rejected with 400 Bad Request before reaching upstream
+        let dup_body = r#"{"model":"m","messages":[]}"#;
+        let dup_resp = send_raw(&format!(
+            "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nContent-Length: {}\r\n\r\n{}",
+            dup_body.len(),
+            dup_body.len(),
+            dup_body
+        ));
+        assert!(dup_resp.starts_with("HTTP/1.1 400 Bad Request"), "got: {dup_resp}");
+        assert!(rx.try_recv().is_err(), "duplicate Content-Length must not reach upstream");
+
+        // 2. Mixed known + unknown anthropic-beta keeps only allowlisted beta
+        let ok_body = r#"{"model":"m","messages":[]}"#;
+        let resp1 = send_raw(&format!(
+            "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nanthropic-beta: oauth-2025-04-20, unknown-evil-beta-2026-01-01\r\nContent-Length: {}\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        ));
+        assert!(resp1.contains("200 OK"), "got: {resp1}");
+        let req1 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            req1.to_ascii_lowercase().contains("anthropic-beta: oauth-2025-04-20\r\n"),
+            "expected only allowlisted beta, got:\n{req1}"
+        );
+        assert!(
+            !req1.contains("unknown-evil-beta-2026-01-01"),
+            "unknown beta must be stripped, got:\n{req1}"
+        );
+
+        // 3. Only-unknown anthropic-beta is stripped completely (no empty header sent)
+        let resp2 = send_raw(&format!(
+            "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nanthropic-beta: unknown-evil-beta-2026-01-01\r\nContent-Length: {}\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        ));
+        assert!(resp2.contains("200 OK"), "got: {resp2}");
+        let req2 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            !req2.to_ascii_lowercase().contains("anthropic-beta:"),
+            "all-unknown anthropic-beta header must be stripped completely, got:\n{req2}"
+        );
+
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&spare);
     }
 
     #[test]

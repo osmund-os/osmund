@@ -35,7 +35,7 @@ pub const INSIDE_RELAY_PORT: u16 = 3129;
 const INSIDE_RELAY: &str = "/run/osmund/relay.sock";
 const INSIDE_SELF: &str = "/run/osmund/osmund-headless";
 const INSIDE_HOME: &str = "/home/dev";
-const INSIDE_PATH: &str = "/home/dev/.local/bin:/run/osmund/tools:/usr/local/bin:/usr/bin:/bin";
+const INSIDE_PATH: &str = "/run/osmund/tools:/usr/local/bin:/usr/bin:/bin:/home/dev/.local/bin";
 
 /// Sites a project usually needs: code, packages and the big AI services. Anything else is asked
 /// for with `--allow`. GitHub is also a place data could be sent, so `--only` starts from nothing.
@@ -238,6 +238,92 @@ fn present(project: &Path) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// Environment variables for git author/committer identity without writing to `kept/home`.
+pub fn git_identity_env(name: &str, email: &str) -> Vec<(String, String)> {
+    vec![
+        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+        ("GIT_CONFIG_COUNT".into(), "2".into()),
+        ("GIT_CONFIG_KEY_0".into(), "user.name".into()),
+        ("GIT_CONFIG_VALUE_0".into(), name.to_string()),
+        ("GIT_CONFIG_KEY_1".into(), "user.email".into()),
+        ("GIT_CONFIG_VALUE_1".into(), email.to_string()),
+    ]
+}
+
+/// Verifies that `kept_home` itself and every existing path component of `rel` under it are not
+/// symlinks. Must be called before binding any read-only file or directory inside `kept/home`.
+pub fn check_kept_home_path(kept_home: &Path, rel: &Path) -> Result<(), String> {
+    let home_meta =
+        fs::symlink_metadata(kept_home).map_err(|e| format!("{}: {e}", kept_home.display()))?;
+    if home_meta.is_symlink() || !home_meta.is_dir() {
+        return Err(format!(
+            "{} is a symlink or not a directory, refusing to bind inside it",
+            kept_home.display()
+        ));
+    }
+    let mut cur = kept_home.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => {
+                cur.push(part);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        if meta.is_symlink() {
+                            return Err(format!(
+                                "{} is a symlink inside kept/home, refusing to bind across it",
+                                cur.display()
+                            ));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(e) => return Err(format!("{}: {e}", cur.display())),
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "{} is not a clean relative path under kept/home",
+                    rel.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Creates `kept/home` if absent; if it already exists, verifies it is a real directory (not a
+/// symlink) without writing to it or following symlinks.
+fn ensure_kept_home(home: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(home) {
+        Ok(meta) => {
+            if meta.is_symlink() || !meta.is_dir() {
+                return Err(format!(
+                    "{} is a symlink or not a directory, refusing to use it as kept/home",
+                    home.display()
+                ));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(home)
+                .map_err(|e| format!("{}: {e}", home.display()))?;
+            let meta =
+                fs::symlink_metadata(home).map_err(|e| format!("{}: {e}", home.display()))?;
+            if meta.is_symlink() || !meta.is_dir() {
+                return Err(format!(
+                    "{} is a symlink or not a directory, refusing to use it as kept/home",
+                    home.display()
+                ));
+            }
+            Ok(())
+        }
+        Err(e) => Err(format!("{}: {e}", home.display())),
+    }
+}
+
 /// Everything about this machine the plan depends on, so the plan itself can be tested.
 #[derive(Debug, Clone)]
 pub struct Place {
@@ -255,6 +341,8 @@ pub struct Place {
     pub filtered: bool,
     /// More to see and not change, at its own place
     pub read: Vec<PathBuf>,
+    /// Read-only files/dirs bound inside `/home/dev`: `(host_source, relative_dest_under_home)`
+    pub home_read: Vec<(PathBuf, PathBuf)>,
     /// The project can be read and not changed
     pub read_only: bool,
     /// Where to start, if not at the top of the project
@@ -318,7 +406,18 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
         &"--dir",
         &"/run/osmund/tools",
     ]);
+    if fs::symlink_metadata(&p.home).is_ok_and(|m| m.is_symlink() || !m.is_dir()) {
+        return Err(format!(
+            "{} is a symlink or not a directory, refusing to mount as home",
+            p.home.display()
+        ));
+    }
     add(&[&"--bind", &p.home, &INSIDE_HOME]);
+    for (from, rel) in &p.home_read {
+        check_kept_home_path(&p.home, rel)?;
+        let dest = Path::new(INSIDE_HOME).join(rel);
+        add(&[&"--ro-bind", from, &dest]);
+    }
     for t in &p.toolchains {
         add(&[&"--ro-bind", t, t]);
     }
@@ -328,6 +427,11 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     add(&[&"--ro-bind", &p.own_program, &INSIDE_SELF]);
     // The project keeps its real place, so paths in build output are right outside too
     for path in &p.read {
+        if let Ok(rel) = path.strip_prefix(&p.home) {
+            check_kept_home_path(&p.home, rel)?;
+        } else if let Ok(rel) = path.strip_prefix(INSIDE_HOME) {
+            check_kept_home_path(&p.home, rel)?;
+        }
         add(&[&"--ro-bind", path, path]);
     }
     let how = if p.read_only { "--ro-bind" } else { "--bind" };
@@ -477,7 +581,7 @@ pub fn run(words: &[String]) -> Result<ExitCode, String> {
 
     let name = sha256_hex(project.to_string_lossy().as_bytes());
     let kept = home.join(".local/share/osmund/dev").join(&name[..16]);
-    private_dir(&kept.join("home"))?;
+    ensure_kept_home(&kept.join("home"))?;
     fs::write(kept.join("project"), format!("{}\n", project.display()))
         .map_err(|e| e.to_string())?;
     let (tools, toolchains) = lent(&home);
@@ -490,6 +594,7 @@ type Relay = Arc<dyn Fn(UnixStream) + Send + Sync>;
 #[derive(Default)]
 struct Extra {
     read: Vec<PathBuf>,
+    home_read: Vec<(PathBuf, PathBuf)>,
     read_only: bool,
     start_in: Option<PathBuf>,
     env: Vec<(String, String)>,
@@ -505,11 +610,16 @@ pub struct ThreadBox {
     /// Kept between the thread's runs, and holds its home folder
     pub kept: PathBuf,
     pub read: Vec<PathBuf>,
+    /// Read-only files/dirs bound inside `/home/dev`: `(host_source, relative_dest_under_home)`
+    pub home_read: Vec<(PathBuf, PathBuf)>,
     pub read_only: bool,
     /// Programs to lend: (outside, name inside)
     pub tools: Vec<(PathBuf, String)>,
     pub env: Vec<(String, String)>,
+    /// Optional `(user.name, user.email)` passed via `GIT_CONFIG_*` env vars (never written to `kept/home`)
+    pub git_identity: Option<(String, String)>,
     pub sites: Vec<String>,
+    pub offline: bool,
     /// Gets every connection made to [`INSIDE_RELAY_PORT`]
     pub relay: Option<Relay>,
     pub command: Vec<String>,
@@ -530,12 +640,22 @@ pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
     {
         return Err(format!("{} can't be a thread's folder", project.display()));
     }
-    private_dir(&t.kept.join("home"))?;
+    ensure_kept_home(&t.kept.join("home"))?;
+    let mut env = t.env;
+    if let Some((name, email)) = t.git_identity {
+        env.extend(git_identity_env(&name, &email));
+    }
+    let home_read = t
+        .home_read
+        .into_iter()
+        .map(|(src, rel)| Ok((real(&src)?, rel)))
+        .collect::<Result<Vec<_>, String>>()?;
     let extra = Extra {
         read: t.read.iter().map(|p| real(p)).collect::<Result<_, _>>()?,
+        home_read,
         read_only: t.read_only,
         start_in: t.start_in.as_deref().map(real).transpose()?,
-        env: t.env,
+        env,
         relay: t.relay,
     };
     if extra
@@ -548,7 +668,7 @@ pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
     let o = DevOptions {
         folder: project.clone(),
         sites: t.sites,
-        offline: false,
+        offline: t.offline,
         memory_mb: 8192,
         command: t.command,
     };
@@ -636,6 +756,7 @@ fn start(
         terminal: std::io::stdin().is_terminal(),
         filtered: filter.is_some(),
         read: extra.read,
+        home_read: extra.home_read,
         read_only: extra.read_only,
         start_in: extra.start_in,
         relay: extra.relay.is_some(),
@@ -807,5 +928,152 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", p.join(".mcp.json")).unwrap();
         assert!(guards(&p).is_err(), "a link could show a file of yours");
         fs::remove_dir_all(p).unwrap();
+    }
+
+    #[test]
+    fn inside_path_puts_tools_and_system_bins_ahead_of_writable_home_bin() {
+        let dir = scratch("path-order");
+        let project = dir.join("proj");
+        let home = dir.join("kept-home");
+        let run = dir.join("run");
+        let tool = dir.join("claude-bin");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&run).unwrap();
+        fs::write(&tool, "#!/bin/sh\n").unwrap();
+
+        let o = DevOptions {
+            folder: project.clone(),
+            sites: Vec::new(),
+            offline: true,
+            memory_mb: 1024,
+            command: vec!["claude".into()],
+        };
+        let p = Place {
+            project,
+            home,
+            run,
+            own_program: PathBuf::from("/usr/bin/true"),
+            tools: vec![(tool, "claude".into())],
+            toolchains: Vec::new(),
+            terminal: false,
+            filtered: false,
+            read: Vec::new(),
+            home_read: Vec::new(),
+            read_only: false,
+            start_in: None,
+            relay: false,
+            env: Vec::new(),
+        };
+        let args = plan(&o, &p).unwrap();
+        let path_val = args
+            .windows(3)
+            .find(|w| w[0] == "--setenv" && w[1] == "PATH")
+            .map(|w| w[2].to_string_lossy().into_owned())
+            .expect("PATH must be set");
+        let tools_pos = path_val
+            .find("/run/osmund/tools")
+            .expect("tools dir in PATH");
+        let usr_bin_pos = path_val.find("/usr/bin").expect("/usr/bin in PATH");
+        if let Some(home_bin_pos) = path_val.find("/home/dev/.local/bin") {
+            assert!(
+                tools_pos < home_bin_pos && usr_bin_pos < home_bin_pos,
+                "writable /home/dev/.local/bin must never precede system or lent tools: {path_val}"
+            );
+        }
+        assert!(
+            args.iter().any(|a| a == "--offline"),
+            "offline option must be forwarded to dev-inside"
+        );
+        assert!(
+            !args.iter().any(|a| a == "HTTP_PROXY"),
+            "offline plan must not export HTTP_PROXY"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kept_home_symlink_planted_between_runs_is_rejected_and_host_file_untouched() {
+        let dir = scratch("kept-home-symlink");
+        let project = dir.join("proj");
+        let kept = dir.join("kept");
+        let kept_home = kept.join("home");
+        let run = dir.join("run");
+        let victim = dir.join("host-victim.txt");
+        let ro_src = dir.join("ro-settings.json");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&run).unwrap();
+        fs::write(&victim, "HOST_SECRET_UNTOUCHED").unwrap();
+        fs::write(&ro_src, "{}").unwrap();
+
+        // Initial creation succeeds and does not write anything inside kept/home.
+        ensure_kept_home(&kept_home).unwrap();
+        assert_eq!(fs::read_dir(&kept_home).unwrap().count(), 0);
+
+        // Git identity is passed purely via env vars, never written to kept/home/.gitconfig.
+        let git_env = git_identity_env("Test User", "test@example.invalid");
+        assert!(git_env.contains(&("GIT_CONFIG_NOSYSTEM".into(), "1".into())));
+        assert!(git_env.contains(&("GIT_CONFIG_COUNT".into(), "2".into())));
+        assert!(git_env.contains(&("GIT_CONFIG_KEY_0".into(), "user.name".into())));
+        assert!(git_env.contains(&("GIT_CONFIG_VALUE_0".into(), "Test User".into())));
+        assert!(git_env.contains(&("GIT_CONFIG_KEY_1".into(), "user.email".into())));
+        assert!(git_env.contains(&("GIT_CONFIG_VALUE_1".into(), "test@example.invalid".into())));
+        assert!(!kept_home.join(".gitconfig").exists());
+
+        // Run 1 plants a symlink inside kept/home pointing at a host file and a host directory.
+        std::os::unix::fs::symlink(&victim, kept_home.join(".gitconfig")).unwrap();
+        std::os::unix::fs::symlink(&dir, kept_home.join(".config")).unwrap();
+
+        // Run 2 checks: ensure_kept_home does not follow symlinks inside kept/home or write to it.
+        ensure_kept_home(&kept_home).unwrap();
+        assert_eq!(
+            fs::read_to_string(&victim).unwrap(),
+            "HOST_SECRET_UNTOUCHED"
+        );
+
+        // Any read-only bind targeting a path through a symlink in kept/home is rejected.
+        assert!(check_kept_home_path(&kept_home, Path::new(".gitconfig")).is_err());
+        assert!(check_kept_home_path(&kept_home, Path::new(".config/tool/settings.json")).is_err());
+        assert!(check_kept_home_path(&kept_home, Path::new("../host-victim.txt")).is_err());
+        assert!(check_kept_home_path(&kept_home, Path::new(".safe/settings.json")).is_ok());
+
+        let o = DevOptions {
+            folder: project.clone(),
+            sites: Vec::new(),
+            offline: true,
+            memory_mb: 1024,
+            command: vec!["true".into()],
+        };
+        let p = Place {
+            project,
+            home: kept_home.clone(),
+            run,
+            own_program: PathBuf::from("/usr/bin/true"),
+            tools: Vec::new(),
+            toolchains: Vec::new(),
+            terminal: false,
+            filtered: false,
+            read: Vec::new(),
+            home_read: vec![(ro_src, PathBuf::from(".config/tool/settings.json"))],
+            read_only: false,
+            start_in: None,
+            relay: false,
+            env: git_env,
+        };
+        assert!(
+            plan(&o, &p).is_err(),
+            "plan must reject ro-bind through symlinked component in kept/home"
+        );
+
+        // Replacing kept/home itself with a symlink is also rejected.
+        let symlink_home = dir.join("symlink-home");
+        std::os::unix::fs::symlink(&dir, &symlink_home).unwrap();
+        assert!(ensure_kept_home(&symlink_home).is_err());
+        assert_eq!(
+            fs::read_to_string(&victim).unwrap(),
+            "HOST_SECRET_UNTOUCHED"
+        );
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }
