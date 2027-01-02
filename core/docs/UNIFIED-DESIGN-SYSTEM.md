@@ -50,7 +50,7 @@ OSmund Mobile is not a demo shell. Its goal is to **match the everyday functiona
 
 ### Everyday feature parity
 - **Core communications:** Reliable cellular calls, voicemail, SMS/MMS, Contacts, and clear loudspeaker/earpiece audio.
-- **Camera & media:** Fast cold-start Camera (photo, HDR/RAW, video, QR, front/rear switch), Photos gallery, media controls, and Bluetooth audio/peripherals.
+- **Camera & media:** Fast cold-start Camera with flagship full-bleed UI (clean viewfinder with opt-in grid/level, minimal translucent top-right status icons, floating frosted-glass `.5 / 1× / 2 / 4` zoom pill + 4-dot expandable quick-controls bar above the shutter, circular gallery thumbnail / solid white shutter / front-rear flip row, and `PORTRAIT | PHOTO | VIDEO | MORE` with a frosted-glass 4×3 mode grid & customisable pins) backed by full multi-sensor hardware (all front and rear cameras), Photos gallery, media controls, and Bluetooth audio/peripherals.
 - **Daily essentials:** Files (powered live by `flea`), Browser, Clock/Alarms/Timers, Calendar, Notes, Weather, Calculator, Maps/Location.
 - **System & security:** Fingerprint/biometric unlock, secure PAM lock screen, NFC & Tap-to-Pay, Wi-Fi/5G/Hotspot, rich Notifications & Quick Shade, Voice dictation & assistant, signed A/B OTA updates & encrypted backup.
 - **App compatibility & continuity:** Sandboxed Android app support where needed for third-party apps, plus native continuity with OSmund Linux and Windows (Taildrop file sharing, remote sandboxed project development via `osmund-headless dev`, and AI Hub link).
