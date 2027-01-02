@@ -1,0 +1,63 @@
+name: CI iOS Native AOT Runtime (runtimes/ios-aot)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtimes/abi-core/**'
+      - 'runtimes/apk-aot/crates/pkg/**'
+      - 'runtimes/mac-aot/crates/core/macho/**'
+      - 'runtimes/ios-aot/**'
+      - '.github/workflows/ci-ios-aot.yml'
+  pull_request:
+    paths:
+      - 'runtimes/abi-core/**'
+      - 'runtimes/apk-aot/crates/pkg/**'
+      - 'runtimes/mac-aot/crates/core/macho/**'
+      - 'runtimes/ios-aot/**'
+      - '.github/workflows/ci-ios-aot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ios-aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Zero-bloat audit (0 external crates, 0 dyn, 0 todo!/unimplemented!)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -q '^source = ' runtimes/ios-aot/Cargo.lock; then
+            echo "ERROR: External crate dependency detected in runtimes/ios-aot/Cargo.lock" >&2
+            exit 1
+          fi
+          if grep -rnE '(^|[^[:alnum:]_])dyn[[:space:]]' runtimes/ios-aot/crates/; then
+            echo "ERROR: dynamic 'dyn' dispatch is forbidden in runtimes/ios-aot" >&2
+            exit 1
+          fi
+          if grep -rnE '(todo!|unimplemented!)\(' runtimes/ios-aot/crates/; then
+            echo "ERROR: todo!/unimplemented! is forbidden in runtimes/ios-aot" >&2
+            exit 1
+          fi
+
+      - name: Run ios-aot workspace tests (-D warnings)
+        working-directory: runtimes/ios-aot
+        run: cargo test --workspace --all-targets
+
+      - name: Run osmund-ios-aot CLI probe and self-test
+        working-directory: runtimes/ios-aot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --bin osmund-ios-aot -- probe
+          cargo run --bin osmund-ios-aot -- self-test
