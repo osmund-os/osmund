@@ -148,7 +148,7 @@ UBUNTU_PKGS=(
   gnome-keyring libpam-gnome-keyring bubblewrap libfuse2t64 squashfs-tools
   git python3 python3-yaml python3-venv curl ca-certificates gnupg cpio desktop-file-utils plymouth plymouth-theme-spinner
 )
-OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation osmund-shell waypilot-core obuntu-doctor obuntu-flea)
+OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation quickshell waypilot-core obuntu-doctor obuntu-flea)
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
 MISSING=(); for p in "${UBUNTU_PKGS[@]}"; do installed "$p" || MISSING+=("$p"); done

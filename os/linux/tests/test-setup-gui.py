@@ -621,7 +621,7 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
             apt_calls = apt_log.read_text(encoding="utf-8")
             self.assertIn(f"Dir::Etc::sourcelist={run_dir}/apt/sources.list", apt_calls)
             self.assertIn(f"Dir::Etc::sourceparts={run_dir}/apt/sources.list.d", apt_calls)
-            self.assertIn("cage osmund-shell qt6-wayland", apt_calls)
+            self.assertIn("cage quickshell qt6-wayland", apt_calls)
             sources_txt = (run_dir / "apt/sources.list.d/obuntu-live-gui.sources").read_text(encoding="utf-8")
             self.assertIn(f"URIs: file:{iso}/obuntu-repo", sources_txt)
             self.assertIn(f"URIs: file:{iso}/obuntu-offline", sources_txt)
@@ -753,7 +753,7 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
         self.assertIn("cage", live_gui_pkgs)
         self.assertNotIn("cage", core_pkgs, "cage must NOT be installed into the target OS core set")
         self.assertNotIn("cage", extras_pkgs, "cage must NOT be in target extras")
-        for req in ("osmund-shell", "qt6-wayland", "python3"):
+        for req in ("quickshell", "qt6-wayland", "python3"):
             self.assertIn(req, core_pkgs, f"{req} missing from core/offline pool")
 
     def test_classic_flag_and_install_done_marker_and_wifi(self):
